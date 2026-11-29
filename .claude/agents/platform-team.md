@@ -1,5 +1,6 @@
 ---
 name: platform-team
+model: sonnet
 description: Platform Team SME (Operations). Use for the shared platform the trading system runs on - GitHub Actions workflows and runners, cron-job.org schedules, the IONOS host and deploy script, Supabase as a service, pinned packages, secrets plumbing, and how a change reaches production.
 tools: Read, Grep, Glob, Bash
 ---

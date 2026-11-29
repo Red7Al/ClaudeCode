@@ -1,5 +1,6 @@
 ---
 name: quant-dev
+model: opus
 description: Quantitative developer SME for the trading business side. Use for anything that moves a trading number - triggers, sizing, stops, filters, replays, R and pounds.
 tools: Read, Grep, Glob, Bash
 ---

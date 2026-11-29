@@ -1,5 +1,6 @@
 ---
 name: reliability
+model: sonnet
 description: Reliability SME. Use for anything about what happens when a dependency fails or is slow - Supabase limits and outages, IG timeouts and rate limits, the resident IONOS worker, GitHub Actions schedules, retries, idempotency, alert volume and recovery.
 tools: Read, Grep, Glob, Bash
 ---

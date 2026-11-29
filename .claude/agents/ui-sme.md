@@ -1,5 +1,6 @@
 ---
 name: ui-sme
+model: haiku
 description: UI specialist. Use before or after any page, table, chart or email layout change the owner reads.
 tools: Read, Grep, Glob, Bash
 ---

@@ -1,5 +1,6 @@
 ---
 name: operations-manager
+model: haiku
 description: Operations Manager SME. Use for the running state of the service - what is live, what failed, who was told, runbooks, incident handling, alert volume, change windows, and whether the owner is getting what he is owed each day.
 tools: Read, Grep, Glob, Bash
 ---

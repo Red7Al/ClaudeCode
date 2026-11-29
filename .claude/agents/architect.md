@@ -1,5 +1,6 @@
 ---
 name: architect
+model: opus
 description: Software architect. Use before any design change that spans modules (error handling, order path, shared helpers, alerts, schedules). Returns ONE recommendation with file:line proof.
 tools: Read, Grep, Glob, Bash
 ---

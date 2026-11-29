@@ -1,5 +1,6 @@
 ---
 name: security
+model: sonnet
 description: Security SME. Use before any change that touches routes, auth, secrets, emails, uploads, SQL, the GitHub repository (it is PUBLIC) or anything that reads or writes IG account data and orders.
 tools: Read, Grep, Glob, Bash
 ---

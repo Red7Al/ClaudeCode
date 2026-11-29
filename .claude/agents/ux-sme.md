@@ -1,5 +1,6 @@
 ---
 name: ux-sme
+model: haiku
 description: UX specialist. Use for flows, wording and error messages the owner or a user reads - does it say what happened and what to do next.
 tools: Read, Grep, Glob, Bash
 ---

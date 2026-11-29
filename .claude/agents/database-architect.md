@@ -1,5 +1,6 @@
 ---
 name: database-architect
+model: sonnet
 description: Database Architect SME. Use for the data model - tables, keys, constraints, migrations (run_schema.MIGRATIONS), who writes and reads each table, the live-state vs file split, retention and size on the 500 MB tier, and how a schema change reaches production safely. Postgres on Supabase via pg8000 (there is no SQL Server). The sql-server SME judges queries and operations; this one judges the model.
 tools: Read, Grep, Glob, Bash
 ---

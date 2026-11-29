@@ -1,5 +1,6 @@
 ---
 name: cloud-engineer
+model: sonnet
 description: Cloud Engineer SME. Use for the hosted infrastructure - Supabase (free-tier limits, session pool, egress, storage), the IONOS shared host (resident Flask worker, SSH, disk, process limits), GitHub Actions runners and minutes, DNS/TLS, backups and restore, and cost or quota questions.
 tools: Read, Grep, Glob, Bash
 ---

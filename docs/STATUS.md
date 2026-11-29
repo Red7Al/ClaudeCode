@@ -7,6 +7,14 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0c. 2026-11-29 -- SME models and SME engagement
+
+- Priority (owner 2026-11-29): testing, then push to go live.
+- Decision (owner 2026-11-29): each SME has a fixed model; `project-manager` is not on `haiku` (it is `sonnet`). `test-specialist` is `sonnet` by default, `opus` for orders/sizing/stops/bridge, trading numbers, destructive/shared-state and auth/secrets changes (`CLAUDE.md` Rule 2). Not yet committed or pushed.
+- Standing (owner 2026-11-29): SME decisions come from an engaged SME.
+- Decision (owner 2026-11-29): the project-manager may mark a panel SME that does not apply as "does not apply, because ..." without launching it.
+- Record: `ChangeRequests/20261129.txt`.
+
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions
 
 - Owner 2026-11-21, Q2: "it should not fail an order as every instrument should have an epic in IG". Target: a complete, verified IG epic for every scanned instrument (see `CLAUDE.md` "No market is scan-only"). **Decided 2026-11-21 (owner, verbatim): "2 - try to resolve andorder, failing that email the account ewmail".** The order-time backstop: the system tries to resolve the epic and place the order, and only if that fails emails the account holder the order details. Existing rules unchanged: check IG for the order before any retry (CLAUDE.md, 2026-11-14); the 2x risk cap stands. Not yet built. **Still open:** whether an instrument IG does not list stays in the universe or is removed.

@@ -1,5 +1,6 @@
 ---
 name: developer
+model: sonnet
 description: Developer SME (the author). Use to write or change code, tests, scripts and docs once the architect and other SMEs have given their recommendation. Builds exactly what was recommended, enumerates every caller first, proves each new test fails on the old code, runs precheck_tests.py, and hands to the test-specialist. Never decides design, never reports SHIP, never pushes or deploys.
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---

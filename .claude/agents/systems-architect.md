@@ -1,5 +1,6 @@
 ---
 name: systems-architect
+model: sonnet
 description: Systems Architect SME. Use for the end-to-end shape of the system - how scanner, snapshot publish, price-bars files, web app, Order Bridge, IG, Supabase, IONOS and email fit together; data flow and timing between jobs; where one fact is decided in several places; build-vs-reuse across the whole estate. The software architect covers a module design; this one covers the whole.
 tools: Read, Grep, Glob, Bash
 ---
