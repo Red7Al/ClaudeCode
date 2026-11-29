@@ -22,6 +22,10 @@ class _Resp:
     def json(self):
         return {} if self.status_code == 200 else {"errorCode": self._code}
 
+    @property
+    def text(self):
+        return json.dumps(self.json())
+
     def raise_for_status(self):
         if self.status_code >= 400:
             raise requests.HTTPError(f"{self.status_code} Error for url: /session", response=self)
@@ -182,3 +186,77 @@ def test_while_paused_a_working_order_cancel_returns_false_as_it_did_on_a_refusa
     _login(_job())
     assert ig_shim.delete_working_order("DIAAAA", reason="test") is False
     assert len(ig["posts"]) == 1                                      # the cancel never reached IG
+
+
+SECRET = "PLACEHOLDER_SECRET_aaaaaaaaaaaa"
+
+
+def _real(body, headers=None):
+    """A real requests.Response. The bodies are illustrative: IG's 403 body was never recorded."""
+    r = requests.Response()
+    r.status_code, r._content, r.url = 403, body.encode(), "https://api.ig.com/gateway/deal/session"
+    r.headers.update(headers or {})
+    return r
+
+
+@pytest.mark.parametrize("body, headers, said", [
+    (json.dumps({"errorCode": INVALID, "token": SECRET}), {"Retry-After": "120"},
+     f"errorCode {INVALID}; Retry-After 120"),
+    (f"<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD><BODY>{SECRET}</BODY></HTML>", {},
+     "HTML page titled 'Access Denied'; no Retry-After header"),
+    ("", {"Retry-After": "Sun, 29 Nov 2026 12:00:00 GMT"}, "empty body; Retry-After Sun, 29 Nov 2026 12:00:00 GMT"),
+    (f"denied for {SECRET}", {"Content-Type": "text/plain; x=" + SECRET, "Retry-After": SECRET},
+     "body not shown (42 characters, text/plain, no recognised errorCode or title); "
+     "Retry-After present, not in a recognised form"),
+    (json.dumps({"errorCode": SECRET}), {}, "no recognised errorCode or title); no Retry-After header"),
+    (f"<title>user {SECRET}</title>", {}, "body not shown ("),
+])
+def test_the_log_and_the_email_say_what_ig_answered_without_secrets(ig, monkeypatch, caplog, body, headers, said):
+    monkeypatch.setattr(ig_shim.requests, "post", lambda url, **k: _real(body, headers))
+    assert _login(_job()) == "refused"
+    assert len(ig["emails"]) == 1
+    sent = ig["emails"][0]["subject"] + ig["emails"][0]["text"]
+    assert said in ig["emails"][0]["text"] and said in caplog.text
+    assert SECRET not in sent and SECRET not in caplog.text and SECRET not in str(ig["store"])
+
+
+def test_an_unreadable_body_is_stated_and_still_pauses(ig, monkeypatch, caplog):
+    class _Broken(requests.Response):
+        @property
+        def text(self):
+            raise requests.exceptions.ContentDecodingError(SECRET)
+
+    def post(url, **k):
+        r = _Broken()
+        r.status_code, r._content = 403, b""
+        return r
+    monkeypatch.setattr(ig_shim.requests, "post", post)
+    assert _login(_job()) == "refused" and _login(_job()) == "blocked"
+    assert "body unreadable (ContentDecodingError)" in ig["emails"][0]["text"]
+    assert "body unreadable (ContentDecodingError)" in caplog.text and SECRET not in caplog.text
+
+
+def test_a_content_type_that_is_not_a_media_type_is_not_copied(ig, monkeypatch, caplog):
+    monkeypatch.setattr(ig_shim.requests, "post", lambda url, **k: _real(f"x {SECRET}", {"Content-Type": SECRET}))
+    assert _login(_job()) == "refused"
+    assert "unstated type" in ig["emails"][0]["text"] and SECRET not in caplog.text + ig["emails"][0]["text"]
+
+
+def test_unreadable_headers_are_stated_and_still_pause(ig, monkeypatch, caplog):
+    class _Hdr(dict):
+        def get(self, *a):
+            raise RuntimeError(SECRET)
+
+    def post(url, **k):
+        r = _real("")
+        r.headers = _Hdr()
+        return r
+    monkeypatch.setattr(ig_shim.requests, "post", post)
+    assert _login(_job()) == "refused" and _login(_job()) == "blocked"
+    assert "headers unreadable (RuntimeError)" in ig["emails"][0]["text"] and SECRET not in caplog.text
+
+
+def test_reason_stored_and_emailed_is_never_an_unrecognised_errorcode(ig, monkeypatch):
+    monkeypatch.setattr(ig_shim.requests, "post", lambda url, **k: _real(json.dumps({"errorCode": "Bad " + SECRET})))
+    assert _login(_job()) == "refused"
+    assert "HTTP 403" in ig["emails"][0]["subject"] and SECRET not in str(ig["store"])

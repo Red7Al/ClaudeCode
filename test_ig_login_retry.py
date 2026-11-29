@@ -2,6 +2,7 @@
 retried (owner 2026-10-18: one refused login, not 1,140; "what about handling temporary network
 glitch"). The REAL _try_login, login_for_job and IGSession.authenticate run; only the HTTP call, the 30 s wait
 and the email are replaced. The assertions are the number of logins sent to IG."""
+import json
 import pytest
 import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError
@@ -29,6 +30,10 @@ class _Resp:
 
     def json(self):
         return {} if self.status_code == 200 else {"errorCode": INVALID}
+
+    @property
+    def text(self):
+        return json.dumps(self.json())
 
     def raise_for_status(self):
         if self.status_code >= 400:

@@ -360,12 +360,49 @@ def _pause_email(subject: str, text: str) -> None:
         log.error(f"IG login pause email failed: {e}")
 
 
+def _refusal_answer(resp):
+    """(errorCode or None, description) of IG's refusal, safe for a PUBLIC log. Only these are ever copied: an errorCode
+    shaped like IG's dotted codes, an HTML page's title of plain words, a numeric or HTTP-date Retry-After. Anything
+    else is described (type, length), never copied. Never raises: what cannot be read is said to be unreadable."""
+    code, parts = None, []
+    try:
+        text = resp.text or ""
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        raw = data.get("errorCode") if isinstance(data, dict) else None
+        title = re.search(r"<title[^>]*>(.*?)</title>", text[:4000], re.I | re.S)
+        title = " ".join(title.group(1).split()) if title else ""
+        if isinstance(raw, str) and len(raw) <= 100 and re.fullmatch(r"[a-z-]+([.][a-z0-9_-]+)+", raw):
+            code = raw
+            parts.append(f"errorCode {code}")
+        elif re.fullmatch(r"[A-Za-z .,:|!?()-]{1,80}", title):
+            parts.append(f"HTML page titled '{title}'")
+        elif not text.strip():
+            parts.append("empty body")
+        else:
+            kind = str(resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            kind = kind if re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,40}", kind) else "unstated type"
+            parts.append(f"body not shown ({len(text)} characters, {kind}, no recognised errorCode or title)")
+    except Exception as e:
+        parts.append(f"body unreadable ({type(e).__name__})")
+    try:
+        wait = resp.headers.get("Retry-After")
+        if wait is None:
+            parts.append("no Retry-After header")
+        elif re.fullmatch(r"[0-9]{1,9}|[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9:]{8} GMT", str(wait)):
+            parts.append(f"Retry-After {wait}")
+        else:
+            parts.append("Retry-After present, not in a recognised form")
+    except Exception as e:
+        parts.append(f"headers unreadable ({type(e).__name__})")
+    return code, "; ".join(parts)
+
+
 def _block_after_refusal(acct, block, resp) -> None:
     """IG refused the login: start the pause (email) or, on a refused test login, push the next one out (no email)."""
-    try:
-        code = (resp.json() or {}).get("errorCode")
-    except Exception:
-        code = None
+    code, answer = _refusal_answer(resp)
     reason = code or f"HTTP {resp.status_code}"
     now = _now()
     job = os.environ.get("GITHUB_WORKFLOW") or "not run from GitHub Actions"
@@ -373,11 +410,12 @@ def _block_after_refusal(acct, block, resp) -> None:
     new = {"since": since, "last_try": now, "reason": reason, "status": resp.status_code, "job": (block or {}).get("job") or job}
     _write_block(acct, new)
     log.error(f"IG refused the login (HTTP {resp.status_code}, errorCode {code}) - IG logins paused; "
-              f"next test login after {_probe_due(new)}")
+              f"IG's answer: {answer}; next test login after {_probe_due(new)}")
     if not block:
         _pause_email(
             f"IG refused the login ({reason}) - IG logins paused",
             f"IG refused the login: HTTP {resp.status_code}, errorCode {code}.\n"
+            f"IG's answer: {answer}.\n"
             f"Job: {job}.\n\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"One test login is made every {LOGIN_PROBE_INTERVAL_S // 60} minutes; the next after "
