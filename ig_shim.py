@@ -1470,12 +1470,14 @@ def _price_matches(market: dict, close) -> bool:
     return any(0.92 <= mid / c / scale <= 1.08 for c in closes if c for scale in (1, 100, 0.01))
 
 
-def tickers_for_epics(epics) -> dict:
+def tickers_for_epics(epics, every: bool = False) -> dict:
     """{epic: ticker} from epic_lookup for ONLY the given epics -- the IG positions/orders in hand. Six readers each
     read the whole table (2,199 rows) to name a handful of positions: 336,368 rows in 153 calls over 17 h, the
     biggest query by rows (MEASURED 2026-10-27, pg_stat_statements). `order by ctid` keeps the whole-table scan's
     answer where several tickers share an epic (last row wins): MEASURED identical for all 2,164 epics, and for each
-    of the 27 shared epics asked alone. Raises on a database error, as the whole-table read did."""
+    of the 27 shared epics asked alone. Raises on a database error, as the whole-table read did.
+    every=True (the duplicate-order guard): {epic: set of ALL its tickers}, each shared epic logged -- last row
+    wins left a held instrument unskipped (USDCAD and LDO share one epic; only LDO was named)."""
     epics = sorted({str(e) for e in epics or () if e})
     if not epics:
         return {}
@@ -1485,7 +1487,16 @@ def tickers_for_epics(epics) -> dict:
         rows = db.run("select ticker, epic from epic_lookup where epic = any(:e) order by ctid", e=epics) or []
     finally:
         db.close()
-    return {str(e): t for t, e in rows if e}
+    if not every:
+        return {str(e): t for t, e in rows if e}
+    held_by = {}
+    for t, e in rows:
+        if e:
+            held_by.setdefault(str(e), set()).add(t)
+    for e, tickers in held_by.items():
+        if len(tickers) > 1:
+            log.warning(f"epic_lookup: {e} is shared by {', '.join(sorted(tickers))}; all are treated as held")
+    return held_by
 
 
 def live_tickers() -> set:

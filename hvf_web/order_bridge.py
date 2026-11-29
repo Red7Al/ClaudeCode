@@ -221,8 +221,9 @@ def _already_working(owner: str = None) -> set:
     try:
         import ig_shim
         wos = ig_shim.get_working_orders() or []
-        w_epic2tk = ig_shim.tickers_for_epics((w.get("workingOrderData") or {}).get("epic") for w in wos)
-        at_ig = {w_epic2tk[e] for e in ((w.get("workingOrderData") or {}).get("epic") for w in wos) if e in w_epic2tk}
+        w_epic2tk = ig_shim.tickers_for_epics(((w.get("workingOrderData") or {}).get("epic") for w in wos),
+                                              every=True)
+        at_ig = set().union(*w_epic2tk.values())
         if at_ig:
             log.info(f"bridge: skipping {len(at_ig)} instrument(s) IG already holds a working order for")
         skip |= at_ig
@@ -233,13 +234,8 @@ def _already_working(owner: str = None) -> set:
     try:
         import ig_shim
         raw = ig_shim.get_open_positions() or []
-        epic2tk = ig_shim.tickers_for_epics((p.get("market") or {}).get("epic") for p in raw)
-        held = set()
-        for p in raw:
-            epic = str((p.get("market") or {}).get("epic") or "")
-            tk = epic2tk.get(epic)
-            if tk:
-                held.add(tk)
+        epic2tk = ig_shim.tickers_for_epics(((p.get("market") or {}).get("epic") for p in raw), every=True)
+        held = set().union(*epic2tk.values())
         if held:
             log.info(f"bridge: skipping {len(held)} instrument(s) already held as open positions")
         skip |= held

@@ -111,3 +111,23 @@ def test_unreadable_ig_working_orders_refuse_the_pass_naming_the_cause(monkeypat
     with pytest.raises(order_bridge.IdentityUnresolved) as ei:
         order_bridge._already_working()
     assert "ConnectionError: IG 403" in str(ei.value) and "refusing to place" in str(ei.value)
+
+
+# ---- 2026-11-29: an epic held by several tickers skips ALL of them (rows as read from epic_lookup, ctid order) ----
+_SHARED_ROWS = [("USDCAD", "CS.D.USDCAD.TODAY.IP"), ("LDO", "CS.D.USDCAD.TODAY.IP")]
+
+
+@pytest.mark.parametrize("getter, item", [
+    ("get_open_positions", {"market": {"epic": "CS.D.USDCAD.TODAY.IP"}}),
+    ("get_working_orders", {"workingOrderData": {"epic": "CS.D.USDCAD.TODAY.IP"}}),
+])
+def test_every_ticker_on_a_shared_epic_is_skipped(monkeypatch, caplog, getter, item):
+    from hvf_web import order_bridge
+    import ig_shim
+
+    _stub_db(monkeypatch, [], _SHARED_ROWS)
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [])
+    monkeypatch.setattr(ig_shim, getter, lambda: [item])
+
+    assert order_bridge._already_working() == {"USDCAD", "LDO"}
+    assert "CS.D.USDCAD.TODAY.IP is shared by LDO, USDCAD" in caplog.text
