@@ -169,7 +169,7 @@ def test_site_cached_epic_mismatch_is_always_emailed(monkeypatch, live, expected
     """Owner 2026-11-09: a wrong instrument must be found before a live order, so this site is NOT gated on a live
     order (the specialist's first version asserted False for a non-live ticker; the owner's rule reversed that)."""
     calls = _drive(monkeypatch, ticker="FOO", y_name="Foo Corp", live=live, markets=[],
-                   cached=[("UB.D.BARUS.DAILY.IP", "Bar Industries")])
+                   cached=[("UB.D.BARUS.DAILY.IP", "Bar Industries", None)])
     assert ig_shim.get_epic("FOO") is None          # purged, then no IG market for 'FOO'
     assert [e for s, e in calls if "does not match" in s] == [expected]
 

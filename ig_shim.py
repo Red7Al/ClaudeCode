@@ -1059,6 +1059,8 @@ def describe_size_skip(ticker: str, epic: str) -> str:
         # No IG epic was found (get_epic refused or found nothing). Keeps "calculated size is 0" so notify still
         # classes it SIZE_ZERO. Owner 2026-11-09: a wrong or missing instrument is for finding BEFORE an order.
         _why = epic_missing_why(ticker)
+        if _why.startswith(_HOLD):
+            return f"{ticker}: calculated size is 0 because of an {_why}. No order placed."
         return (f"{ticker}: calculated size is 0 because no IG epic was found -- {_why}. No order can be placed. "
                 f"Check epic_lookup and data_quality_log; do not loosen the match.")
     skip = LAST_SIZE_SKIP.get(epic or "")
@@ -1638,6 +1640,25 @@ def epic_missing_why(ticker: str) -> str:
                                                "check epic_lookup and the run log")
 
 
+_HOLD = "order hold: "   # starts the _no_epic reason for epic_lookup.order_hold; the alerts then say that, not "no epic"
+
+
+def _missing_epic_alert(why: str, advice: str) -> str:
+    """The missed-order reason when get_epic gave None: a hold stands alone, a missing epic keeps its wording."""
+    return why if why.startswith(_HOLD) else f"No IG epic found -- {why}. {advice}"
+
+
+def _epic_row(ticker: str):
+    """(epic_lookup rows for ticker, the hold reason or None). THE one order-hold decision: get_epic and the WATCHING
+    promotion both read it here. A database error raises."""
+    db = get_db()
+    try:
+        rows = db.run("select epic, description, order_hold from epic_lookup where ticker = :t", t=ticker)
+    finally:
+        db.close()
+    return rows, (f"{_HOLD}{rows[0][2]}" if rows and rows[0][2] else None)
+
+
 def get_epic(ticker: str) -> Optional[str]:
     """
     Return the IG epic code for a given ticker symbol.
@@ -1646,7 +1667,8 @@ def get_epic(ticker: str) -> Optional[str]:
       1. Supabase epic_lookup table (fast, no API call)
       2. IG /markets?searchTerm= API (on cache miss, result cached for next time)
 
-    Returns None if the instrument cannot be found.
+    Returns None if the instrument cannot be found, or its epic_lookup row carries an order_hold (pins and heuristics
+    return first, so a hold does not reach them). A database error raises.
     """
 
     # Normalize Yahoo Finance LSE suffix before lookup.
@@ -1680,11 +1702,12 @@ def get_epic(ticker: str) -> Optional[str]:
     # keys collide across markets — 'TSCO' is Tesco PLC in London and Tractor
     # Supply in New York; 'LAND' is Land Securities and Gladstone Land. A .L
     # ticker must therefore NEVER fall back to a bare-key row.
-    db = get_db()
-    try:
-        rows = db.run("select epic, description from epic_lookup where ticker = :t", t=ticker)
-    finally:
-        db.close()
+    rows, hold = _epic_row(ticker)
+    if hold:
+        # Keyed on the TICKER, not the epic (3407.T shares 2502.T's epic and stays tradable). Before the identity
+        # check, so a held row is never purged or re-searched.
+        log.warning(f"get_epic {ticker}: {hold}")
+        return _no_epic(ticker, hold)
     if rows:
         cached_epic, cached_desc = rows[0][0], rows[0][1]
         # Validate identity on the cache HIT too (user 2026-06-19). Previously a hit was returned
@@ -2306,8 +2329,8 @@ def open_trade(
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction,
-                               f"No IG epic found -- {_why}. Check epic_lookup / config.EPIC_MAP (a wrong "
-                               "epic 404s and silently blocks the instrument)", signal_summary)
+                               _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP (a wrong epic 404s and "
+                                                         "silently blocks the instrument)"), signal_summary)
         except Exception:
             pass
         return None
@@ -3159,7 +3182,7 @@ def place_working_order(
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction,
-                               f"[working order] No IG epic found -- {_why}. Check epic_lookup / config.EPIC_MAP",
+                               "[working order] " + _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP"),
                                signal_summary)
         except Exception:
             pass
@@ -3653,6 +3676,27 @@ def _promote_watching_order(row) -> bool:
     if not deal_id:
         log.error(f"{ticker}: WATCHING row has no deal_id; refusing to promote (it could not be updated "
                   f"afterwards, which would risk a duplicate order)")
+        return False
+
+    # This path places from the epic STORED on the row, without get_epic, so it asks the same hold check. Fails closed.
+    try:
+        why = _epic_row(ticker)[1]
+    except Exception as e:
+        log.error(f"{ticker}: the order hold could not be read: {type(e).__name__}: {e}")
+        why = f"the order hold could not be read ({type(e).__name__}; the log has the full error)"
+    if why:
+        log.error(f"{ticker}: WATCHING row not promoted -- {why}")
+        try:
+            from account_scope import bindings
+            from notify import alert_missed_trade
+            login = next((k for k, ids in bindings().items() if str(user_id) in ids), str(user_id))
+            alert_missed_trade(ticker, direction, f"[watching order] {why}", str(sig_sum or ""),
+                               recipients=_profile_recipients({"name": login}), email=True,
+                               order={"ticker": ticker, "epic": epic, "direction": direction, "otype": otype,
+                                      "size": size, "entry": entry, "stop": stop, "limit": limit,
+                                      "good_till": good_till})
+        except Exception as e:
+            log.error(f"{ticker}: could not send the missed-order alert: {type(e).__name__}: {e}")
         return False
 
     if paper:

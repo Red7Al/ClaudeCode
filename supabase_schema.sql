@@ -51,7 +51,8 @@ create table if not exists epic_lookup (
     description  text,
     currency     text,
     market_type  text,
-    last_seen    timestamptz default now()
+    last_seen    timestamptz default now(),
+    order_hold   text            -- non-null = no orders for this ticker (reason and date)
 );
 
 

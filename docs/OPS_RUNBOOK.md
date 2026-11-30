@@ -198,6 +198,40 @@ the 52-week map is cached against the snapshot timestamp.
 
 ---
 
+## Order holds (`epic_lookup.order_hold`)
+
+A non-null `order_hold` stops `get_epic` returning that ticker's epic: no new order, and no IG price read by anything
+that asks `get_epic`. It also stops a WATCHING row being promoted to an IG order (`_promote_watching_order`, which
+places from the row's stored epic): the row stays WATCHING and the account holder is emailed. It is keyed on the ticker (3407.T shares 2502.T's epic and stays tradable). A pinned or
+heuristic ticker returns before the hold is read, and amending an already-pending order is not blocked by it.
+
+Order matters: run `trading-run-schema.yml` (adds the column) **before** deploying code that reads it -- without the
+column every epic lookup raises and no order is placed.
+
+The 2026-11-30 holds, set once by hand (never scheduled). One block, so anything but 8 rows rolls it all back:
+
+```sql
+DO $$
+DECLARE n integer;
+BEGIN
+    UPDATE epic_lookup
+       SET order_hold = '2026-11-30: stored IG epic not confirmed as this instrument; blocked until corrected'
+     WHERE ticker IN ('2502.T', 'ABDN.L', 'FI', 'FLEX', 'M&M.NS', 'MEGP.L', 'STM', 'XRP');
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 8 THEN
+        RAISE EXCEPTION 'order_hold: expected 8 rows, matched %; rolled back', n;
+    END IF;
+END $$;
+```
+
+Release one ticker once its epic is corrected:
+
+```sql
+UPDATE epic_lookup SET order_hold = NULL WHERE ticker = '2502.T';
+```
+
+---
+
 ## 7. Database size
 
 Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.

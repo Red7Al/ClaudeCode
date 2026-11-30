@@ -126,8 +126,8 @@ class _CachedDb(_Db):
 
     def run(self, sql, **kw):
         self.sql.append(sql)
-        if sql.startswith("select epic, description from epic_lookup"):
-            return [self.cached]
+        if sql.startswith("select epic, description, order_hold from epic_lookup"):
+            return [(*self.cached, None)]
         return []
 
 

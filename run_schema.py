@@ -654,6 +654,12 @@ MIGRATIONS = [
         "WHERE cleared_at IS NULL"
     ),
 
+    # Non-null = get_epic refuses this ticker (reason and date). Release: set it back to null (docs/OPS_RUNBOOK.md).
+    (
+        "epic_lookup: add order_hold",
+        "ALTER TABLE epic_lookup ADD COLUMN IF NOT EXISTS order_hold text"
+    ),
+
 ]
 
 

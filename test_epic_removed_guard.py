@@ -118,8 +118,8 @@ def test_pin_bypasses_the_guard(wired, monkeypatch):
 def test_cache_hit_is_untouched(wired):
     class _Hit(_Db):
         def run(self, sql, **kw):
-            if sql.startswith("select epic, description from epic_lookup"):
-                return [("UA.D.SHOPUS.DAILY.IP", "Shopify Inc")]
+            if sql.startswith("select epic, description, order_hold from epic_lookup"):
+                return [("UA.D.SHOPUS.DAILY.IP", "Shopify Inc", None)]
             return super().run(sql, **kw)
     db = _Hit([SHOP_ROW])
     wired(db, enforce=True)

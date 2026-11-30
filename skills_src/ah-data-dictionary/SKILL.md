@@ -421,6 +421,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 - `_wrong_market` refuses a candidate that is another market's family (.L takes KA.D., .T AJ.D., .HK AC.D., .DE ED.D.), a US line for a suffixed ticker, or an ADR, GDR, ADS or H-share name when the Yahoo name has none (suffixed tickers only; US-listed ADRs such as ARM, NOK and TSM are not refused).
 - A cache miss with no Yahoo company name and no pin is refused and the reason reads `No IG epic found -- <cause>` (`ig_shim.epic_missing_why` returns the cause, consuming it). A cache hit with no name is used and logged UNCHECKED. The website stays open (no yfinance there). A missing IG price or missing stored close fails the price check.
 - OIL is pinned to `CC.D.CL.USS.IP` (US crude, WTI; same as the cached row and `config.EPIC_MAP`) because Yahoo has no company name for a commodity (2026-11-21).
+- `order_hold` (reason and date): while set, `get_epic` returns None for that ticker and the alert gives the reason. Keyed on the ticker, not the epic. Release by setting it to null (`docs/OPS_RUNBOOK.md`).
 
 | column | type | null |
 |---|---|---|
@@ -430,6 +431,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 | `currency` | text | yes |
 | `market_type` | text | yes |
 | `last_seen` | timestamp with time zone | yes |
+| `order_hold` | text | yes |
 
 ### `web_activity_log`  <span>(288 kB, ~1,157 rows)</span>
 
