@@ -21,7 +21,7 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - Unverified: whether the cron-job.org Order Bridge job is enabled.
 - Decision (owner 2026-11-30): the Order Bridge places for a user only if they have set up a trading profile; refusing a user without one is not a fault. DERIVED, not run: the scheduled bridge acts for the owner's profile only, so a second user's profile alone would not produce orders.
 - The 2026-11-29 complaint is not confirmed sent: nothing was found to send in `/feedback`.
-- Past that limit: 2502.T (Asahi Group) mapped to Asahi Kasei's epic, shared with 3407.T, first recorded 2026-11-21 (data-quality). Removing the row needs owner confirmation.
+- Past that limit: 2502.T (Asahi Group) mapped to Asahi Kasei's epic, shared with 3407.T, first recorded 2026-11-21 (data-quality). Move of the row to `epic_lookup_removed`: approved by the owner 2026-11-30 if the SME recommends it; instrument-master recommends the move only after guard enforcement. NOT DONE. Prerequisites: fix the raw error log (ig_shim.py ~1615); owner decision on clearances for the 40 removed rows that are back (ChangeRequests/20261121.txt P-30 counted 39); update test_epic_removed_guard.py ~line 154; test-specialist SHIP. Then a one-transaction move (1 insert and 1 delete, or rollback), data-quality verifies, and ig-integration owes 2502.T an epic or dated no-listing evidence.
 - Record: `ChangeRequests/20261129.txt`.
 
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions
