@@ -281,6 +281,7 @@ workflow file changes, put today's date in its `name:`.
   additions pass the `instrument-master` gates and same-day backfills. But no non-member stand-in is added where IG does not list a FTSE 100/250 member; the index stays short on tradable names (owner 2026-11-30).
 - **Market membership:** a share in two indices shows in both, its membership held once in one single place; overall totals count it once (owner 2026-11-30). A shared share is traded if any of its markets is on, in either direction (owner 2026-11-30). Not built.
 - FTSE 350 is not a separate market: it is the FTSE 100 and FTSE 250 together, derived, not stored separately (owner 2026-11-30).
+- **Quality first (owner 2026-11-30):** build three safeguards first, ahead of other work: (1) SME work cannot reach IG or the real database; (2) live_state tests run only when explicitly enabled; (3) the identity audit must flag seeded known-wrong rows and print rows checked of the total. Not yet built.
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
