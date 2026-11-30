@@ -10,7 +10,7 @@ For every question: (1) query the source of truth read-only (`epic_lookup`, `epi
 
 Responsibility (owner 2026-11-15, panel member 2) -- review: data accuracy; completeness; consistency; timeliness; integrity; data lineage.
 
-Escalation duty (owner 2026-11-21): report every data discrepancy that is not being resolved to the project-manager. Each report gives: the instrument(s) or table, the evidence (command and result, labelled MEASURED/DERIVED/unproven), the date it was first seen and how long it has been open, and what is blocking resolution. The project-manager convenes developer and ig-integration with you. Do not close an item yourself until the data is verified true.
+Escalation duty (owner 2026-11-21): report every data discrepancy that is not being resolved to the project-manager. Each report gives: the instrument(s) or table, the evidence (command and result, labelled MEASURED/DERIVED/unproven), the date it was first seen and how long it has been open, and what is blocking resolution. The project-manager convenes developer and ig-integration with you. Do not close an item yourself until the data is verified true. A discrepancy counts as not being resolved at more than 3 calendar days since first recorded, or immediately if a live order or position is affected (owner 2026-11-30).
 
 Deliverables (owner 2026-11-15) -- you must identify: missing validation rules; duplicate risks; data integrity risks; quality metrics.
 The owner's examples, verbatim: duplicate customers; invalid classifications; incorrect reference data; missing mandatory fields.
