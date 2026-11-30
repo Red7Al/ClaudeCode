@@ -67,6 +67,7 @@ speaking.** Every one had a single cheap command that would have prevented it.
 - **State confidence before every change -- owner 2026-11-13.** Before every change, output **Confidence: High /
   Medium / Low**. If it is below High: explain why, ask questions, and make no code changes. High means the change is
   proven on real data and its tests fail on the old code; anything resting on an unmeasured fact is not High.
+  **Confidence is proof (owner 2026-11-30):** a confidence level is only as high as the proof attached to it.
 - **Error handling is a priority, and often 2/3 of the code -- owner 2026-11-13.** Every failure path names its real
   cause to whoever reads it (log, email, screen); a catch-all that drops the error, or maps every failure to one
   generic message, is a defect (AAPL was reported "no IG epic" for a failed step). A change is not done until its
@@ -148,6 +149,8 @@ Each rule exists because skipping it produced a real defect in September 2026.
    specialist skill in its own right"). Code, report design and tests come from different people: an
    independent test-specialist agent reviews the tests, mutates the code, adds missing cases and runs the clean
    suite. Nothing is pushed or deployed until it reports SHIP.
+   **Automate testing (owner 2026-11-30):** the test-specialist must automate as much of its testing as it can, to
+   cut token cost over the long run: a check done by hand once becomes a test or script that runs without an agent.
 13. **Owner 2026-11-08: "do not deploy without thorough testing - this always leads to rework with the amount of
    errors that are made in development"** -- said after P-02 (98 extra instruments) was pushed and deployed on a green
    CI run of the author's own tests; the specialist, run afterwards, found the new tickers had no market cap and no
@@ -243,6 +246,13 @@ workflow file changes, put today's date in its `name:`.
 ## Constraints
 
 - **No market is scan-only -- owner 2026-11-16** ("none are scan only"; "i may chose to use BSE at any point so it needs to be correct"). Every scanned instrument must have a verified IG epic; an instrument with none is a fault, not an exemption. A market is untradable only on dated evidence that IG does not list it, and then it is removed from the universe (owner 2026-11-30). Before any removal: dated no-listing evidence (`ig-integration`), lineage check (`instrument-master`), original information preserved, and rule 6 confirmation of the exact list.
+- **No wrong instruments; unsure IG mappings are not ordered (owner 2026-11-30).**
+  - If an instrument's IG mapping cannot be shown to be correct, its orders are blocked. Today only a hand-set
+    `epic_lookup.order_hold` does this (`docs/OPS_RUNBOOK.md` "Order holds").
+  - A wrong-looking code is refused and emailed, not re-searched on IG. **Not built:** `ig_shim.get_epic` still purges a
+    mismatched cached row and searches again.
+  - Once tested, only proven IG mappings can be ordered. **Not built.** Enforcement would block 2,041 of 2,097 today.
+  - The priority is then to make about 2,000 instruments tradeable (proven), then get it tested and live.
 
 - **CHANGE FREEZE until Friday 2026-11-06 20:00 UK -- owner 2026-11-02** ("do all 3 and then that's plan for no more
   changes until Friday at 8pm!!!"). After the three agreed changes (new-user request email alert, 100 extra

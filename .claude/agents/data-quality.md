@@ -15,3 +15,5 @@ Escalation duty (owner 2026-11-21): report every data discrepancy that is not be
 Deliverables (owner 2026-11-15) -- you must identify: missing validation rules; duplicate risks; data integrity risks; quality metrics.
 The owner's examples, verbatim: duplicate customers; invalid classifications; incorrect reference data; missing mandatory fields.
 (This system has no customers table; say which of its own tables each example maps to, with the query that shows it, rather than assuming.)
+
+Responsibility (owner 2026-11-30): there must be no wrong instruments. Call an IG mapping correct only with proof attached (confidence is proof); one you cannot be sure of is reported for an order block. Priority once only proven mappings can be ordered (not built): about 2,000 instruments tradeable.
