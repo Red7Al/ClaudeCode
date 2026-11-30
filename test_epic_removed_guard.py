@@ -22,7 +22,7 @@ class _Db:
 
     def run(self, sql, **kw):
         self.sql.append(sql)
-        if "from epic_lookup_removed" in sql:
+        if sql.startswith("select removed_at"):
             self.params.append(kw)
             if self.raises:
                 raise self.raises
@@ -34,7 +34,7 @@ class _Db:
 
 
 def _removed_sql(db):
-    return " ".join([x for x in db.sql if "from epic_lookup_removed" in x][0].split()).lower()
+    return " ".join([x for x in db.sql if x.startswith("select removed_at")][0].split()).lower()
 
 
 @pytest.fixture
@@ -112,7 +112,7 @@ def test_pin_bypasses_the_guard(wired, monkeypatch):
     wired(db, enforce=True)
     monkeypatch.setattr(ig_shim, "_EPIC_VERIFIED_OVERRIDES", {"SHOP": "UA.D.SHOPUS.DAILY.IP"})
     assert ig_shim.get_epic("SHOP") == "UA.D.SHOPUS.DAILY.IP"
-    assert not [s for s in db.sql if "epic_lookup_removed" in s]
+    assert not [s for s in db.sql if s.startswith("select removed_at")]
 
 
 def test_cache_hit_is_untouched(wired):
@@ -124,7 +124,7 @@ def test_cache_hit_is_untouched(wired):
     db = _Hit([SHOP_ROW])
     wired(db, enforce=True)
     assert ig_shim.get_epic("SHOP") == "UA.D.SHOPUS.DAILY.IP"
-    assert not [s for s in db.sql if "epic_lookup_removed" in s]
+    assert not [s for s in db.sql if s.startswith("select removed_at")]
 
 
 # ---- migrations ----
@@ -134,16 +134,17 @@ def _sql(prefix):
 
 def test_migrations_create_the_table_rls_columns_and_index_idempotently():
     stmts = _sql("epic_lookup_removed")
-    assert len(stmts) == 4
+    assert len(stmts) == 5
     names = [n for n, _ in run_schema.MIGRATIONS if n.startswith("epic_lookup_removed")]
-    assert names[0].endswith("create") and names[-1].endswith("index uncleared by ticker")
-    create, rls, cols, idx = [s.upper() for s in stmts]
+    assert names[0].endswith("create") and names[-1].endswith("add order_hold")
+    create, rls, cols, idx, hold = [s.upper() for s in stmts]
     assert create.startswith("CREATE TABLE IF NOT EXISTS EPIC_LOOKUP_REMOVED") and "PRIMARY KEY" not in create
     assert "ENABLE ROW LEVEL SECURITY" in rls
     assert cols.count("ADD COLUMN IF NOT EXISTS") == 2 and "CLEARED_AT" in cols and "CLEARED_NOTE" in cols
     assert idx.startswith("CREATE INDEX IF NOT EXISTS EPIC_LOOKUP_REMOVED_TICKER_OPEN_IDX")
     assert "WHERE CLEARED_AT IS NULL" in idx
-    for s in create, rls, cols, idx:
+    assert hold.endswith("ADD COLUMN IF NOT EXISTS ORDER_HOLD TEXT")
+    for s in create, rls, cols, idx, hold:
         assert not any(w in s for w in ("DROP ", "DELETE ", "TRUNCATE", "UPDATE "))
 
 

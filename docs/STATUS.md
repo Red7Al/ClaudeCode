@@ -25,6 +25,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - Decision (owner 2026-11-30): the 26 verified rows are not to be marked cleared. Whether to enforce the guard is not decided.
 - instrument-master classified the 40 removed-then-returned rows: 26 verified, 8 wrong, 6 unproven (price not rechecked; no open working order or position on any, 2026-11-30). Wrong rows can order the wrong company (proven possible for 2502.T only). List: ChangeRequests/20261130-removed_returned_classification.list.
 - Approved 2026-11-30, **live** (dcee38d, main pushed 10:43 UTC, deployed 6df659eaeb8c): new orders blocked on 2502.T, ABDN.L, FI, FLEX, M&M.NS, MEGP.L, STM, XRP until each is corrected (`epic_lookup.order_hold`, 8 rows; 3407.T not held); nothing moved or deleted. MEASURED: `get_epic` returns None with the hold reason for the 8, no IG call. Not yet seen in an Order Bridge run.
+- Instruction (owner 2026-11-30): quarantine instruments with no matching IG instrument, then fill index gaps. Not started. MEASURED 2026-11-30: 634 of 2,097 tickers have no `epic_lookup` row (FTSE 100 4, FTSE 250 28, S&P 500 30); this is not no-listing evidence. Index membership against official lists is unchecked.
+- **Incident 2026-11-30:** data-quality, told to make no IG calls, ran ig_shim._heuristic_epic (up to 33 live GETs per run, possibly twice); IG returned 403 allowance errors. reliability is checking the effect on trading. Fix owed: read-only SME work must be unable to reach IG.
 - Record: `ChangeRequests/20261129.txt`.
 
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions

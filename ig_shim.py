@@ -1650,13 +1650,17 @@ def _missing_epic_alert(why: str, advice: str) -> str:
 
 def _epic_row(ticker: str):
     """(epic_lookup rows for ticker, the hold reason or None). THE one order-hold decision: get_epic and the WATCHING
-    promotion both read it here. A database error raises."""
+    promotion both read it here. A held row moved to epic_lookup_removed holds until cleared. A database error
+    raises."""
     db = get_db()
     try:
-        rows = db.run("select epic, description, order_hold from epic_lookup where ticker = :t", t=ticker)
+        rows = db.run("select epic, description, order_hold from epic_lookup where ticker = :t "
+                      "union all select null, null, order_hold from epic_lookup_removed "
+                      "where ticker = :t and cleared_at is null and order_hold is not null", t=ticker)
     finally:
         db.close()
-    return rows, (f"{_HOLD}{rows[0][2]}" if rows and rows[0][2] else None)
+    held = [r[2] for r in rows if r[2]]
+    return [r for r in rows if r[0]], (f"{_HOLD}{held[0]}" if held else None)
 
 
 def get_epic(ticker: str) -> Optional[str]:

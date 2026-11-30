@@ -230,6 +230,41 @@ Release one ticker once its epic is corrected:
 UPDATE epic_lookup SET order_hold = NULL WHERE ticker = '2502.T';
 ```
 
+### Moving the held rows to `epic_lookup_removed` (quarantine)
+
+A held row that is moved keeps its hold: `get_epic` and the WATCHING promotion also read uncleared
+`epic_lookup_removed.order_hold`. Before it: run `trading-run-schema.yml` (adds that column; without it every epic lookup
+raises), then deploy, and check that none of the eight is on a live order or position. After the move the screens and
+jobs that read `epic_lookup` directly no longer name these tickers. By hand, once; one block, so anything but 8
+inserted and 8 deleted rolls it all back:
+
+```sql
+DO $$
+DECLARE
+    t text[] := ARRAY['2502.T', 'ABDN.L', 'FI', 'FLEX', 'M&M.NS', 'MEGP.L', 'STM', 'XRP'];
+    i integer;
+    d integer;
+BEGIN
+    INSERT INTO epic_lookup_removed (ticker, epic, description, currency, market_type, last_seen, removed_at, reason, order_hold)
+    SELECT ticker, epic, description, currency, market_type, last_seen, now(),
+           '2026-11-30 quarantine: stored IG epic not confirmed as this instrument', order_hold
+      FROM epic_lookup WHERE ticker = ANY(t) AND order_hold IS NOT NULL;
+    GET DIAGNOSTICS i = ROW_COUNT;
+    DELETE FROM epic_lookup WHERE ticker = ANY(t) AND order_hold IS NOT NULL;
+    GET DIAGNOSTICS d = ROW_COUNT;
+    IF i <> 8 OR d <> 8 THEN
+        RAISE EXCEPTION 'quarantine: expected 8 inserted and 8 deleted, got % and %; rolled back', i, d;
+    END IF;
+END $$;
+```
+
+Release a moved ticker with either statement; `get_epic` then finds no cached row and searches IG afresh:
+
+```sql
+UPDATE epic_lookup_removed SET order_hold = NULL WHERE ticker = '2502.T';
+UPDATE epic_lookup_removed SET cleared_at = now(), cleared_note = 'why' WHERE ticker = '2502.T' AND cleared_at IS NULL;
+```
+
 ---
 
 ## 7. Database size

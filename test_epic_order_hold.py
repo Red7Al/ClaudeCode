@@ -1,5 +1,7 @@
 """epic_lookup.order_hold: get_epic refuses a held ticker and the missed-order messages carry the hold text.
 Rows are live epic_lookup rows read 2026-11-30 (2502.T and 3407.T share one epic); order_hold is the runbook's text."""
+import sqlite3
+
 import pytest
 
 import ig_shim
@@ -121,3 +123,71 @@ def test_an_unheld_watching_row_still_reaches_ig(db, monkeypatch):
            "WEB_BRIDGE", "s", None, "HVF", False, None, None)
     ig_shim._promote_watching_order(row)
     assert got == [] and len(posts) == 1 and posts[0]["body"]["epic"] == "AJ.D.3407JT.DAILY.IP"
+
+
+# ---- a held row moved to epic_lookup_removed keeps its hold. sqlite runs the real query over both tables. ----
+class _Sql:
+    def __init__(self, cached=(), removed=()):
+        self.con = sqlite3.connect(":memory:")
+        self.con.execute("create table epic_lookup (ticker text, epic text, description text, order_hold text)")
+        self.con.execute("create table epic_lookup_removed (ticker text, epic text, description text, removed_at text, "
+                         "reason text, cleared_at text, order_hold text)")
+        self.con.executemany("insert into epic_lookup values (?,?,?,?)", cached)
+        self.con.executemany("insert into epic_lookup_removed values (?,?,?,?,?,?,?)", removed)
+
+    def run(self, sql, **kw):
+        return self.con.execute(sql, kw).fetchall()
+
+    def close(self):
+        pass
+
+
+def _moved(cleared=None, hold=HOLD):
+    return ("2502.T", "AJ.D.3407JT.DAILY.IP", "Asahi Kasei Corp", "2026-11-30", "moved", cleared, hold)
+
+
+KEPT = ("3407.T",) + ROWS["3407.T"]
+
+
+def _use(monkeypatch, fake):
+    monkeypatch.setattr(ig_shim, "get_db", lambda: fake)
+
+
+def test_a_moved_held_row_still_refuses_and_ig_is_never_searched(db, monkeypatch):
+    _use(monkeypatch, _Sql([KEPT], [_moved()]))
+    assert ig_shim.get_epic("2502.T") is None
+    assert ig_shim.epic_missing_why("2502.T") == f"order hold: {HOLD}"
+    assert ig_shim.get_epic("3407.T") == "AJ.D.3407JT.DAILY.IP"
+
+
+def test_the_hold_wins_over_a_row_that_has_come_back(db, monkeypatch):
+    _use(monkeypatch, _Sql([("2502.T",) + ROWS["3407.T"]], [_moved()]))
+    assert ig_shim.get_epic("2502.T") is None
+    assert ig_shim.epic_missing_why("2502.T") == f"order hold: {HOLD}"
+
+
+@pytest.mark.parametrize("removed", [_moved(cleared="2026-12-01"), _moved(hold=None)])
+def test_a_cleared_or_unheld_removed_row_is_no_hold_and_no_cached_match(db, monkeypatch, removed):
+    _use(monkeypatch, _Sql([], [removed]))
+    assert ig_shim._epic_row("2502.T") == ([], None)
+
+
+def test_a_moved_held_watching_row_is_not_promoted(db, monkeypatch):
+    _use(monkeypatch, _Sql([], [_moved()]))
+    ok, got, posts = _promote(monkeypatch)
+    assert ok is False and posts == []
+    assert got[0][0] == f"[watching order] order hold: {HOLD}"
+
+
+def test_the_migration_adds_the_removed_table_hold_after_the_table_is_created():
+    names = [n for n, _ in run_schema.MIGRATIONS]
+    assert ("epic_lookup_removed: add order_hold",
+            "ALTER TABLE epic_lookup_removed ADD COLUMN IF NOT EXISTS order_hold text") in run_schema.MIGRATIONS
+    assert names.index("epic_lookup_removed: create") < names.index("epic_lookup_removed: add order_hold")
+
+
+def test_an_empty_hold_on_a_removed_row_is_no_hold_and_no_epicless_cached_row(db, monkeypatch):
+    # Test specialist 2026-11-30: '' passes "order_hold is not null" but is no hold (as on epic_lookup); the epic-less
+    # removed row must never be returned as a cached row (rows[0][0] would be None).
+    _use(monkeypatch, _Sql([], [_moved(hold="")]))
+    assert ig_shim._epic_row("2502.T") == ([], None)
