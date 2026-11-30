@@ -8,6 +8,40 @@ Companion docs: `IONOS_DEPLOYMENT.md` (deployment detail), `docs/METHOD.md` (the
 
 ---
 
+## Live access (who may log in to IG or write to the database)
+
+`db_pool.live_access` allows it only when one of these is set:
+
+| Where | Why it is allowed |
+|---|---|
+| GitHub Actions (every workflow: scans, Order Bridge, schema, backfills, `trading-query.yml`) | `GITHUB_ACTIONS=true`, set by the runner |
+| The website on IONOS | `HVF_WEB_TIER=1`, set by `cgi-bin/app.py` |
+| A deliberate operator run from a shell | `HVF_LIVE=1`, set for that one command |
+
+Anywhere else an IG login is refused before anything is sent (`LiveAccessRefused`), and every database session is
+read-only, so a write fails with Postgres's "cannot execute ... in a read-only transaction". Reads still work.
+
+Prefix the command, for that run only. **Never put `HVF_LIVE` in `.env`** and never export it in a shell profile.
+
+```bash
+HVF_LIVE=1 ./.venv/Scripts/python.exe run_schema.py
+```
+
+By hand this is needed for anything that writes or logs in to IG: `run_schema.py`, `run_price_history_prune.py`,
+`migrate_runtime_state_to_supabase.py --apply`, `migrate_secrets_to_supabase.py`, `mcap_backfill.py`,
+`price_audit.py`, `run_data_quality_audit.py` (and `--lookup-epic` / `--verify-epic`), the `scripts/repair_*.py`
+repairs, any report or job run locally, and a local web server (`hvf_web/run.bat`) that saves settings or places orders.
+Some reads run schema DDL first
+(`instrument_metrics.ensure_schema` outside the website), so they fail the same way and need `HVF_LIVE=1`.
+`./deploy_ionos.sh` needs nothing (it opens no database or IG session). `verify_live_report.py` needs nothing for the
+Scanner Report; a tab that logs in to IG shows the refusal. SQL typed into the Supabase editor (the order-hold blocks
+below) does not pass through this gate, nor do Supabase Storage calls or email.
+
+`live_state` tests are skipped unless `HVF_LIVE_STATE_TESTS=1`; even then they get a read-only database and no IG login
+unless `HVF_LIVE=1` is also set.
+
+---
+
 ## 1. Is everything healthy right now?
 
 Four checks, all unauthenticated, ~30 seconds:

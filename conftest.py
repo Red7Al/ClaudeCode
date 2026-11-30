@@ -18,9 +18,21 @@
 # some other test warmed. Any future cache of this kind should be reset here too.
 # ======================================================================================================================
 
+import os
 import re
 
 import pytest
+
+
+def pytest_collection_modifyitems(config, items):
+    """live_state tests use the real database and accounts. MEASURED 2026-11-29: a run without -m "not live_state"
+    reached the live database by accident. They are skipped unless HVF_LIVE_STATE_TESTS=1 is set on purpose."""
+    if os.environ.get("HVF_LIVE_STATE_TESTS") == "1":
+        return
+    skip = pytest.mark.skip(reason="live_state: uses live data; set HVF_LIVE_STATE_TESTS=1 to run it")
+    for item in items:
+        if item.get_closest_marker("live_state"):
+            item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +52,21 @@ def _clear_account_scope_cache():
     _reset()
     yield
     _reset()
+
+
+@pytest.fixture(autouse=True)
+def _tests_pass_the_live_access_gate(request, monkeypatch):
+    """db_pool.live_access refuses IG logins and database writes outside Actions, the website and HVF_LIVE=1. Tests
+    stub both, so the gate is open IN THIS PROCESS only (never via an env var, which a subprocess would inherit).
+    test_live_access.py restores the real function. live_state tests keep the real gate."""
+    if not request.node.get_closest_marker("live_state"):
+        try:
+            import db_pool
+        except Exception:
+            db_pool = None
+        if db_pool is not None:
+            monkeypatch.setattr(db_pool, "live_access", lambda what: None, raising=False)
+    yield
 
 
 @pytest.fixture(autouse=True)

@@ -13,7 +13,7 @@ python build_ionos_package.py
 
 Before switching traffic:
 
-1. Run `python migrate_runtime_state_to_supabase.py --apply` from a trusted machine and confirm every store
+1. Run `python migrate_runtime_state_to_supabase.py --apply` with `HVF_LIVE=1` (`docs/OPS_RUNBOOK.md`, Live access) from a trusted machine and confirm every store
    reports `migrated` or `verified`. The command retains every local original.
 2. Configure `SUPABASE_USER`, `SUPABASE_DB_PASSWORD`, `APP_SECRET_KEY`, `WEB_USERS_FERNET_KEY` and the
    dedicated server-only `SUPABASE_SCANNER_WEB_KEY` as IONOS

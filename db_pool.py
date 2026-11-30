@@ -323,6 +323,42 @@ def _is_batch_job() -> bool:
     return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
 
 
+# -- Who may act on live data (owner-approved 2026-11-30) ------------------------------------------------
+#
+# A developer or agent shell finds the live credentials in .env. 2026-11-29 the whole suite ran against the real
+# database; 2026-11-30 a read-only task made live IG calls. So only GitHub Actions, the website (HVF_WEB_TIER, set by
+# cgi-bin/app.py) and a run marked HVF_LIVE=1 may log in to IG or write to the database. Anywhere else reads only.
+class LiveAccessRefused(RuntimeError):
+    """This process may not act on live data."""
+
+
+def live_access(what: str) -> None:
+    """Return if this process may do `what` on live data, else raise LiveAccessRefused naming why."""
+    if _is_batch_job() or os.environ.get("HVF_WEB_TIER") == "1" or os.environ.get("HVF_LIVE") == "1":
+        return
+    raise LiveAccessRefused(f"{what} refused: not GitHub Actions, not the website, and HVF_LIVE is not 1. "
+                            "For a deliberate operator run set HVF_LIVE=1 (docs/OPS_RUNBOOK.md, Live access).")
+
+
+def _read_only_unless_live(conn):
+    """Make the session read-only when live_access refuses. If that cannot be done the connection is not used."""
+    try:
+        live_access("database write")
+        return conn
+    except LiveAccessRefused as refused:
+        log.warning(f"read-only database session -- {refused}")
+    try:
+        conn.run("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+    except Exception as e:
+        try:
+            conn.close()
+        except Exception as close_error:
+            log.warning(f"closing the unprotected connection also failed: {close_error}")
+        raise DatabaseUnavailable(f"could not make the database session read-only ({type(e).__name__}: {e}); "
+                                  "connection closed") from e
+    return conn
+
+
 def _pool_full_patience() -> float:
     if not _is_batch_job():
         return 0.0
@@ -356,7 +392,7 @@ def _connect(timeout: int = 15, attempts: int = 3):
         raise DatabaseUnavailable(f"Supabase unreachable; not retrying for "
                                   f"{_down_until - time.monotonic():.0f}s more")
     try:
-        conn = _connect_with_retry(timeout, attempts)
+        conn = _read_only_unless_live(_connect_with_retry(timeout, attempts))
     except Exception:
         if web_tier:
             _down_until = time.monotonic() + _WEB_DOWN_SECS

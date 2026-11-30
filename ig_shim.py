@@ -205,6 +205,7 @@ import requests
 import pg8000.native
 
 import account_scope as _account_scope   # which working_orders rows belong to which trading account
+import db_pool as _db_pool               # live_access: who may log in to IG
 
 from config import (
     EPIC_MAP,
@@ -483,7 +484,8 @@ class IGSession:
     def authenticate(self):
         """Authenticate with IG and store session tokens. While IG is refusing this account's login, every job is
         held to one test login per LOGIN_PROBE_INTERVAL_S (see "Login pause" above); any other call raises IGLoginBlocked
-        without contacting IG."""
+        without contacting IG. A process that may not act on live data raises db_pool.LiveAccessRefused first."""
+        _db_pool.live_access("IG login")
         acct = self._account_id
         block = _read_block(acct)
         if block and _now() - float(block.get("last_try") or 0) < LOGIN_PROBE_INTERVAL_S:
@@ -616,6 +618,7 @@ def _try_login() -> tuple:
     IG 5xx: IG received that login and may have counted it as failed, so a refused account is sent at most ONE
     login per call (owner 2026-10-18: "please do not have 1140 login errors in such close proximity to each
     other" -- the 10-17 23:01 price audit logged in afresh per instrument, 1,140 times, all refused 401).
+      "not_allowed" -- this process may not log in (db_pool.live_access); nothing was sent.
     Private: callers use login_for_job. Deliberately NOT a latch on the session: the order bridge uses it and
     must still be able to log in on its next call."""
     reached = 0
@@ -626,6 +629,9 @@ def _try_login() -> tuple:
         except IGLoginBlocked as e:                       # paused after a refusal: nothing was sent to IG
             log.error(f"IG login not attempted: {e}")
             return "blocked", str(e), reached
+        except _db_pool.LiveAccessRefused as e:           # developer shell: nothing sent, and no fault to email
+            log.error(f"IG login not attempted: {e}")
+            return "not_allowed", str(e), reached
         except requests.HTTPError as e:
             status = getattr(e.response, "status_code", None)
             if status is None:
@@ -660,7 +666,7 @@ def _try_login() -> tuple:
 
 
 _LOGIN_NOTES = {"refused": "IG LOGIN REFUSED", "unreachable": "IG UNREACHABLE", "error": "IG LOGIN ERROR",
-                "blocked": "IG LOGINS PAUSED"}
+                "blocked": "IG LOGINS PAUSED", "not_allowed": "IG ACCESS NOT ALLOWED"}
 
 
 def login_for_job(job: str):
