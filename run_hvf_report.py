@@ -157,41 +157,43 @@ log = logging.getLogger("hvf_report")
 # ----------------------------------------------------------------------------------------------------------------------
 
 FTSE100 = [
-    # Full 100 constituents — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
+    # 102 names — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
     # BT.A (LSE) → BT-A.L (Yahoo uses hyphen); SN. → SN.L; NG. → NG.L; BA. → BA.L; JD. → JD.L
     "III.L", "ADM.L", "AAF.L", "ALW.L", "AAL.L", "ANTO.L", "ABF.L", "AZN.L",
-    "AUTO.L", "AV.L", "BAB.L", "BA.L", "BARC.L", "BTRW.L", "BEZ.L", "BKG.L",
+    "AUTO.L", "AV.L", "BAB.L", "BA.L", "BARC.L", "BTRW.L", "BEZ.L",
     "BP.L", "BATS.L", "BLND.L", "BT-A.L", "BNZL.L", "BRBY.L", "CNA.L", "CCEP.L",
     "CCH.L", "CPG.L", "CTEC.L", "CRDA.L", "DCC.L", "DGE.L", "DPLM.L", "EDV.L",
-    "ENT.L", "EXPN.L", "FCIT.L", "FRES.L", "GAW.L", "GLEN.L", "GSK.L", "HLN.L",
+    "EXPN.L", "FCIT.L", "FRES.L", "GAW.L", "GLEN.L", "GSK.L", "HLN.L",
     "HLMA.L", "HSX.L", "HWDN.L", "HSBA.L", "ICG.L", "IGG.L", "IHG.L", "IMI.L",
     "IMB.L", "INF.L", "IAG.L", "ITRK.L", "JD.L", "BGEO.L", "KGF.L", "LAND.L",
     "LGEN.L", "LLOY.L", "LMP.L", "LSEG.L", "MNG.L", "MKS.L", "MRO.L", "MTLN.L",
-    "MNDI.L", "NG.L", "NWG.L", "NXT.L", "PSON.L", "PSH.L", "PSN.L", "PCT.L",
-    "PRU.L", "RKT.L", "REL.L", "RTO.L", "RMV.L", "RIO.L", "RR.L", "SGE.L",
+    "NG.L", "NWG.L", "NXT.L", "PSON.L", "PSH.L", "PCT.L",
+    "PRU.L", "RKT.L", "REL.L", "RTO.L", "RIO.L", "RR.L", "SGE.L",
     "SBRY.L", "SDR.L", "SMT.L", "SGRO.L", "SVT.L", "SHEL.L", "SMIN.L", "SN.L",
     "SPX.L", "SSE.L", "STAN.L", "SDLF.L", "STJ.L", "TSCO.L", "BBOX.L", "ULVR.L",
     "UU.L", "VOD.L", "WEIR.L", "WTB.L",
+    # Moved in from the other FTSE index (owner 2026-11-30).
+    "ABDN.L", "CCC.L", "EZJ.L", "INVP.L", "ITH.L", "BBY.L", "WPP.L",
 ]
 
 FTSE250 = [
-    # Full 250 constituents — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
+    # 248 names — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
     # Investment trusts / closed-end funds are included; scanner handles Yahoo misses gracefully.
-    "3IN.L", "FOUR.L", "AAS.L", "ABDN.L", "ASL.L", "AEP.L", "ALFA.L", "ATT.L",
+    "3IN.L", "FOUR.L", "AAS.L", "ASL.L", "AEP.L", "ALFA.L", "ATT.L",
     "AO.L", "APN.L", "ASHM.L", "AIE.L", "AML.L", "ATYM.L", "AGT.L", "AVON.L",
-    "BME.L", "BGFD.L", "USA.L", "BBY.L", "BCG.L", "BNKR.L", "BAG.L", "AJB.L",
+    "BME.L", "BGFD.L", "USA.L", "BCG.L", "BNKR.L", "BAG.L", "AJB.L",
     "BWY.L", "BHMG.L", "BYG.L", "BPCR.L", "BRGE.L", "BRSC.L", "BRWM.L", "BSIF.L",
     "BOY.L", "BREE.L", "BPT.L", "BUT.L", "BYIT.L", "CCR.L", "CLDN.L", "CGT.L",
     "CWR.L", "CHG.L", "CSN.L", "CHRY.L", "CTY.L", "CKN.L", "CBG.L", "CMCX.L",
-    "COA.L", "CCC.L", "COST.L", "CWK.L", "CURY.L", "CVSG.L", "DLN.L", "DSCV.L",
-    "DOM.L", "DRX.L", "DOCS.L", "DNLM.L", "EZJ.L", "EDIN.L", "EWI.L", "ELM.L",
+    "COA.L", "COST.L", "CWK.L", "CURY.L", "CVSG.L", "DLN.L", "DSCV.L",
+    "DOM.L", "DRX.L", "DOCS.L", "DNLM.L", "EDIN.L", "EWI.L", "ELM.L",
     "ENOG.L", "ESCT.L", "EWG.L", "FCSS.L", "FEML.L", "FEV.L", "FSV.L", "FGT.L",
     "FGP.L", "FGEN.L", "FSG.L", "FRAS.L", "FCH.L", "GFRD.L", "GAMA.L", "GBG.L",
     "GCP.L", "GEN.L", "GNS.L", "GSCT.L", "GDWN.L", "GFTU.L", "GRI.L", "GPE.L",
     "UKW.L", "GNC.L", "GRG.L", "HMSO.L", "HBR.L", "HVPE.L", "HWG.L", "HAS.L",
     "HTWS.L", "HFEL.L", "HSL.L", "HRI.L", "HGT.L", "HICL.L", "HIK.L", "HILS.L",
     "HFG.L", "HOC.L", "BOWL.L", "HTG.L", "IBST.L", "ICGT.L", "IEM.L", "INCH.L",
-    "IHP.L", "IPF.L", "INPP.L", "IWG.L", "IAD.L", "INVP.L", "IPO.L", "ITH.L",
+    "IHP.L", "IPF.L", "INPP.L", "IWG.L", "IAD.L", "IPO.L",
     "ITV.L", "JMAT.L", "JSG.L", "JAM.L", "JCH.L", "JEMI.L", "JMGI.L", "JEDT.L",
     "JEGI.L", "JGGI.L", "JIGI.L", "JFJ.L", "JTC.L", "JUP.L", "KNOS.L", "KLR.L",
     "KIE.L", "LRE.L", "LWDB.L", "EMG.L", "MSLH.L", "MEGP.L", "MRC.L", "MRCH.L",
@@ -207,8 +209,10 @@ FTSE250 = [
     "THRL.L", "TATE.L", "TW.L", "TBCG.L", "TEP.L", "TMPL.L", "TEM.L", "TRIG.L",
     "THG.L", "TCAP.L", "TRN.L", "TPK.L", "TRY.L", "TRST.L", "TFIF.L", "UTG.L",
     "UEM.L", "VSVS.L", "VCT.L", "VEIL.L", "VOF.L", "VTY.L", "FAN.L", "WOSG.L",
-    "JDW.L", "SMWH.L", "WIX.L", "WIZZ.L", "WKP.L", "WWH.L", "WPP.L", "XPP.L",
+    "JDW.L", "SMWH.L", "WIX.L", "WIZZ.L", "WKP.L", "WWH.L", "XPP.L",
     "XPS.L", "ZIG.L",
+    # Moved in from the other FTSE index (owner 2026-11-30).
+    "BKG.L", "ENT.L", "MNDI.L", "PSN.L", "RMV.L",
 ]
 
 # Complete S&P 500 list as at 2026-08-22: 503 listed share classes from the current public constituent

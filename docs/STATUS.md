@@ -33,6 +33,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - FTSE 250, instrument-master (source Wikipedia, not official): 212 of the current FTSE 250 have a stored epic, 38 do not; add 20, remove 20. List: ChangeRequests/20261130-ftse250_check.list. Nothing changed.
 - Decision: a share in two indices shows in both, its membership held once in one single place; overall totals count it once (owner 2026-11-30). Replaces the one-market rule. A shared share is traded if any of its markets is on, in either direction (owner 2026-11-30). Not built.
 - Decision: FTSE 350 is not a separate market: it is the FTSE 100 and FTSE 250 together, derived, not stored separately (owner 2026-11-30).
+- 2026-11-30: instrument-master checked FTSE 100/250 against FTSE Russell lists (published 2026-11-19, position at 30 September): 11 leavers provider-confirmed; BEZ, SDR, HWG, SNR from Wikipedia only; none has an open order or position (database). Owner asked to confirm removing the 15: unanswered. List: ChangeRequests/20261130-ftse350_changes.list. Nothing removed.
+- 2026-11-30, **in the working tree, not committed or deployed**: the 12 moves between FTSE 100 and FTSE 250 (100 to 250: BKG ENT MNDI PSN RMV; 250 to 100: ABDN CCC EZJ INVP ITH BBY WPP). Lists now 102 and 248; no additions or removals. Stored `squeeze_history.market` not rewritten by this change; the daily recorder will relabel a funnel that is still in the scan (`squeeze_history.store`, `update_existing`).
 - Record: `ChangeRequests/20261129.txt`.
 
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions

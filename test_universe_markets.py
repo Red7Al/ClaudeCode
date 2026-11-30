@@ -79,3 +79,14 @@ def test_group_by_market_places_midcap_between_sp500_and_dax():
     groups = group_by_market(rows, n=5, market_of=lambda r: r[3], market_order=MARKET_ORDER)
     names = [g[0] if isinstance(g, tuple) else g.get("market") for g in groups]
     assert names == ["NASDAQ 100", "S&P 500", MARKET, "DAX"], names
+
+
+def test_ftse_moves_between_the_two_indices_2026_11_30():
+    """Owner 2026-11-30: 12 moves between FTSE 100 and FTSE 250 only; no additions, no removals."""
+    down = {"BKG.L", "ENT.L", "MNDI.L", "PSN.L", "RMV.L"}
+    up = {"ABDN.L", "CCC.L", "EZJ.L", "INVP.L", "ITH.L", "BBY.L", "WPP.L"}
+    top, mid = UNIVERSE["FTSE 100"], UNIVERSE["FTSE 250"]
+    assert up <= set(top) and not up & set(mid)
+    assert down <= set(mid) and not down & set(top)
+    assert (len(top), len(set(top)), len(mid), len(set(mid))) == (102, 102, 248, 248)
+    assert "BBY" in UNIVERSE["S&P 500"], "Best Buy is a different instrument from BBY.L"
