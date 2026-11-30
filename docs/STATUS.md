@@ -15,10 +15,12 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - Decision (owner 2026-11-29): the project-manager may mark a panel SME that does not apply as "does not apply, because ..." without launching it.
 - **Live duplicate-order fault (2026-11-29):** 26 epics are shared by several tickers and the guard kept only one. Fix in `ig_shim.py`, `hvf_web/order_bridge.py`, `test_order_bridge.py`: security SAFE, test-specialist SHIP (2476 passed; at most 29 extra tickers skipped), as reported by those SMEs. Committed, pushed and deployed (336aa00, live build 2d2ba9461cab); Bridge runs 2026-11-30 06:01 and 08:01 UTC (84dd603) succeeded: 4 then 3 instruments skipped for IG working orders, placed 0 of 17, no shared-epic line logged, so the shared-ticker skip is not yet observed.
 - test-specialist SHIP for 87d9a80, 370d246 (live migration not verified) and 8210570. Dormant defect: `ig_shim.py:1565` logs the raw error in ENFORCE mode.
-- Open: `precheck_tests.py:14` decodes the diff as cp1252 and crashes; the bridge places nothing for the second user (no trading profile, `IdentityUnresolved`), expected or not unchecked; shared epic rows are often wrong (instrument-master, data-quality).
+- Open: `precheck_tests.py:14` decodes the diff as cp1252 and crashes; shared epic rows are often wrong (instrument-master, data-quality).
 - Order Bridge IG login 403 (11-18, 11-20, 11-27 13:41; reliability): IG's reply is now logged and emailed (`ig_shim._refusal_answer`). Security SAFE (unproven gap: an HTML title of 80 letters or fewer is copied); test-specialist SHIP (2484 passed, 17 skipped), 3 added tests included. Committed, pushed and deployed (84dd603, live build b4e6eb6facac); not yet seen on a real refusal.
 - **Incident 2026-11-29:** the whole suite, including `live_state`, was run by accident against the real database. Test-specialist: no cleanup needed, no IG call or email; one F and one E unidentified. Fix owed: make `live_state` impossible to run by accident.
 - Unverified: whether the cron-job.org Order Bridge job is enabled.
+- Decision (owner 2026-11-30): the Order Bridge places for a user only if they have set up a trading profile; refusing a user without one is not a fault. DERIVED, not run: the scheduled bridge acts for the owner's profile only, so a second user's profile alone would not produce orders.
+- The 2026-11-29 complaint is not confirmed sent: nothing was found to send in `/feedback`.
 - Record: `ChangeRequests/20261129.txt`.
 
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions

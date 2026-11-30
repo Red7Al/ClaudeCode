@@ -272,6 +272,8 @@ workflow file changes, put today's date in its `name:`.
   **The Slack code stays (it may be used in future) but nothing posts to it now -- owner 2026-11-14:** `notify.slack_enabled`
   is OFF unless `slack_ch_<channel>` is explicitly on, and an unreadable config is OFF (measured that day: `alerts` was
   unset, therefore ON, with a webhook configured). `test_slack_is_off.py` also fails any module that posts without asking it.
+- **The Order Bridge places orders for a user only if they have set up a trading profile (owner 2026-11-30).** Refusing a
+  user without one is expected behaviour, not a fault (`hvf_web/order_bridge._already_working`).
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
