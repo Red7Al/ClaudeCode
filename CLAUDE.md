@@ -277,6 +277,8 @@ workflow file changes, put today's date in its `name:`.
 - **Instruments with no matching IG instrument are quarantined, originals kept, and index gaps are then filled (owner 2026-11-30).**
   A missing `epic_lookup` row is not evidence of no IG instrument: evidence, lineage check, exact-list confirmation (rule 6) and the
   addition gates (`instrument-master`, same-day market-cap and sector backfills) apply.
+- **The FTSE 100 is kept at 100 tradable instruments, topped up where short (owner 2026-11-30).** Extended 2026-11-30 to the FTSE 250 (kept at 250); no other index;
+  additions pass the `instrument-master` gates and same-day backfills. But no non-member stand-in is added where IG does not list a FTSE 100/250 member; the index stays short on tradable names (owner 2026-11-30).
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
