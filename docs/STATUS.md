@@ -31,6 +31,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - FTSE 100, instrument-master (source Wikipedia, not official): 94 of the real FTSE 100 tradable on stored epics; remove BEZ BKG ENT MNDI PSN RMV SDR; add ABDN BBY CCC EZJ INVP ITH WPP. Stand-in question answered (below). Nothing changed.
 - Decision: no non-member stand-in is added where IG does not list a FTSE 100/250 member; the index stays short on tradable names (owner 2026-11-30).
 - FTSE 250, instrument-master (source Wikipedia, not official): 212 of the current FTSE 250 have a stored epic, 38 do not; add 20, remove 20. List: ChangeRequests/20261130-ftse250_check.list. Nothing changed.
+- Decision: each instrument is in exactly one market, and that membership is held in one single place in the system (owner 2026-11-30). Not built: MEASURED, market is derived in several places. Which market a two-index share takes is not yet confirmed.
+- Decision: FTSE 350 is not a separate market: it is the FTSE 100 and FTSE 250 together, derived, not stored separately (owner 2026-11-30).
 - Record: `ChangeRequests/20261129.txt`.
 
 ## 0b. 2026-11-21 -- epics: owner's target and open decisions

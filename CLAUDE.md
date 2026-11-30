@@ -279,6 +279,8 @@ workflow file changes, put today's date in its `name:`.
   addition gates (`instrument-master`, same-day market-cap and sector backfills) apply.
 - **The FTSE 100 is kept at 100 tradable instruments, topped up where short (owner 2026-11-30).** Extended 2026-11-30 to the FTSE 250 (kept at 250); no other index;
   additions pass the `instrument-master` gates and same-day backfills. But no non-member stand-in is added where IG does not list a FTSE 100/250 member; the index stays short on tradable names (owner 2026-11-30).
+- **Market membership:** each instrument is in exactly one market, and that membership is held in one single place in the system (owner 2026-11-30).
+- FTSE 350 is not a separate market: it is the FTSE 100 and FTSE 250 together, derived, not stored separately (owner 2026-11-30).
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
