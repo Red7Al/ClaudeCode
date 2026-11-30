@@ -659,6 +659,11 @@ MIGRATIONS = [
         "epic_lookup: add order_hold",
         "ALTER TABLE epic_lookup ADD COLUMN IF NOT EXISTS order_hold text"
     ),
+    # A held row moved out of epic_lookup keeps its hold here while uncleared (docs/OPS_RUNBOOK.md).
+    (
+        "epic_lookup_removed: add order_hold",
+        "ALTER TABLE epic_lookup_removed ADD COLUMN IF NOT EXISTS order_hold text"
+    ),
 
 ]
 

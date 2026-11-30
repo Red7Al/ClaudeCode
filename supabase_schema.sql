@@ -69,7 +69,8 @@ create table if not exists epic_lookup_removed (
     removed_at   timestamptz,
     reason       text,
     cleared_at   timestamptz,
-    cleared_note text
+    cleared_note text,
+    order_hold   text            -- non-null and not cleared = no orders for this ticker
 );
 alter table epic_lookup_removed enable row level security;
 create index if not exists epic_lookup_removed_ticker_open_idx

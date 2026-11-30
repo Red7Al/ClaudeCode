@@ -422,6 +422,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 - A cache miss with no Yahoo company name and no pin is refused and the reason reads `No IG epic found -- <cause>` (`ig_shim.epic_missing_why` returns the cause, consuming it). A cache hit with no name is used and logged UNCHECKED. The website stays open (no yfinance there). A missing IG price or missing stored close fails the price check.
 - OIL is pinned to `CC.D.CL.USS.IP` (US crude, WTI; same as the cached row and `config.EPIC_MAP`) because Yahoo has no company name for a commodity (2026-11-21).
 - `order_hold` (reason and date): while set, `get_epic` returns None for that ticker and the alert gives the reason. Keyed on the ticker, not the epic. Release by setting it to null (`docs/OPS_RUNBOOK.md`).
+- `epic_lookup_removed.order_hold`: a held row moved to that table keeps its hold while `order_hold` is set and `cleared_at` is null.
 
 | column | type | null |
 |---|---|---|
