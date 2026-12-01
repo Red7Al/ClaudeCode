@@ -1550,20 +1550,46 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
             and _depositary(ig_name) and not _depositary(yahoo_name))
 
 
-def identity_verdict(ticker: str, epic: str, ig_name: str, yahoo_name: str) -> str:
-    """What a stored epic row is for its ticker: 'WRONG' (_wrong_market), 'UNVERIFIED' (a name is missing or only the
-    symbol, or the two are the same string, so one may have been copied from the other: never OK), 'OK' (confirmed pair
-    or the same core name) or 'NAME_REVIEW'."""
+_SHARE_FAMILIES = tuple(f for families in _SUFFIX_FAMILY.values() for f in families) + _US_FAMILIES
+
+
+def name_confirmed(ticker: str, epic: str, ig_name: str, yahoo_name: str) -> bool:
+    """The name rule: the same core name (strict), from two sources -- or waived, by a pin or _IDENTITY_CONFIRMED pair,
+    or by a heuristic pin outside the share families (FX, indices: there is no company to name)."""
+    if _is_verified_epic(ticker, epic) or (_EPIC_HEURISTIC_PINS.get(ticker) == epic
+                                           and not epic.startswith(_SHARE_FAMILIES)):
+        return True
+    return not _names_unusable(ig_name, yahoo_name) \
+        and instrument_names_match(ticker, ig_name, yahoo_name, strict=True)
+
+
+def _names_unusable(ig_name: str, yahoo_name: str) -> bool:
+    """A name is missing, or the two are the same string, so one may have been copied from the other. The caller has
+    already blanked a name that is only the symbol."""
+    ig, yahoo = (ig_name or "").strip().lower(), (yahoo_name or "").strip().lower()
+    return not ig or not yahoo or ig == yahoo
+
+
+def identity_verdict(ticker: str, epic: str, ig_name: str, yahoo_name: str, ig_type: str = None,
+                     expected_type: str = None, price_match: bool = None) -> str:
+    """THE verdict on a (ticker, epic) pair. 'WRONG' (_wrong_market), 'UNVERIFIED' (a name is missing or only the symbol,
+    or the two are the same string: never OK), 'OK' (confirmed pair or the same core name) or 'NAME_REVIEW'. Only the
+    evidence job gives IG's type, the expected type and whether the price matched, and only then can the answer be
+    'PROVEN' (else 'NOT_PROVEN', or one of the failures above); there a pin or confirmation waives the name rule, a
+    missing name included."""
     if is_placeholder_name(yahoo_name, ticker):
         yahoo_name = ""
     if _wrong_market(ticker, epic, ig_name, yahoo_name):
         return "WRONG"
-    ig, yahoo = (ig_name or "").strip().lower(), (yahoo_name or "").strip().lower()
-    if not ig or not yahoo or ig == yahoo:
+    evidence = not (ig_type is None and expected_type is None and price_match is None)
+    unusable = _names_unusable(ig_name, yahoo_name)
+    if unusable and not (evidence and name_confirmed(ticker, epic, ig_name, yahoo_name)):
         return "UNVERIFIED"
-    if _is_verified_epic(ticker, epic) or instrument_names_match(ticker, ig_name, yahoo_name, strict=True):
+    if not name_confirmed(ticker, epic, ig_name, yahoo_name):
+        return "NAME_REVIEW"
+    if not evidence:
         return "OK"
-    return "NAME_REVIEW"
+    return "PROVEN" if ig_type and ig_type == expected_type and price_match else "NOT_PROVEN"
 
 
 # THE switch for automatic order_hold writing (the identity sweep and get_epic's wrong-name cache hit). OFF until the

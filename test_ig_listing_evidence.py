@@ -34,7 +34,7 @@ class _Refusal(ig_shim.requests.HTTPError):
         super().__init__(f"{status} refused", response=response)
 
 
-def _details(name="Prudential PLC", kind="SHARES", bid=1180.0, offer=1181.0):
+def _details(name="Prudential", kind="SHARES", bid=1180.0, offer=1181.0):
     """A /markets/{epic} answer: the keys ig_shim reads, plus instrument.type and .unit (IG's API names, not seen live)."""
     return {"instrument": {"name": name, "type": kind, "unit": "AMOUNT", "currencies": [{"code": "GBP"}]},
             "snapshot": {"bid": bid, "offer": offer, "marketStatus": "EDITS_ONLY"}}
@@ -125,7 +125,7 @@ def test_a_stored_code_that_passes_all_four_rules_is_proven(monkeypatch):
     assert stop is None and asked == [PATH]
     assert (row["outcome"], row["verdict"], row["epic"]) == ("listed", "proven", EPIC)
     assert (row["ig_name"], row["ig_type"], row["ig_currency"], row["ig_unit"], row["ig_status"]) == \
-        ("Prudential PLC", "SHARES", "GBP", "AMOUNT", "EDITS_ONLY")
+        ("Prudential", "SHARES", "GBP", "AMOUNT", "EDITS_ONLY")
     assert (row["bid"], row["offer"], row["closes"], row["matched_close"], row["price_scale"]) == \
         (1180.0, 1181.0, "[1180.0]", 1180.0, 1)
     assert (row["our_name"], row["our_name_source"]) == ("Prudential plc", "Yahoo longName/shortName")
@@ -148,8 +148,9 @@ def test_any_failed_rule_goes_to_a_person_and_says_which(monkeypatch, details, y
     row, _ = _job().collect("PRU.L", epic, "FTSE 100")
     assert row["verdict"] == "person"
     assert [r for r in RULES if not row[r]] == [failed]
-    assert row["why"].startswith({"price_ok": "price", "type_ok": "type", "market_ok": "wrong market",
-                                  "name_ok": "name"}[failed])
+    assert row["why"].startswith("verdict ")
+    assert {"price_ok": "; price:", "type_ok": "; type:", "market_ok": "; wrong market:",
+            "name_ok": "; name:"}[failed] in row["why"]
 
 
 def test_a_404_on_a_stored_code_is_evidence_for_a_person(monkeypatch):
@@ -224,7 +225,8 @@ def test_an_unreadable_close_or_yahoo_is_an_error_not_a_verdict(monkeypatch):
 def test_a_refusal_stops_and_names_its_cause(monkeypatch, refusal):
     _wire(monkeypatch, {PATH: refusal})
     row, stop = _job().collect("PRU.L", EPIC, "FTSE 100")
-    assert str(refusal.response.status_code) in stop and row["outcome"] == "error" and row["last_error"] in stop
+    assert f"HTTP {refusal.response.status_code}" in stop and row["outcome"] == "error"
+    assert f"HTTP {refusal.response.status_code}" in row["last_error"] and "/markets" not in stop
 
 
 def test_a_403_in_the_name_search_also_stops(monkeypatch):
@@ -240,6 +242,10 @@ def test_a_login_pause_stops_and_records_nothing(monkeypatch):
     assert row is None and "IG logins paused" in stop
 
 
+def _paced(job):
+    assert ig_shim.session.min_interval == job.SECONDS_PER_CALL == 6
+
+
 def _run(monkeypatch, results, block=None, note=None, clock=None):
     """results: ticker -> (outcome, stop)."""
     job = _job()
@@ -248,7 +254,7 @@ def _run(monkeypatch, results, block=None, note=None, clock=None):
     monkeypatch.setattr(ig_shim, "_read_block", lambda a: block)
     monkeypatch.setattr(ig_shim, "login_for_job", lambda n: logins.append(n) or note)
     monkeypatch.setattr(job, "pending", lambda: [(t, None, "FX") for t in results])
-    monkeypatch.setattr(job, "collect", lambda t, e, m: (
+    monkeypatch.setattr(job, "collect", lambda t, e, m: _paced(job) or (
         job._row(t, "", results[t][0], why="cause " + t), results[t][1]))
     monkeypatch.setattr(job, "save", lambda r: saved.append(r["ticker"]))
     monkeypatch.setattr(job, "_proven_now", lambda: 0)
@@ -274,7 +280,7 @@ def test_it_stops_when_the_window_closes(monkeypatch):
 
 def test_five_errors_in_a_row_stop_the_run_and_fail_it(monkeypatch, caplog):
     code, saved, _ = _run(monkeypatch, {t: ("error", None) for t in "ABCDEFG"})
-    assert code == 1 and saved == list("ABCDE") and "5 errors in a row, the last: cause E" in caplog.text
+    assert code == 1 and saved == list("ABCDE") and "5 errors in a row" in caplog.text
 
 
 def test_a_success_resets_the_error_count(monkeypatch):
@@ -369,3 +375,102 @@ def test_a_name_search_of_only_other_markets_does_not_alert(monkeypatch):
     db, alerts, asked = _wire(monkeypatch, {"PRU": [{**PRU, "instrumentName": "Aviva PLC"}], "prudential": [us]})
     assert ig_shim.get_epic("PRU.L", store=False) is None
     assert asked == ["PRU", "prudential"] and not alerts and not db.writes()
+
+
+# ---- rulings of 2026-11-30 after the identity check landed --------------------------------------------------------------
+
+@pytest.mark.parametrize("ticker,epic,ig,ours,kind,expected,price,verdict", [
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Prudential", "Prudential plc", "SHARES", "SHARES", True, "PROVEN"),
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Prudential", "Prudential plc", "SHARES", "SHARES", False, "NOT_PROVEN"),
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Prudential", "Prudential plc", "INDICES", "SHARES", True, "NOT_PROVEN"),
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Prudential", "Prudential plc", None, None, True, "NOT_PROVEN"),
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Aviva PLC", "Prudential plc", "SHARES", "SHARES", True, "NAME_REVIEW"),
+    # a pin waives the name rule only: price and type still decide, and a listing rule still refuses
+    ("OIL", "CC.D.CL.USS.IP", "Oil - US Crude", "", "COMMODITIES", "COMMODITIES", True, "PROVEN"),
+    ("OIL", "CC.D.CL.USS.IP", "Oil - US Crude", "", "COMMODITIES", "COMMODITIES", False, "NOT_PROVEN"),
+    ("PYPL", "KA.D.PYPL.DAILY.IP", "PayPal", "PayPal Holdings, Inc.", "SHARES", "SHARES", True, "WRONG"),
+    # a heuristic pin outside the share families
+    ("^FTSE", "IX.D.FTSE.CASH.IP", "FTSE 100", "FTSE 100 Index", "INDICES", "INDICES", True, "PROVEN"),
+    ("GBPUSD", "CS.D.GBPUSD.CFD.IP", "GBP/USD", "", "CURRENCIES", "CURRENCIES", True, "PROVEN"),
+    ("GBPUSD", "CS.D.GBPUSD.CFD.IP", "GBP/USD", "", "SHARES", "CURRENCIES", True, "NOT_PROVEN"),
+    # not a pin: no name of our own is never proven
+    ("PRU.L", "KA.D.PRU.DAILY.IP", "Prudential", "", "SHARES", "SHARES", True, "UNVERIFIED"),
+])
+def test_the_one_verdict(ticker, epic, ig, ours, kind, expected, price, verdict):
+    assert ig_shim.identity_verdict(ticker, epic, ig, ours, ig_type=kind, expected_type=expected,
+                                    price_match=price) == verdict
+
+
+def test_without_the_evidence_nothing_is_proven():
+    assert ig_shim.identity_verdict("PRU.L", EPIC, "Prudential", "Prudential plc") == "OK"
+
+
+@pytest.mark.parametrize("market,kind", [("FX", "CURRENCIES"), ("Crypto", "CURRENCIES"), ("Indices", "INDICES"),
+                                         ("Commodities", "COMMODITIES"), ("Government Bonds", "SHARES"),
+                                         ("FTSE 100", "SHARES")])
+def test_the_expected_type_is_keyed_on_our_market(monkeypatch, market, kind):
+    _wire(monkeypatch, {PATH: _details(kind=kind)})
+    row, _ = _job().collect("PRU.L", EPIC, market)
+    assert row["type_ok"] and row["verdict"] == "proven"
+
+
+@pytest.mark.parametrize("answers,epic", [
+    ({}, EPIC),
+    ({PATH: ig_shim.requests.ConnectionError(f"Max retries exceeded with url: /markets/{EPIC}")}, EPIC),
+    ({PATH: _Refusal(403, "error.public-api.exceeded-account-allowance")}, EPIC),
+    ({"PRU": [OTHER]}, None),
+])
+def test_the_public_log_carries_no_ticker_epic_price_or_name(monkeypatch, capsys, answers, epic):
+    import logging
+    job = _job()
+    root = logging.getLogger()
+    saved_handlers, level = root.handlers[:], root.level
+    _wire(monkeypatch, answers)
+    monkeypatch.setattr(ig_shim, "session", ig_shim.session)
+    monkeypatch.setattr(ig_shim, "_read_block", lambda a: None)
+    monkeypatch.setattr(ig_shim, "login_for_job", lambda n: None)
+    monkeypatch.setattr(job, "pending", lambda: [("PRU.L", epic, "FTSE 100")])
+    monkeypatch.setattr(job, "save", lambda r: None)
+    monkeypatch.setattr(job, "_proven_now", lambda: 0)
+    monkeypatch.setattr(job, "_now", lambda: datetime(2026, 12, 1, 1, 0, tzinfo=UTC))
+    try:
+        job.run()
+        logging.getLogger("ig_shim").error("get_epic PRU.L: KA.D.PRU.DAILY.IP Prudential 1180.0")
+        out = capsys.readouterr()
+    finally:
+        root.handlers[:], root.level = saved_handlers, level
+    text = out.out + out.err
+    assert "Recorded" in text or "Stopped" in text
+    for secret in ("PRU", "KA.D", "Prudential", "Aviva", "1180"):
+        assert secret not in text, text
+
+
+def test_a_crash_is_reported_without_its_message(monkeypatch, capsys):
+    import logging
+    job = _job()
+    root = logging.getLogger()
+    saved_handlers, level = root.handlers[:], root.level
+
+    values = ("PRU.L", EPIC)                          # runtime values: the log may show code lines, never these
+
+    def boom():
+        raise RuntimeError(f"Failing row contains {values}")
+    monkeypatch.setattr(job, "main", boom)
+    try:
+        assert job.run() == 1
+        out = capsys.readouterr()
+    finally:
+        root.handlers[:], root.level = saved_handlers, level
+    assert "RuntimeError" in out.err and "boom" in out.err
+    assert "failed: RuntimeError at:" in out.err and "KA.D" not in out.err
+
+
+def test_the_same_string_twice_is_unverified_even_for_the_evidence_job():
+    """main's rule (identity check 2026-11-30), kept: it also catches IG 'Prudential PLC' against Yahoo 'Prudential plc'."""
+    assert ig_shim.identity_verdict("PRU.L", EPIC, "Prudential PLC", "Prudential plc", ig_type="SHARES",
+                                    expected_type="SHARES", price_match=True) == "UNVERIFIED"
+
+
+def test_a_heuristic_pin_on_a_share_family_keeps_the_name_rule(monkeypatch):
+    monkeypatch.setitem(ig_shim._EPIC_HEURISTIC_PINS, "XYZ", "SA.D.XYZ.DAILY.IP")
+    assert not ig_shim.name_confirmed("XYZ", "SA.D.XYZ.DAILY.IP", "Another Company", "XYZ Corp")

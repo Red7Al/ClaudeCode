@@ -1,13 +1,18 @@
 """What IG says about every scanned ticker. READ-ONLY on IG; writes only ig_listing_evidence (one row per ticker+epic).
 
 A stored code (ig_shim.stored_epic) is read from IG ('listed', or 'code_unknown' on a 404). A ticker with none is searched
-with ig_shim.get_epic(store=False) -- the one matcher, with no cache write, purge or alert -- and a candidate ('found') is
+with ig_shim.get_epic(store=False) -- the one matcher, with no cache write, hold or alert -- and a candidate ('found') is
 read the same way; otherwise 'not_found' (IG returned no market for the terms tried) or 'refused' (`why` says which check
-and what IG returned). verdict is 'proven' only when the price, market, type and name rules all pass, else 'person'.
-'error' did not complete: no verdict, and earlier evidence is kept. Sends no email of its own.
+and what IG returned). verdict is 'proven' only when ig_shim.identity_verdict answers PROVEN, else 'person'. 'error' did
+not complete: no verdict, and earlier evidence is kept. Sends no email of its own.
+
+THE LOG IS PUBLIC (GitHub Actions on a public repository): it carries counts and error types only -- no ticker, epic,
+price or name, and nothing from any other module's logger. The detail is in the table's why / last_error.
 """
 import json
 import logging
+import traceback
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import ig_shim
@@ -27,8 +32,8 @@ MARKET_ORDER = ["FTSE 100", "NASDAQ 100", "S&P 500", "FTSE 250", "DAX", "Euronex
                 "Commodities", "Indices", "Government Bonds", "Crypto"]
 ASIA_LAST = ["ASX", "Hong Kong", "Nikkei 225", "BSE (India)", "NSE (India)", "SZSE (Shenzhen)", "SSE (Shanghai)"]
 
-# The IG instrument type a market's instruments must have; every market not listed is shares. A type that does not match
-# is never proven: it goes to a person.
+# The IG instrument type expected, keyed on OUR market; every market not listed is shares. A type that does not match is
+# never proven: it goes to a person.
 IG_TYPES = {"FX": "CURRENCIES", "Crypto": "CURRENCIES", "Indices": "INDICES", "Commodities": "COMMODITIES"}
 
 FIELDS = ["ticker", "epic", "outcome", "verdict", "ig_name", "ig_type", "ig_currency", "ig_unit", "ig_status", "bid",
@@ -112,22 +117,25 @@ def check_pair(ticker: str, epic: str, market: str, outcome: str) -> dict:
     matched = ig_shim._price_match({"bid": bid, "offer": offer}, closes)
     ig_name, ig_type = instrument.get("name"), instrument.get("type")
     expected = IG_TYPES.get(market, "SHARES")
+    verdict = ig_shim.identity_verdict(ticker, epic, ig_name, name, ig_type=ig_type, expected_type=expected,
+                                       price_match=matched is not None)
+    # Each rule's own result, from the same functions identity_verdict asks.
     rules = {"price_ok": matched is not None,
              "market_ok": not ig_shim._wrong_market(ticker, epic, ig_name, name),
              "type_ok": ig_type == expected,
-             "name_ok": bool(name and ig_name) and ig_shim.instrument_names_match(ticker, ig_name, name, strict=True)}
+             "name_ok": ig_shim.name_confirmed(ticker, epic, ig_name, name)}
     failed = {"price_ok": f"price: bid {bid} offer {offer} against closes {closes}",
-              "market_ok": "wrong market: another market's listing",
+              "market_ok": "wrong market: another market's listing or another company's code",
               "type_ok": f"type: IG says {ig_type}, {market} needs {expected}",
               "name_ok": f"name: IG '{ig_name}' against '{name}' ({source})"}
-    why = "; ".join(text for rule, text in failed.items() if not rules[rule]) or None
+    why = "; ".join([f"verdict {verdict}"] + [text for rule, text in failed.items() if not rules[rule]])
     row = _row(ticker, epic, outcome, ig_name=ig_name, ig_type=ig_type,
                ig_currency=",".join(str(c.get("code")) for c in instrument.get("currencies") or []) or None,
                ig_unit=instrument.get("unit"), ig_status=snapshot.get("marketStatus"), bid=bid, offer=offer,
                closes=json.dumps(closes), matched_close=matched[0] if matched else None,
                price_scale=matched[1] if matched else None, our_name=name or None, our_name_source=source,
-               why=why, **rules)
-    if all(rules.values()):
+               why=None if verdict == "PROVEN" else why, **rules)
+    if verdict == "PROVEN":
         row["verdict"] = "proven"
     return row
 
@@ -146,6 +154,13 @@ def _status(e):
 def _cause(e) -> str:
     status = _status(e)
     return f"{type(e).__name__}" + (f": HTTP {status} {_error_code(e)}" if status else f": {e}")
+
+
+def _kind(e) -> str:
+    """The cause as the PUBLIC log may carry it: type, HTTP status, IG's errorCode. Never the message (it can name the
+    epic in the URL)."""
+    status = _status(e)
+    return type(e).__name__ + (f" HTTP {status} {_error_code(e)}" if status else "")
 
 
 def _must_stop(e) -> bool:
@@ -177,7 +192,7 @@ def _search(ticker: str, market: str) -> dict:
 
 def collect(ticker: str, epic: str, market: str) -> tuple:
     """(row, stop reason or None) for one ticker. A refusal or error is a row naming its cause, never a raise; a login
-    pause says nothing about the ticker, so its row is None."""
+    pause says nothing about the ticker, so its row is None. The stop reason is safe for the public log."""
     ig_shim.LAST_EPIC_TERMS.pop(ticker, None)
     ig_shim.LAST_EPIC_SEEN.pop(ticker, None)
     try:
@@ -187,12 +202,12 @@ def collect(ticker: str, epic: str, market: str) -> tuple:
             return None, str(e)
         cause = _cause(e)
         if _must_stop(e):
-            stop = f"IG refused: {cause}"
+            stop = f"IG refused: {_kind(e)}"
         elif epic and _status(e) == 404:
             return _row(ticker, epic, "code_unknown", why=cause), None
         else:
             stop = None
-        log.error(f"{ticker}: not completed: {cause}")
+        log.error(f"A ticker was not completed: {_kind(e)} (the cause is in its row's last_error)")
         terms = ", ".join(ig_shim.LAST_EPIC_TERMS.get(ticker) or [])
         return _row(ticker, epic or "", "error", why=cause, last_error=cause, terms=terms), stop
 
@@ -229,7 +244,7 @@ def main() -> int:
     if note:
         log.error(f"{note} - nothing checked")
         return 1
-    counts, errors, code = {}, 0, 0
+    counts, kinds, errors, code = {}, Counter(), 0, 0
     for ticker, epic, market in todo:
         if not _in_window(_now()):
             log.info("Stop time reached")
@@ -238,14 +253,15 @@ def main() -> int:
         if row:
             save(row)
             counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
-            log.info(f"{ticker}: {row['outcome']} {row['epic']} {row['verdict'] or ''} {row['why'] or ''}")
             errors = errors + 1 if row["outcome"] == "error" else 0
+            if row["outcome"] == "error":
+                kinds[(row["last_error"] or "no cause recorded").split(":")[0]] += 1
         if stop:
-            log.error(f"Stopped at {ticker}: {stop}")
+            log.error(f"Stopped: {stop}")
             code = 0 if set(counts) - {"error"} else 1
             break
         if errors >= MAX_ERRORS_IN_A_ROW:
-            log.error(f"Stopped at {ticker}: {errors} errors in a row, the last: {row['why']}")
+            log.error(f"Stopped: {errors} errors in a row (causes in last_error): {dict(kinds)}")
             code = 1
             break
     log.info(f"Recorded {sum(counts.values())} of {len(todo)} with {ig_shim.session.calls} IG GETs: {counts}; "
@@ -253,6 +269,23 @@ def main() -> int:
     return code
 
 
+def public_log_only() -> None:
+    """Emit this module's records and no other logger's: ig_shim and the libraries log epics, names and closes."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.addFilter(lambda record: record.name == log.name)
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+
+
+def run() -> int:
+    """main(), with a crash reported as its type and code lines only: an exception's message can hold row values."""
+    public_log_only()
+    try:
+        return main()
+    except Exception as e:
+        log.error(f"IG listing evidence failed: {type(e).__name__} at:\n{''.join(traceback.format_tb(e.__traceback__))}")
+        return 1
+
+
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    raise SystemExit(main())
+    raise SystemExit(run())

@@ -74,12 +74,12 @@ MUTANTS = [
      "find": "return [w for w in ws if w not in _NAME_LEGAL and w not in _NAME_STOPWORDS]",
      "replace": "return [w for w in ws if w not in _NAME_STOPWORDS]"},
     {"id": "verdict_identical_names_ok", "file": IG,
-     "find": "    if not ig or not yahoo or ig == yahoo:", "replace": "    if not ig or not yahoo:"},
+     "find": "return not ig or not yahoo or ig == yahoo", "replace": "return not ig or not yahoo"},
     {"id": "verdict_placeholder_kept", "file": IG,
      "find": "    if is_placeholder_name(yahoo_name, ticker):\n        yahoo_name = \"\"\n", "replace": ""},
     {"id": "verdict_loose_match_is_ok", "file": IG,
-     "find": "or instrument_names_match(ticker, ig_name, yahoo_name, strict=True):\n        return \"OK\"",
-     "replace": "or instrument_names_match(ticker, ig_name, yahoo_name):\n        return \"OK\""},
+     "find": "and instrument_names_match(ticker, ig_name, yahoo_name, strict=True)\n\n\ndef _names_unusable",
+     "replace": "and instrument_names_match(ticker, ig_name, yahoo_name)\n\n\ndef _names_unusable"},
     # --- the sweep ---------------------------------------------------------------------------------------------------
     {"id": "sweep_ignores_removed_holds", "file": DQA,
      "find": "\"union all select ticker, epic, description, true from epic_lookup_removed \"\n"

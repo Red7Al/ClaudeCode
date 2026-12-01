@@ -333,10 +333,15 @@ scanned ticker, one row per (ticker, epic): the code in use (pin, heuristic pin 
 (`listed`, or `code_unknown` on a 404), or with no code a search (`found` is then read the same way; `not_found`;
 `refused`, with what IG returned in `why`). Read-only on IG; writes only `ig_listing_evidence`.
 
-`verdict` is `proven` only when all four hold: IG's mid is within 8% of one of the last 5 stored closes
-(`matched_close`, `price_scale`); `_wrong_market` passes; IG's instrument type is the one expected for the market
-(`IG_TYPES` in the script); and the strict name match against Yahoo's name passes (Yahoo's, never IG's). A proof
-counts only while `checked_at` is at most 8 days old. Everything else is `person`. Nothing blocks an order on this yet.
+`verdict` is `proven` only when `ig_shim.identity_verdict` answers PROVEN: `_wrong_market` passes; the strict name
+match against Yahoo's name passes (two different strings: the same string twice is UNVERIFIED); IG's instrument type is
+the one expected for our market (`IG_TYPES`: FX, Crypto, Indices, Commodities; all others SHARES); and IG's mid is within
+8% of one of the last 5 stored closes (`matched_close`, `price_scale`). A pin, a confirmed pair, or a heuristic pin
+outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
+`checked_at` is at most 8 days old. Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
+
+The Actions log is public: the job logs counts and error types only, and nothing from any other logger. Read `why` and
+`last_error` in the table for the detail.
 
 Order: pairs never attempted first (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
 commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt.
