@@ -113,7 +113,7 @@ def _audit_ticker(ticker: str) -> dict:
     # LAND→Gladstone Land class (wrong company mapped) continuously, not just
     # at lookup time. The same name and the same match as get_epic (2026-11-06).
     try:
-        from ig_shim import instrument_names_match, _yahoo_name
+        from ig_shim import instrument_names_match, _yahoo_name, _is_verified_epic
         from db_pool import get_db as _gdb
         _db = _gdb()
         try:
@@ -122,7 +122,8 @@ def _audit_ticker(ticker: str) -> dict:
             _db.close()
         ig_name = (_r[0][0] or "") if _r else ""
         y_name  = _yahoo_name(ticker)
-        if ig_name and y_name and not instrument_names_match(ticker, ig_name, y_name):
+        if (ig_name and y_name and not _is_verified_epic(ticker, epic)
+                and not instrument_names_match(ticker, ig_name, y_name)):
             row["verdict"] = "IDENTITY_MISMATCH"
             row["detail"]  = (f"IG instrument '{ig_name}' vs Yahoo company '{y_name}' share no "
                               f"significant words — epic {epic} may map to the WRONG COMPANY")
@@ -265,37 +266,96 @@ def _post_slack(rows: list, remaining):
             log.error(f"Audit Slack post failed: {e}")
 
 
+class IdentitySweepFailed(RuntimeError):
+    """The sweep ran but its result cannot be trusted. Carries the findings so the audit still saves and emails them."""
+
+    def __init__(self, why: str, findings: list):
+        super().__init__(why)
+        self.findings = findings
+
+
+_SWEEP_STORE = "identity_sweep"     # web_json_store: the last run's counts
+# Every cached epic, plus every held row (the canaries) from both tables.
+_SWEEP_SQL = ("select ticker, epic, description, coalesce(order_hold, '') <> '' from epic_lookup "
+              "where epic like '%.D.%' or coalesce(order_hold, '') <> '' "
+              "union all select ticker, epic, description, true from epic_lookup_removed "
+              "where cleared_at is null and coalesce(order_hold, '') <> ''")
+
+
 def _identity_sweep_all_cached() -> list:
     """
     Recon register #4, FULL scope (ASX 2026-06-12: the UK-only identity check
     left US/AU tickers unguarded and the wrong-company class recurred within
-    hours). Every cached equity epic, every night: the IG instrument name must
-    share a significant word with the Yahoo company name. Costs ZERO IG
-    allowance — name comparisons only. Mismatches are CRITICAL (wrong company). The Yahoo name is get_epic's own
-    (_yahoo_name, long name first): the sweep read shortName, so of 2,311 rows on 2026-11-06 it flagged 52 scanned
-    instruments where get_epic flagged 2 ('BEN ADE BK FPO [BEN]' for Bendigo and Adelaide Bank).
+    hours). Every cached epic, every night, judged by ig_shim.identity_verdict. Costs ZERO IG allowance. The Yahoo
+    name is get_epic's own (_yahoo_name, long name first).
+
+    Returns the findings: WRONG rows (an order_hold is written when ig_shim.IDENTITY_AUTO_HOLD is on) and NAME_REVIEW
+    rows that also fail get_epic's own name match. Nothing is deleted. Raises IdentitySweepFailed (with the findings)
+    when a held row (canary) comes out OK, a row could not be checked, UNVERIFIED rose above the previous run, a hold
+    could not be written, or the previous or new counts could not be read or saved.
     """
+    from collections import Counter
     from db_pool import get_db
-    from ig_shim import instrument_names_match, _yahoo_name
+    import ig_shim
+    import web_store
 
     db = get_db()
     try:
-        cached = db.run("select ticker, epic, description from epic_lookup "
-                        "where epic like '%.D.%' and description is not null")
+        cached = db.run(_SWEEP_SQL)
     finally:
         db.close()
-    findings, unnamed = [], 0
-    for t, e, d in cached:
-        y = _yahoo_name(t)   # '' for FX/index/commodity tickers, and whenever Yahoo does not answer
-        unnamed += not y
-        if y and not instrument_names_match(t, d, y):
-            findings.append({"ticker": t, "days_compared": 0, "close_max_dev_pct": None,
-                             "phantom_high_wicks": 0, "phantom_low_wicks": 0,
-                             "verdict": "IDENTITY_MISMATCH",
-                             "detail": f"epic {e} is '{d}' but Yahoo says {t} is '{y}' — "
-                                       f"WRONG COMPANY mapped"})
-            log.error(f"Identity sweep: {t} → {e} ('{d}') vs Yahoo '{y}' — MISMATCH")
-    log.info(f"Identity sweep: {len(cached)} cached epics, {unnamed} with no Yahoo name, {len(findings)} mismatches")
+    findings, failures, tally = [], [], Counter()
+    canaries = caught = unreachable = 0
+    for t, e, d, held in cached:
+        canaries += bool(held)
+        try:
+            y = ig_shim._yahoo_name(t)   # '' for FX/index/commodity tickers, and whenever Yahoo does not answer
+            verdict = ig_shim.identity_verdict(t, e, d, y)
+            review = verdict == "NAME_REVIEW" and not ig_shim.instrument_names_match(t, d, y)
+        except Exception as exc:
+            log.error(f"Identity sweep: {t} ({e}) could not be checked: {type(exc).__name__}: {exc}")
+            continue
+        tally[verdict] += 1
+        unreachable += str(ig_shim._YNAME_WHY.get(t, "")).startswith(ig_shim._WHY_UNREACHABLE)
+        if held:
+            if verdict == "OK":
+                failures.append(f"canary {t} ({e}) came out OK")
+            else:
+                caught += 1
+        if verdict != "WRONG" and not review:
+            continue
+        what = "WRONG instrument" if verdict == "WRONG" else "name does not match, needs review"
+        findings.append({"ticker": t, "days_compared": 0, "close_max_dev_pct": None,
+                         "phantom_high_wicks": 0, "phantom_low_wicks": 0,
+                         "verdict": "IDENTITY_MISMATCH",
+                         "detail": f"epic {e} is '{d}' but Yahoo says {t} is '{y}' — {what}"})
+        log.error(f"Identity sweep: {t} → {e} ('{d}') vs Yahoo '{y}' — {verdict}")
+        if verdict == "WRONG" and not held:
+            try:
+                ig_shim.hold_wrong_identity(t, e, f"epic {e} ('{d}') is not {t} ('{y}')")
+            except Exception as exc:
+                # Type only in the failure: it reaches Batch Activity on the website. The full error is in the run log.
+                log.error(f"Identity sweep: the order hold for {t} could not be written: {type(exc).__name__}: {exc}")
+                failures.append(f"the order hold for {t} could not be written ({type(exc).__name__})")
+
+    checked = sum(tally.values())
+    summary = (f"checked {checked} of {len(cached)}: WRONG {tally['WRONG']}, NAME_REVIEW {tally['NAME_REVIEW']}, "
+               f"UNVERIFIED {tally['UNVERIFIED']}, OK {tally['OK']}; canaries {caught}/{canaries}")
+    log.info(f"Identity sweep: {summary}")
+    if checked < len(cached):
+        failures.append(f"only {checked} of {len(cached)} rows were checked")
+    available, previous = web_store.read_json_store(_SWEEP_STORE)
+    if not available:
+        failures.append("the previous run's UNVERIFIED count could not be read from web_json_store")
+    elif previous and tally["UNVERIFIED"] > previous["unverified"]:
+        failures.append(f"UNVERIFIED rose from {previous['unverified']} to {tally['UNVERIFIED']} "
+                        f"(Yahoo was unreachable for {unreachable} rows)")
+    if not web_store.save_json_store(_SWEEP_STORE, {"unverified": tally["UNVERIFIED"], "summary": summary}):
+        failures.append("this run's counts could not be saved to web_json_store")
+    if failures:
+        why = "; ".join(failures)
+        log.error(f"Identity sweep FAILED: {why}")
+        raise IdentitySweepFailed(why, findings)
     return findings
 
 
@@ -830,7 +890,12 @@ def main():
     # Phase 2 — full-cache identity sweep (every cached epic, every market;
     # zero IG allowance). Runs after the price rotation so its findings join
     # the same weight-ordered digest.
-    rows.extend(_identity_sweep_all_cached())
+    sweep_failure = None
+    try:
+        rows.extend(_identity_sweep_all_cached())
+    except IdentitySweepFailed as e:
+        rows.extend(e.findings)
+        sweep_failure = str(e)       # the rest of the audit still runs; the run fails at the end
     try:
         rows.extend(_pin_sweep())
     except Exception as e:
@@ -865,10 +930,13 @@ def main():
     try:   # record this run in the web app's Batch Activity (user 2026-08-11, P-12)
         from web_store import append_batch
         append_batch("cron-job.org", f"Data quality audit — {len(rows)} ticker(s)"
-                     + (f"; {ig_login_note} - {ig_skipped} IG comparisons skipped" if ig_skipped else ""),
+                     + (f"; {ig_login_note} - {ig_skipped} IG comparisons skipped" if ig_skipped else "")
+                     + (f"; identity sweep FAILED: {sweep_failure[:300]}" if sweep_failure else ""),
                      by="cron")
     except Exception:
         pass
+    if sweep_failure:
+        raise SystemExit(f"identity sweep FAILED: {sweep_failure}")
 
 
 if __name__ == "__main__":

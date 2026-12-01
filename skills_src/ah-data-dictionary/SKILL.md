@@ -423,6 +423,8 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 - OIL is pinned to `CC.D.CL.USS.IP` (US crude, WTI; same as the cached row and `config.EPIC_MAP`) because Yahoo has no company name for a commodity (2026-11-21).
 - `order_hold` (reason and date): while set, `get_epic` returns None for that ticker and the alert gives the reason. Keyed on the ticker, not the epic. Release by setting it to null (`docs/OPS_RUNBOOK.md`).
 - `epic_lookup_removed.order_hold`: a held row moved to that table keeps its hold while `order_hold` is set and `cleared_at` is null.
+- 2026-11-30 `_wrong_market` also: .AX takes AA/AB/AF, .AS EG, .BR EA, .PA EC; a plain US ticker takes only SA-SI or UA-UD (index, FX, commodity and rate families included; OIL and ETH are not US shares, `_NOT_US_SHARES`); a .T ticker's code is in the epic; a US epic code that differs from the ticker AND a different core name (`instrument_names_match(strict=True)`) is wrong. Confirmed exceptions, name rules only: `_IDENTITY_CONFIRMED` (NBIS, MGM, FOXA, MRSH, EWG.L). A name that is only the symbol (`instrument_name.is_placeholder_name`) counts as no name.
+- 2026-11-30 `identity_verdict`: WRONG, NAME_REVIEW, UNVERIFIED (missing or identical names) or OK. `get_epic` no longer deletes a cached row whose name does not match: it refuses it and keeps it. Automatic `order_hold` writing is behind `ig_shim.IDENTITY_AUTO_HOLD` (off).
 
 | column | type | null |
 |---|---|---|

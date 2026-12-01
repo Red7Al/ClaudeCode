@@ -206,6 +206,7 @@ import pg8000.native
 
 import account_scope as _account_scope   # which working_orders rows belong to which trading account
 import db_pool as _db_pool               # live_access: who may log in to IG
+from instrument_name import is_placeholder_name   # THE definition of 'no real name'
 
 from config import (
     EPIC_MAP,
@@ -1251,7 +1252,11 @@ def _name_variants(name: str) -> list:
     return out
 
 
-def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str) -> bool:
+# Words IG adds to a name that say nothing about which company it is (strict mode only).
+_STRICT_NOISE = re.compile(r"\((?:24 hours|au|asx|fr)\)| - us\b|/the\b|\bincorporated\b", re.I)
+
+
+def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str, strict: bool = False) -> bool:
     """
     True when an IG instrument name and a Yahoo company name plausibly refer to
     the SAME company for this ticker. Shared by get_epic verification and the
@@ -1262,7 +1267,14 @@ def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str) -> bool:
     - the acronym of either name equalling the ticker ("International Business
       Machines" -> IBM; false-positive fix 2026-06-12)
     Accents and transliterations are folded first (Ströer = Stroeer, L'Oréal = L'Oreal).
+    strict=True: ONLY the two core names being equal once legal forms, stopwords and IG's noise are dropped.
     """
+    if strict:
+        iv, yv = (_name_variants(_STRICT_NOISE.sub(" ", n or "")) for n in (ig_name, yahoo_name))
+
+        def name(ws):
+            return [w for w in ws if w not in _NAME_LEGAL and w not in _NAME_STOPWORDS]
+        return any(name(a) and name(a) == name(b) for a in iv for b in yv)
     iv, yv = _name_variants(ig_name), _name_variants(yahoo_name)
 
     def sig(variants):
@@ -1383,8 +1395,25 @@ _EPIC_VERIFIED_OVERRIDES = {
 }
 
 
+# Right epics the identity rules would otherwise call WRONG (epic code differs from the ticker AND the name is not the
+# same core name). Each pair is the stored epic_lookup row, read 2026-11-30: 'Nebius Group NV (24 Hours) - uses old Yandex
+# epic', 'MGM Resorts - SP (24 Hours)', 'Fox Corporation - A (24 Hours)', 'Marsh (24 Hours)'. Not pins: get_epic still
+# reads the cached row, so an order_hold on it still applies. A pair (or a pin) waives the NAME rules only, never the
+# family, share-type, Tokyo-code or depositary rules (architect 2026-11-30). THE release for a false NAME refusal: add the
+# pair here with data-quality's evidence (docs/OPS_RUNBOOK.md, "Order holds").
+_IDENTITY_CONFIRMED = {
+    "NBIS": "UD.D.YNDX.DAILY.IP",
+    "MGM":  "SE.D.MGG.DAILY.IP",
+    "FOXA": "UB.D.FOXCAUS.DAILY.IP",
+    "MRSH": "SE.D.MMC.DAILY.IP",
+    # data-quality 2026-11-30: Eurowag is the trading name of W.A.G payment solutions PLC, which is what the stored row
+    # says ('W.A.G payment solutions PLC'; Yahoo: 'Eurowag Group plc'). The two share no word, so the name match refused it.
+    "EWG.L": "KA.D.WPSLN.DAILY.IP",
+}
+
+
 def _is_verified_epic(ticker: str, epic: str) -> bool:
-    return _EPIC_VERIFIED_OVERRIDES.get(ticker) == epic
+    return _EPIC_VERIFIED_OVERRIDES.get(ticker) == epic or _IDENTITY_CONFIRMED.get(ticker) == epic
 
 
 _YNAME_CACHE: dict = {}
@@ -1435,10 +1464,12 @@ def _set_name_why(ticker: str, name: str, why: str) -> None:
         _YNAME_WHY[ticker] = why
 
 
-# The IG share-code family of each Yahoo exchange suffix, from epic_lookup 2026-11-21: every row of these suffixes sits in
-# ONE family (.L 325 KA, .T 172 AJ, .HK 94 AC, .DE 16 ED). A suffix with more than one family has no entry (.AX: AA, AB,
-# AF, AJ).
-_SUFFIX_FAMILY = {".L": "KA.D.", ".T": "AJ.D.", ".HK": "AC.D.", ".DE": "ED.D."}
+# The IG share-code families of each Yahoo exchange suffix, from epic_lookup 2026-11-21 (.L 325 KA, .T 172 AJ, .HK 94 AC,
+# .DE 16 ED) and 2026-11-30 (.AX 75 AA, 78 AB, 33 AF and 1 AJ, which is PDI.AX on a Japanese code; .AS 12 EG; .BR 8 EA;
+# .PA 11 EC). A suffix not listed is not judged on its family.
+_SUFFIX_FAMILY = {".L": ("KA.D.",), ".T": ("AJ.D.",), ".HK": ("AC.D.",), ".DE": ("ED.D.",),
+                  ".AX": ("AA.D.", "AB.D.", "AF.D."), ".AS": ("EG.D.",), ".BR": ("EA.D.",), ".PA": ("EC.D.",)}
+_US_FAMILIES = tuple(f"S{c}.D." for c in "ABCDEFGHI") + tuple(f"U{c}.D." for c in "ABCD")
 
 
 def _is_suffixed(ticker: str) -> bool:
@@ -1450,6 +1481,22 @@ def _depositary(name: str) -> bool:
     return re.search(r"\b(adr|gdr|ads)\b|\bh[- ]shares?\b", (name or "").lower()) is not None
 
 
+# Symbols of ours that look like US tickers but are no US share: OIL (our Commodities market) and ETH (crypto, the spot
+# Ether pin). test_identity_sweep.py fails if a non-equity market gains a plain-looking symbol that is not here.
+_NOT_US_SHARES = frozenset({"OIL", "ETH"})
+
+
+def _is_plain_us(ticker: str) -> bool:
+    """A US share as the scanner writes it: one to five letters, perhaps a share class (BRK.B, BF-B)."""
+    return ticker not in _NOT_US_SHARES and re.fullmatch(r"[A-Z]{1,5}([.-][A-KM-Z])?", ticker) is not None
+
+
+def _share_code_differs(ticker: str, body: str) -> bool:
+    """True when a US epic's code does not start with the ticker, nor the ticker with the code."""
+    code, own = (re.sub(r"[^A-Z0-9]", "", s.upper()) for s in (re.sub(r"US$", "", body), ticker))
+    return not (code.startswith(own) or own.startswith(code))
+
+
 def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str = "") -> bool:
     """True when `epic` is another market's listing of this ticker and must never be traded for it.
     - A UK share code (KA.D.) belongs only to a London (.L) ticker. MEASURED 2026-10-26: every one of the 61 non-.L
@@ -1457,7 +1504,11 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
       Prudential Financial) -> Prudential plc, FOUR (Shift4) -> 4imprint), 5 the same company listed elsewhere (HSBC,
       0005.HK, S32.AX, FERG, WPM). Even those are wrong for an order: the levels come from the scanned listing's prices --
       0005.HK closed 142.50 HKD the day HSBA.L closed 1,352.00p (2026-10-23) -- so they would be placed ~9.5x away.
-    - The converse for a suffix with one family (_SUFFIX_FAMILY): a .L/.T/.HK/.DE ticker takes only its own family.
+    - The converse for a listed suffix (_SUFFIX_FAMILY): such a ticker takes only its own families.
+    - A plain US ticker takes only a US share family (SA-SI, UA-UD).
+    - A .T ticker's own code is in the epic (9147.T on AJ.D.9062JT is not it).
+    - With both names: a plain US ticker whose epic code differs AND whose core name differs (strict) is another company.
+      This NAME rule is the only one a pin or _IDENTITY_CONFIRMED pair waives.
     - A suffixed ticker never takes a US line (epic body ends US: ABB.NS on 'ABB Ltd - ADR', SA.D.ABBUS) -- MEASURED
       2026-11-21: 0 of 653 suffixed epic_lookup rows has one.
     - With `ig_name`: a depositary name (ADR, GDR, ADS, H shares) when the Yahoo name has none (M&M.NS on
@@ -1469,10 +1520,57 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
     if family and not epic.startswith(family):
         return True
     parts = epic.split(".")
-    if _is_suffixed(ticker) and len(parts) > 2 and parts[2].endswith("US"):
+    body = parts[2] if len(parts) > 2 else ""
+    if _is_suffixed(ticker) and body.endswith("US"):
         return True
+    if ticker.endswith(".T") and ticker[:-2] not in body:
+        return True
+    if _is_plain_us(ticker):
+        if not epic.startswith(_US_FAMILIES):
+            return True
+        if (ig_name and yahoo_name and not _is_verified_epic(ticker, epic) and _share_code_differs(ticker, body)
+                and not instrument_names_match(ticker, ig_name, yahoo_name, strict=True)):
+            return True
     return (ig_name is not None and _is_suffixed(ticker)
             and _depositary(ig_name) and not _depositary(yahoo_name))
+
+
+def identity_verdict(ticker: str, epic: str, ig_name: str, yahoo_name: str) -> str:
+    """What a stored epic row is for its ticker: 'WRONG' (_wrong_market), 'UNVERIFIED' (a name is missing or only the
+    symbol, or the two are the same string, so one may have been copied from the other: never OK), 'OK' (confirmed pair
+    or the same core name) or 'NAME_REVIEW'."""
+    if is_placeholder_name(yahoo_name, ticker):
+        yahoo_name = ""
+    if _wrong_market(ticker, epic, ig_name, yahoo_name):
+        return "WRONG"
+    ig, yahoo = (ig_name or "").strip().lower(), (yahoo_name or "").strip().lower()
+    if not ig or not yahoo or ig == yahoo:
+        return "UNVERIFIED"
+    if _is_verified_epic(ticker, epic) or instrument_names_match(ticker, ig_name, yahoo_name, strict=True):
+        return "OK"
+    return "NAME_REVIEW"
+
+
+# THE switch for automatic order_hold writing (the identity sweep and get_epic's wrong-name cache hit). OFF until the
+# test specialist and the owner have seen the list it would hold. Off: the finding is logged and nothing is written.
+IDENTITY_AUTO_HOLD = False
+
+
+def hold_wrong_identity(ticker: str, epic: str, why: str) -> bool:
+    """Set epic_lookup.order_hold on this ticker's row (never delete it; an existing hold is kept). True when written,
+    False when IDENTITY_AUTO_HOLD is off. A database error raises."""
+    if not IDENTITY_AUTO_HOLD:
+        log.warning(f"identity {ticker}: WOULD set order_hold on {epic} ({why}); automatic holds are OFF, not written")
+        return False
+    text = f"{datetime.now(timezone.utc).date()}: {_IDENTITY}{why}"
+    db = get_db()
+    try:
+        db.run("update epic_lookup set order_hold = :h where ticker = :t and epic = :e "
+               "and coalesce(order_hold, '') = ''", h=text, t=ticker, e=epic)
+    finally:
+        db.close()
+    log.error(f"identity {ticker}: order_hold set on {epic}: {why}")
+    return True
 
 
 PRICE_CHECK_CLOSES = 5     # P-05: the price check allows any of the last 5 stored closes (a trigger day moves 10-15%)
@@ -1646,6 +1744,9 @@ def epic_missing_why(ticker: str) -> str:
                                                "check epic_lookup and the run log")
 
 
+# Starts every identity refusal reason (and, in hold_wrong_identity's text, an automatic hold): notify classes it
+# WRONG_INSTRUMENT, so the email does not give the account-size advice.
+_IDENTITY = "identity check: "
 _HOLD = "order hold: "   # starts the _no_epic reason for epic_lookup.order_hold; the alerts then say that, not "no epic"
 
 
@@ -1706,6 +1807,9 @@ def get_epic(ticker: str) -> Optional[str]:
     # below and on the miss path but NEVER assigned — the wrong-instrument guard NameError'd, so
     # it never ran. That is how rows like AXP→AXP Energy persisted.)
     y_name = _yahoo_name(ticker)
+    if y_name and is_placeholder_name(y_name, ticker):
+        _YNAME_WHY[ticker] = f"the name source gave only the symbol ({y_name!r}), which is no company name"
+        y_name = ""
 
     # Step 1 — Check Supabase cache. The cache key IS the original ticker:
     # UK rows are keyed WITH the .L suffix (migrated 2026-06-12) because bare
@@ -1724,13 +1828,19 @@ def get_epic(ticker: str) -> Optional[str]:
         # unchecked, so stale wrong rows (AXP→AXP Energy, SPGI→Spain 35, TGT→11880 SA …) were
         # served and could be TRADED. Trust the row only when: Yahoo has no name (FX/index/
         # commodity), it's a verified override, or the IG and Yahoo names match.
-        if _wrong_market(ticker, cached_epic, cached_desc, y_name) and not _is_verified_epic(ticker, cached_epic):
+        verified = _is_verified_epic(ticker, cached_epic)
+        named_alike = not y_name or instrument_names_match(ticker, cached_desc or "", y_name)
+        # A row only the NAMES condemn (no listing or code rule without them) whose names share nothing is another
+        # company: it takes the wrong-instrument path below, which alerts and holds.
+        # For a verified pair the name rules are waived, so anything still wrong is a listing or type rule: refused here.
+        if _wrong_market(ticker, cached_epic, cached_desc, y_name) \
+                and (verified or named_alike or _wrong_market(ticker, cached_epic)):
             # Refused, NOT purged: removing the existing wrong rows is the owner's call (2026-10-26).
             log.error(f"get_epic {ticker}: cached epic {cached_epic} ({cached_desc!r}) is another market's listing "
-                      f"(wrong family, a US line or a depositary receipt) -- wrong listing, refusing")
-            return _no_epic(ticker, "the cached epic is another market's listing for this ticker (wrong listing), so it was refused")
-        if (not y_name) or _is_verified_epic(ticker, cached_epic) \
-                or instrument_names_match(ticker, cached_desc or "", y_name):
+                      f"(wrong family or code, a US line or a depositary receipt) -- wrong listing, refusing")
+            return _no_epic(ticker, f"{_IDENTITY}the cached epic is another market's listing for this ticker (wrong listing) or "
+                                    "another company's share code, so it was refused")
+        if verified or named_alike:
             if not y_name:
                 # Fail-open on a HIT (Architect 2026-11-21): the row works today; refusing it for want of a name would
                 # turn a Yahoo outage into no orders at all. Say why the identity was not checked.
@@ -1738,24 +1848,24 @@ def get_epic(ticker: str) -> Optional[str]:
                             f"{_YNAME_WHY.get(ticker, 'no company name')}")
             log.info(f"Epic cache hit: {ticker} → {cached_epic}")
             return cached_epic
-        # Mismatch → never trade the wrong instrument. Alert, purge the bad row, then re-resolve.
-        log.error(f"get_epic {ticker}: cached epic {cached_epic} ({cached_desc!r}) != Yahoo company "
-                  f"{y_name!r} — wrong-instrument; purging + re-resolving via IG.")
+        # Mismatch → never trade the wrong instrument. The row is KEPT (it was deleted until 2026-11-30): refuse, set
+        # order_hold when the switch is on, alert. No IG re-search: its write-back would overwrite the row.
+        why = f"cached epic {cached_epic} ({cached_desc}) does not match '{y_name}'"
+        log.error(f"get_epic {ticker}: {why} — wrong-instrument, refusing")
+        try:
+            done = ("order hold written" if hold_wrong_identity(ticker, cached_epic, why)
+                    else "no order hold written (automatic holds are off)")
+        except Exception as e:
+            # Type only: this line and the refusal reach the order page, and a connect error can name the host or user.
+            log.error(f"get_epic {ticker}: the order hold could not be written: {type(e).__name__}", exc_info=True)
+            done = f"the order hold could NOT be written ({type(e).__name__}; the log has the full error)"
         # always=True: a CACHED epic that is another company is a true wrong-instrument finding, emailed whether or
         # not the ticker has a live order (owner 2026-11-09: "if the instrument is incorrect it must be found before a
         # live order"). MEASURED: 0 occurrences in every log read, so no noise.
         _epic_alert(ticker,
-                    f"{ticker}: cached epic {cached_epic} ({cached_desc}) does not match "
-                    f"'{y_name}' — wrong instrument; purged and re-resolving.", always=True)
-        try:
-            dbx = get_db()
-            try:
-                dbx.run("delete from epic_lookup where ticker = :t", t=ticker)
-            finally:
-                dbx.close()
-        except Exception as e:
-            log.warning(f"get_epic {ticker}: could not purge bad cache row: {e}")
-        # fall through to Step 2 (IG search, now with a working identity guard)
+                    f"{ticker}: {why} — wrong instrument; refused, the row is kept; {done}.", always=True)
+        return _no_epic(ticker, f"{_IDENTITY}{why} (wrong instrument), so it was refused; {done}")
+
 
     # Step 1c — instrument-master removed this ticker's epic as the wrong instrument and has not cleared it: do not let
     # an IG search put a (possibly the same) wrong epic back. Keyed on the ORIGINAL ticker; pins and heuristics returned above.
@@ -1823,7 +1933,7 @@ def get_epic(ticker: str) -> Optional[str]:
 
     markets = _own_market(ticker, markets, y_name)
     if not markets:
-        return _no_epic(ticker, "every IG result is another market's listing of this ticker (wrong family, a US line "
+        return _no_epic(ticker, f"{_IDENTITY}every IG result is another market's listing of this ticker (wrong family, a US line "
                                 "or a depositary receipt), so none was used")
     best = max(markets, key=_epic_score)
 
@@ -1879,7 +1989,7 @@ def get_epic(ticker: str) -> Optional[str]:
                         pass
                     log.error(f"get_epic {ticker}: no candidate matches Yahoo name '{y_name}' "
                               f"(ticker + name search) — refusing")
-                    return _no_epic(ticker, "IG returned markets but none matches the company name Yahoo gives")
+                    return _no_epic(ticker, f"{_IDENTITY}IG returned markets but none matches the company name Yahoo gives")
 
     # Price check (owner 2026-10-26, "ok, please progress"): a name that shares one word is not the instrument. Only
     # when the ticker has a recent stored close; the candidates are the same ones the name check allowed.

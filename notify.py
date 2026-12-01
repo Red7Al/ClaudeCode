@@ -908,6 +908,12 @@ _MISSED_TRADE_CLASSES = [
      "illiquid right now, so the entry cost eats too much of the expected move. "
      "Usually narrows mid-session (often widest at the open). Persistent all day "
      "means the instrument is too illiquid to spread-bet at this size."),
+    # First: its reason also says "size is 0" and quotes company names. ig_shim._IDENTITY is the needle.
+    ("WRONG_INSTRUMENT", "identity check: ",
+     "The IG market held for this ticker is not confirmed as this instrument, so it was refused. This is not an account "
+     "size or stop problem. Do not order the epic named above. To take the trade, find the market on IG by the company's "
+     "name, check it is the same listing and its price units, and place it by hand. The stored epic needs correcting (a "
+     "right epic refused on its name only: docs/OPS_RUNBOOK.md, Releasing a false refusal)."),
     ("INSUFFICIENT_FUNDS", "INSUFFICIENT_FUNDS",
      "The account's free margin cannot cover this position — open positions are "
      "already using it (a half-size retry was attempted and also failed). Fix: add "

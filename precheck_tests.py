@@ -1,5 +1,5 @@
 """Belt-and-braces check BEFORE the 18-minute suite (owner 2026-11-15: "we should have belt and braces checks prior to
-testing"). Takes the names (functions, classes, constants) defined or changed in the diff since BASE and runs every test
+testing"). Takes the names (functions, classes, constants) defined or changed since BASE (working tree, untracked included) and runs every test
 file that mentions any of them, plus the files changed themselves. Seconds, not minutes; it would have caught the two stale
 `_send(channel, blocks)` stubs that the full suite found on 2026-11-14.   usage: precheck_tests.py [BASE=origin/main]"""
 import re
@@ -15,13 +15,18 @@ def git(*a):
 
 
 def main():
-    changed = [f for f in git("diff", "--name-only", BASE, "HEAD").split() if f.endswith(".py")]
+    # The working tree, not HEAD: uncommitted changes and new (untracked) files are what is being checked before a commit
+    # (test specialist 2026-11-30: BASE..HEAD saw nothing of an uncommitted change).
+    untracked = [f for f in git("ls-files", "-o", "--exclude-standard").split() if f.endswith(".py")]
+    changed = [f for f in git("diff", "--name-only", BASE).split() if f.endswith(".py")] + untracked
     names = set()
     for f in changed:
-        for line in git("diff", "-U0", BASE, "HEAD", "--", f).splitlines():
-            if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
-                for fn, const in DEFN.findall(line[1:]):
-                    names.add(fn or const)
+        diff = (open(f, encoding="utf8", errors="ignore").read().splitlines() if f in untracked
+                else [ln[1:] for ln in git("diff", "-U0", BASE, "--", f).splitlines()
+                      if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))])
+        for line in diff:
+            for fn, const in DEFN.findall(line):
+                names.add(fn or const)
     tests = set(f for f in changed if f.startswith("test_"))
     pattern = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\b") if names else None
     for t in git("ls-files", "test_*.py").split():

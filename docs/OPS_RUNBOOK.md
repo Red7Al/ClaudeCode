@@ -299,6 +299,31 @@ UPDATE epic_lookup_removed SET order_hold = NULL WHERE ticker = '2502.T';
 UPDATE epic_lookup_removed SET cleared_at = now(), cleared_note = 'why' WHERE ticker = '2502.T' AND cleared_at IS NULL;
 ```
 
+### Releasing a false refusal (a right epic judged wrong)
+
+The name rules can refuse a right epic. Release it in code, never by editing the rules around one ticker. A confirmed
+pair waives the NAME rules only: a refusal for the family, share type, Tokyo code or a depositary receipt is not released
+this way (correct the stored row instead).
+
+1. data-quality supplies the evidence: the stored `epic_lookup` row (ticker, epic, IG description), the company name,
+   and why they are the same instrument.
+2. Add the `ticker: epic` pair to `ig_shim._IDENTITY_CONFIRMED`, with that evidence in the comment, and a real-row test
+   (`test_identity_sweep.py`). It applies to that exact pair only: the cache read, the IG search filter, the sweep and
+   the price audit all waive the name rules for it.
+3. If the row is already held, also set its `order_hold` to null (above) in the same change; a held row that is judged
+   OK fails the sweep as a canary.
+
+### Nightly identity sweep (Data Quality Audit)
+
+Run log line: `Identity sweep: checked N of M: WRONG a, NAME_REVIEW b, UNVERIFIED c, OK d; canaries x/y` (canaries are
+the held rows in both tables; x = those not judged OK). The run still saves and emails its findings, then **fails** when
+a canary is OK, N < M, UNVERIFIED rose above the previous run (`web_json_store` key `identity_sweep`; usually Yahoo
+unreachable), a hold could not be written, or those counts could not be read or saved.
+
+Automatic holds: `ig_shim.IDENTITY_AUTO_HOLD`, **off** until the test specialist and the owner have seen the list it
+would hold. Off, the log says `WOULD set order_hold`. Nothing deletes an `epic_lookup` row either way. A right epic that
+is flagged: "Releasing a false refusal" above.
+
 ---
 
 ## 7. Database size

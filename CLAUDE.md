@@ -249,8 +249,9 @@ workflow file changes, put today's date in its `name:`.
 - **No wrong instruments; unsure IG mappings are not ordered (owner 2026-11-30).**
   - If an instrument's IG mapping cannot be shown to be correct, its orders are blocked. Today only a hand-set
     `epic_lookup.order_hold` does this (`docs/OPS_RUNBOOK.md` "Order holds").
-  - A wrong-looking code is refused and emailed, not re-searched on IG. **Not built:** `ig_shim.get_epic` still purges a
-    mismatched cached row and searches again.
+  - A wrong-looking code is refused and emailed, not re-searched on IG. A cached row whose name does not match is refused,
+    kept and emailed, with no IG search (`ig_shim.get_epic`, 2026-11-30); automatic `order_hold` writing is off
+    (`ig_shim.IDENTITY_AUTO_HOLD`).
   - Once tested, only proven IG mappings can be ordered. **Not built.** Enforcement would block 2,041 of 2,097 today.
   - The priority is then to make about 2,000 instruments tradeable (proven), then get it tested and live.
 

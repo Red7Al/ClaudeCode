@@ -31,6 +31,13 @@ class _Db:
         pass
 
 
+@pytest.fixture(autouse=True)
+def _sweep_counts_store(monkeypatch):
+    import web_store
+    monkeypatch.setattr(web_store, "read_json_store", lambda k: (True, None))
+    monkeypatch.setattr(web_store, "save_json_store", lambda k, v: True)
+
+
 def test_a_pinned_ticker_cached_on_another_code_is_a_finding(monkeypatch):
     monkeypatch.setattr("db_pool.get_db", lambda: _Db([GLD_ROW, SPCX_ROW]))
     found = dqa._pin_sweep()
@@ -75,8 +82,8 @@ def test_absurd_outcomes_alone_send_no_email(monkeypatch):
 def test_the_sweep_judges_on_get_epics_yahoo_name(monkeypatch):
     """Real row, names read 2026-11-06: shortName 'BEN ADE BK FPO [BEN]' failed, get_epic's long name passes."""
     monkeypatch.setattr("db_pool.get_db", lambda: type("D", (), {
-        "run": lambda s, q, **k: [["BEN.AX", "AA.D.BEN.DAILY.IP", "Bendigo and Adelaide Bank Ltd"],
-                                  ["AAL", "AB.D.AALAU.SEP.IP", "Alfabs Australia Ltd"]],
+        "run": lambda s, q, **k: [["BEN.AX", "AA.D.BEN.DAILY.IP", "Bendigo and Adelaide Bank Ltd", False],
+                                  ["AAL", "AB.D.AALAU.SEP.IP", "Alfabs Australia Ltd", False]],
         "close": lambda s: None})())
     names = {"BEN.AX": "Bendigo and Adelaide Bank Limited", "AAL": "American Airlines Group, Inc."}
     monkeypatch.setattr("ig_shim._yahoo_name", lambda t: names[t])
@@ -198,7 +205,7 @@ def _yahoo_answers(monkeypatch, rows):
 
 def _sweep(monkeypatch, cached):
     monkeypatch.setattr("db_pool.get_db", lambda: type("D", (), {
-        "run": lambda s, q, **k: [list(r) for r in cached], "close": lambda s: None})())
+        "run": lambda s, q, **k: [[*r, False] for r in cached], "close": lambda s: None})())
     return dqa._identity_sweep_all_cached()
 
 
@@ -221,11 +228,12 @@ def test_the_sweep_over_the_real_rows_flags_only_the_wrong_instruments(monkeypat
     assert "Morningstar" in found[0]["detail"] and "'Strategy Inc'" in found[0]["detail"]
 
 
-def test_a_row_yahoo_cannot_name_is_counted_and_not_a_finding(monkeypatch, caplog):
+def test_a_row_yahoo_cannot_name_is_unverified_and_not_a_finding(monkeypatch, caplog):
+    """PYPL's US row cannot be judged without a name. MSTR's is on an Australian family: wrong whatever its name."""
     monkeypatch.setattr("ig_shim._yahoo_name", lambda t: "")
     with caplog.at_level("INFO", logger=dqa.log.name):
-        assert _sweep(monkeypatch, [r[:3] for r in WRONG_ROWS]) == []
-    assert "Identity sweep: 2 cached epics, 2 with no Yahoo name, 0 mismatches" in caplog.text
+        assert [f["ticker"] for f in _sweep(monkeypatch, [r[:3] for r in WRONG_ROWS])] == ["MSTR"]
+    assert "checked 2 of 2: WRONG 1, NAME_REVIEW 0, UNVERIFIED 1, OK 0; canaries 0/0" in caplog.text
 
 
 def _live_db():

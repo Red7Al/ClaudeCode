@@ -170,7 +170,7 @@ def test_site_cached_epic_mismatch_is_always_emailed(monkeypatch, live, expected
     order (the specialist's first version asserted False for a non-live ticker; the owner's rule reversed that)."""
     calls = _drive(monkeypatch, ticker="FOO", y_name="Foo Corp", live=live, markets=[],
                    cached=[("UB.D.BARUS.DAILY.IP", "Bar Industries", None)])
-    assert ig_shim.get_epic("FOO") is None          # purged, then no IG market for 'FOO'
+    assert ig_shim.get_epic("FOO") is None          # refused, the row kept (no purge)
     assert [e for s, e in calls if "does not match" in s] == [expected]
 
 
