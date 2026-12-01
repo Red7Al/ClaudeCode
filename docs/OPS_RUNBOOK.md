@@ -361,7 +361,7 @@ table first exists, re-run `build_data_dictionary.py`.
 (`setup_cronjobs.CREATE_DISABLED`; mode `create-missing`). Cron Watch skips a disabled job, so check the first run
 yourself.
 
-1. About 02:45 UTC, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
+1. About 02:40 UTC, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
    first, so the IG part is shorter).
 2. Read the run log, and before 06:00 check there is no IG login pause (`app_config` key `ig_login_pause:<account>`
    with a `last_try`).
