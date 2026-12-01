@@ -5,7 +5,8 @@ T = ["test_epic_identity_checks.py", "test_epic_alert_gate.py", "test_epic_alert
      "test_epic_order_hold.py", "test_epic_removed_guard.py", "test_epic_why_surfaced.py", "test_error_clarity.py",
      "test_identity_sweep.py", "test_price_check_recent_closes.py", "test_dqa_findings_email.py",
      "test_ig_one_login_per_run.py", "test_ig_login_retry.py", "test_ig_allowance_stop.py",
-     "test_ig_listing_evidence.py", "test_ig_listing_evidence_adds.py", "test_get_epic_live_unchanged.py"]
+     "test_ig_listing_evidence.py", "test_ig_listing_evidence_adds.py", "test_get_epic_live_unchanged.py",
+     "test_get_epic_live_alias_specialist.py"]
 IG = "ig_shim.py"
 
 
