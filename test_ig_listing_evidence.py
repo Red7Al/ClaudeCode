@@ -11,6 +11,12 @@ PRU = {"epic": "KA.D.PRU.DAILY.IP", "instrumentName": "Prudential PLC", "expiry"
 UTC = timezone.utc
 
 
+@pytest.fixture(autouse=True)
+def _not_the_website(monkeypatch):
+    """Another module leaves HVF_WEB_TIER set; a test that means the website sets it itself."""
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+
+
 class _Db:
     def __init__(self, cached=None):
         self.cached, self.sql = cached, []
@@ -288,16 +294,16 @@ def test_a_success_resets_the_error_count(monkeypatch):
     assert code == 0 and len(saved) == 9
 
 
-@pytest.mark.parametrize("first,code", [("listed", 0), ("error", 1)])
-def test_a_refusal_ends_the_run_and_fails_it_only_with_no_evidence(monkeypatch, first, code):
+@pytest.mark.parametrize("first", ["listed", "error"])
+def test_any_refusal_ends_the_run_and_fails_it(monkeypatch, first):
     results = {"A": (first, None), "B": ("error", "IG refused: HTTP 403"), "C": ("listed", None)}
     got, saved, _ = _run(monkeypatch, results)
-    assert (got, saved) == (code, ["A", "B"])
+    assert (got, saved) == (1, ["A", "B"])
 
 
 def test_a_pause_means_no_login_and_a_failed_login_fails(monkeypatch):
     code, saved, logins = _run(monkeypatch, {"A": ("listed", None)}, block={"since": "x", "reason": "y", "last_try": 1})
-    assert code == 0 and not logins and not saved
+    assert code == 1 and not logins and not saved
     code, saved, _ = _run(monkeypatch, {"A": ("listed", None)}, note="IG LOGIN REFUSED (HTTP 401)")
     assert code == 1 and not saved
 
@@ -490,3 +496,103 @@ def test_a_commodity_with_no_yahoo_name_and_no_pin_is_never_proven(monkeypatch, 
 def test_a_heuristic_pin_on_a_share_family_keeps_the_name_rule(monkeypatch):
     monkeypatch.setitem(ig_shim._EPIC_HEURISTIC_PINS, "XYZ", "SA.D.XYZ.DAILY.IP")
     assert not ig_shim.name_confirmed("XYZ", "SA.D.XYZ.DAILY.IP", "Another Company", "XYZ Corp")
+
+
+# ---- test, security and reliability conditions, 2026-12-01 ------------------------------------------------------------
+
+@pytest.mark.parametrize("hold_row", [("KA.D.PRU.DAILY.IP", "Prudential PLC", "checked by hand"),
+                                      (None, None, "wrong-company match 2026-11-30")], ids=["cached", "removed"])
+def test_a_held_ticker_is_never_proven_even_when_every_rule_passes(monkeypatch, hold_row):
+    db, _, _ = _wire(monkeypatch, {})
+    monkeypatch.setattr(db, "run", lambda sql, **k: [hold_row])
+    row, _ = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert row["verdict"] == "person" and all(row[r] for r in RULES)
+    assert row["why"].startswith(f"order hold: {hold_row[2]}; verdict PROVEN")
+
+
+def _main_with(monkeypatch, capsys, **wired):
+    """Run job.run() (the public log) with the given stubs; return the exit code and everything printed."""
+    import logging
+    job = _job()
+    root = logging.getLogger()
+    saved_handlers, level = root.handlers[:], root.level
+    monkeypatch.setattr(ig_shim, "session", ig_shim.IGSession(api_key="k", username="u", password="p", account_id="A"))
+    monkeypatch.setattr(ig_shim, "_read_block", lambda a: None)
+    monkeypatch.setattr(ig_shim, "login_for_job", lambda n: wired.get("note"))
+    monkeypatch.setattr(job, "pending", lambda: [(t, None, "FX") for t in "ABCDE"])
+    monkeypatch.setattr(job, "collect", wired.get("collect", job.collect))
+    monkeypatch.setattr(job, "save", lambda r: None)
+    monkeypatch.setattr(job, "_proven_now", lambda: 0)
+    monkeypatch.setattr(job, "_now", lambda: datetime(2026, 12, 1, 1, 0, tzinfo=UTC))
+    try:
+        code = job.run()
+        if wired.get("warn"):
+            import warnings
+            warnings.warn("Prudential KA.D.PRU.DAILY.IP")
+        out = capsys.readouterr()
+    finally:
+        logging.captureWarnings(False)
+        root.handlers[:], root.level = saved_handlers, level
+    return code, out.out + out.err
+
+
+def test_a_login_failure_logs_the_class_of_failure_only(monkeypatch, capsys):
+    code, text = _main_with(monkeypatch, capsys, note="IG LOGIN ERROR (KeyError: 'secret-detail')")
+    assert code == 1 and "IG LOGIN ERROR - nothing checked" in text and "secret-detail" not in text
+
+
+def test_search_errors_are_counted_under_a_fixed_category(monkeypatch, capsys):
+    _wire(monkeypatch, {})
+    monkeypatch.setattr(ig_shim, "get_epic", lambda t, store=True: None)
+    monkeypatch.setattr(ig_shim, "epic_missing_why", lambda t: "KA.D.PRU Prudential could not be read: free text")
+    code, text = _main_with(monkeypatch, capsys)
+    assert code == 1 and "{'search not completed': 5}" in text and "Prudential" not in text
+
+
+def test_a_python_warning_does_not_reach_the_public_log(monkeypatch, capsys):
+    """pytest records warnings itself, so a stand-in for Python's default printer shows what a real run would print."""
+    import sys
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        warnings.showwarning = lambda message, *a, **k: print(message, file=sys.stderr)
+        _, text = _main_with(monkeypatch, capsys, collect=lambda t, e, m: (None, None), warn=True)
+    assert "Recorded" in text and "KA.D" not in text
+
+
+@pytest.mark.parametrize("mode,current,says", [("on", True, "closes from the price bars file"),
+                                               ("on", False, "closes from the database (price bars mode on"),
+                                               ("off", None, "closes from the database (price bars mode off")])
+def test_the_log_says_where_the_closes_came_from(monkeypatch, capsys, mode, current, says):
+    import price_bars
+    monkeypatch.setattr(price_bars, "mode", lambda: mode)
+    monkeypatch.setitem(price_bars._STATE, "current", current)
+    _, text = _main_with(monkeypatch, capsys, collect=lambda t, e, m: (None, None))
+    assert says in text
+
+
+def test_the_workflow_builds_and_fetches_the_bars_file_with_read_only_permissions():
+    import yaml
+    with open(".github/workflows/trading-ig-listing-evidence.yml", encoding="utf-8") as fh:
+        flow = yaml.safe_load(fh)
+    assert flow["permissions"] == {"contents": "read"}
+    bars, run = flow["jobs"]["bars_file"], flow["jobs"]["run"]
+    assert bars == {"uses": "./.github/workflows/trading-bars-file.yml", "secrets": "inherit"}
+    assert run["needs"] == "bars_file" and "!cancelled()" in run["if"] and run["timeout-minutes"] == 150
+    runs = [s.get("run") for s in run["steps"]]
+    fetch = runs.index("bash .github/scripts/fetch_price_bars.sh on")
+    assert fetch < runs.index("python run_ig_listing_evidence.py") and run["steps"][fetch]["continue-on-error"]
+    assert {"IONOS_HOST", "IONOS_USER", "IONOS_PORT"} <= set(flow["env"])
+
+
+@pytest.mark.parametrize("title,enabled", [("IG Listing Evidence", False), ("Order Bridge", True)])
+def test_the_evidence_cron_job_is_created_switched_off(monkeypatch, title, enabled):
+    monkeypatch.setenv("CRONJOB_API_KEY", "placeholder")
+    import importlib
+    import setup_cronjobs
+    setup = importlib.reload(setup_cronjobs)
+    sent = []
+    answer = type("R", (), {"raise_for_status": lambda self: None, "json": lambda self: {"jobId": 1}})()
+    monkeypatch.setattr(setup.requests, "put", lambda url, **k: sent.append(k["json"]["job"]) or answer)
+    setup.create_job(title, "45 0 * * 0,2-6", "x.yml")
+    assert sent[0]["enabled"] is enabled

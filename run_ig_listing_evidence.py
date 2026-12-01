@@ -3,8 +3,9 @@
 A stored code (ig_shim.stored_epic) is read from IG ('listed', or 'code_unknown' on a 404). A ticker with none is searched
 with ig_shim.get_epic(store=False) -- the one matcher, with no cache write, hold or alert -- and a candidate ('found') is
 read the same way; otherwise 'not_found' (IG returned no market for the terms tried) or 'refused' (`why` says which check
-and what IG returned). verdict is 'proven' only when ig_shim.identity_verdict answers PROVEN, else 'person'. 'error' did
-not complete: no verdict, and earlier evidence is kept. Sends no email of its own.
+and what IG returned). verdict is 'proven' only when ig_shim.identity_verdict answers PROVEN and the ticker carries no
+order hold, else 'person'. 'error' did not complete: no verdict, and earlier evidence is kept. Any IG refusal or login
+pause fails the job, so Cron Watch reports it. Sends no email of its own.
 
 THE LOG IS PUBLIC (GitHub Actions on a public repository): it carries counts and error types only -- no ticker, epic,
 price or name, and nothing from any other module's logger. The detail is in the table's why / last_error.
@@ -16,6 +17,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import ig_shim
+import price_bars
 from db_pool import get_db
 from instrument_name import is_placeholder_name
 
@@ -128,14 +130,17 @@ def check_pair(ticker: str, epic: str, market: str, outcome: str) -> dict:
               "market_ok": "wrong market: another market's listing or another company's code",
               "type_ok": f"type: IG says {ig_type}, {market} needs {expected}",
               "name_ok": f"name: IG '{ig_name}' against '{name}' ({source})"}
-    why = "; ".join([f"verdict {verdict}"] + [text for rule, text in failed.items() if not rules[rule]])
+    hold = ig_shim._epic_row(ticker)[1]           # THE order-hold decision: a held ticker is never proven
+    proven = verdict == "PROVEN" and not hold
+    why = "; ".join(([hold] if hold else []) + [f"verdict {verdict}"]
+                    + [text for rule, text in failed.items() if not rules[rule]])
     row = _row(ticker, epic, outcome, ig_name=ig_name, ig_type=ig_type,
                ig_currency=",".join(str(c.get("code")) for c in instrument.get("currencies") or []) or None,
                ig_unit=instrument.get("unit"), ig_status=snapshot.get("marketStatus"), bid=bid, offer=offer,
                closes=json.dumps(closes), matched_close=matched[0] if matched else None,
                price_scale=matched[1] if matched else None, our_name=name or None, our_name_source=source,
-               why=None if verdict == "PROVEN" else why, **rules)
-    if verdict == "PROVEN":
+               why=None if proven else why, **rules)
+    if proven:
         row["verdict"] = "proven"
     return row
 
@@ -180,7 +185,7 @@ def _search(ticker: str, market: str) -> dict:
         why = ig_shim.epic_missing_why(ticker)
         seen = ig_shim.LAST_EPIC_SEEN.get(ticker) or []
         if "could not be read" in why or ig_shim._WHY_UNREACHABLE in why:
-            row = _row(ticker, "", "error", why=why, last_error=why)
+            row = _row(ticker, "", "error", why=why, last_error=why, category="search not completed")
         elif terms and not seen and why.startswith("IG's market search returned no market"):
             row = _row(ticker, "", "not_found", why=why)
         else:
@@ -209,7 +214,8 @@ def collect(ticker: str, epic: str, market: str) -> tuple:
             stop = None
         log.error(f"A ticker was not completed: {_kind(e)} (the cause is in its row's last_error)")
         terms = ", ".join(ig_shim.LAST_EPIC_TERMS.get(ticker) or [])
-        return _row(ticker, epic or "", "error", why=cause, last_error=cause, terms=terms), stop
+        return _row(ticker, epic or "", "error", why=cause, last_error=cause, terms=terms,
+                    category=type(e).__name__), stop
 
 
 def save(row: dict) -> None:
@@ -228,21 +234,28 @@ def _proven_now() -> int:
                    since=_now() - timedelta(days=PROOF_DAYS))[0][0]
 
 
+def _closes_source() -> str:
+    """Where this run's stored closes came from, for the public log."""
+    if price_bars.mode() == "on" and price_bars._STATE["current"]:
+        return "the price bars file"
+    return f"the database (price bars mode {price_bars.mode()}, file current: {price_bars._STATE['current']})"
+
+
 def main() -> int:
-    """0 = finished, out of time, paused, or stopped by IG after recording evidence; 1 = outside the window, login failed,
-    too many errors in a row, or stopped before any evidence. A database error raises."""
+    """0 = finished or out of time; 1 = outside the window, IG logins paused, login failed, IG refused, or too many errors
+    in a row. A database error raises."""
     if not _in_window(_now()):
         log.error(f"Not run: {_now():%H:%M} UTC is outside {RUN_FROM[0]:02}:{RUN_FROM[1]:02}-03:15 UTC; nothing sent to IG")
         return 1
     block = ig_shim._read_block(ig_shim.session._account_id)
     if block:
-        log.warning(f"IG logins are paused since {block.get('since')} ({block.get('reason')}) - nothing checked")
-        return 0
+        log.error(f"IG logins are paused since {block.get('since')} ({block.get('reason')}) - nothing checked")
+        return 1
     todo = pending()
     ig_shim.session.min_interval = SECONDS_PER_CALL
     note = ig_shim.login_for_job("IG Listing Evidence")
     if note:
-        log.error(f"{note} - nothing checked")
+        log.error(f"{note.split(' (')[0]} - nothing checked")      # the detail can hold a message: not public
         return 1
     counts, kinds, errors, code = {}, Counter(), 0, 0
     for ticker, epic, market in todo:
@@ -255,17 +268,17 @@ def main() -> int:
             counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
             errors = errors + 1 if row["outcome"] == "error" else 0
             if row["outcome"] == "error":
-                kinds[(row["last_error"] or "no cause recorded").split(":")[0]] += 1
+                kinds[row.get("category") or "uncategorised"] += 1
         if stop:
             log.error(f"Stopped: {stop}")
-            code = 0 if set(counts) - {"error"} else 1
+            code = 1
             break
         if errors >= MAX_ERRORS_IN_A_ROW:
             log.error(f"Stopped: {errors} errors in a row (causes in last_error): {dict(kinds)}")
             code = 1
             break
     log.info(f"Recorded {sum(counts.values())} of {len(todo)} with {ig_shim.session.calls} IG GETs: {counts}; "
-             f"proven within {PROOF_DAYS} days: {_proven_now()}")
+             f"proven within {PROOF_DAYS} days: {_proven_now()}; closes from {_closes_source()}")
     return code
 
 
@@ -275,6 +288,7 @@ def public_log_only() -> None:
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     handler.addFilter(lambda record: record.name == log.name)
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    logging.captureWarnings(True)          # warnings go to the "py.warnings" logger, which the filter drops
 
 
 def run() -> int:

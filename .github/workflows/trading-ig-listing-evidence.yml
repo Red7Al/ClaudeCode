@@ -1,4 +1,4 @@
-name: IG Listing Evidence (2026-11-30)
+name: IG Listing Evidence (2026-12-01)
 
 # What IG lists for every scanned ticker. Read-only on IG; refuses to run outside 00:30-03:15 UTC and stops at IG's
 # first 403/allowance refusal. Triggered by cron-job.org via workflow_dispatch -- NEVER add a schedule: block
@@ -8,15 +8,30 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  IONOS_HOST: ${{ secrets.IONOS_HOST }}
+  IONOS_USER: ${{ secrets.IONOS_USER }}
+  IONOS_PORT: ${{ secrets.IONOS_PORT || '22' }}
+
+permissions:
+  contents: read
 
 # Two runs at once would double the IG request rate.
 concurrency:
   group: ig-listing-evidence
 
 jobs:
+  # The 23:00 Price History Audit writes rows, which leaves the evening's price bars file STALE: bring it up to date
+  # first, as Scanner Snapshot Publish does, so the closes come from the file. A failed build never holds the job back:
+  # it then reads the database, as before.
+  bars_file:
+    uses: ./.github/workflows/trading-bars-file.yml
+    secrets: inherit
+
   run:
+    needs: bars_file
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 150
     env:
       IG_API_KEY:            ${{ secrets.IG_API_KEY }}
       IG_USERNAME:           ${{ secrets.IG_USERNAME }}
@@ -37,4 +52,9 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt
       - run: python run_schema.py
+      - name: Fetch the price bars file (on)
+        continue-on-error: true
+        env:
+          IONOS_SSH_KEY: ${{ secrets.IONOS_SSH_KEY }}
+        run: bash .github/scripts/fetch_price_bars.sh on
       - run: python run_ig_listing_evidence.py

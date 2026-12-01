@@ -347,12 +347,27 @@ The Actions log is public: the job logs counts and error types only, and nothing
 Order: pairs never attempted first (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
 commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt.
 
+A ticker with an order hold is never `proven`. Closes come from the price bars file, rebuilt and fetched by the
+workflow (the database only if that fails; the run's last log line says which).
+
 Limits: at most one IG GET per 6 s; runs only 00:30-03:15 UTC (a dispatch outside that fails and calls nothing), so it
 starts after the 23:00 Price History Audit. It stops at the first 403, 429 or allowance refusal (the cause goes in that
-pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. The job fails (and Cron Watch
-reports it) outside the window, on a failed login, on 5 errors in a row, or when a refusal came before any evidence was
-recorded. It does nothing while IG logins are paused, and sends no email of its own. An error never overwrites earlier
-evidence. After the table first exists, re-run `build_data_dictionary.py`.
+pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. The job fails (and, once its cron
+job is enabled, Cron Watch reports it) outside the window, while IG logins are paused, on a failed login, on any IG
+refusal, and on 5 errors in a row. It sends no email of its own. An error never overwrites earlier evidence. After the
+table first exists, re-run `build_data_dictionary.py`.
+
+**First night, and enabling the schedule.** The cron-job.org job is created switched OFF
+(`setup_cronjobs.CREATE_DISABLED`; mode `create-missing`). Cron Watch skips a disabled job, so check the first run
+yourself.
+
+1. About 02:45 UTC, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
+   first, so the IG part is shorter).
+2. Read the run log, and before 06:00 check there is no IG login pause (`app_config` key `ig_login_pause:<account>`
+   with a `last_try`).
+3. Confirm the 03:30 Morning Chain and the 06:00 Order Bridge logged in to IG.
+4. Only after a clean night, enable the schedule: Setup Cron Jobs, mode `repair`, title `IG Listing Evidence`.
+5. On any refusal, switch the cron-job.org job off again.
 
 ## 7. Database size
 

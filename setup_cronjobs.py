@@ -292,6 +292,11 @@ JOBS = [
 ]
 
 
+# Created switched OFF, to be enabled by name with --repair once proven by hand (docs/OPS_RUNBOOK.md, "IG listing
+# evidence": the first night is a hand dispatch).
+CREATE_DISABLED = {"IG Listing Evidence"}
+
+
 def get_existing_jobs():
     resp = requests.get(
         f"{CRONJOB_API}/jobs",
@@ -340,7 +345,7 @@ def create_job(title: str, cron: str, workflow: str):
     url = f"{GITHUB_API}/repos/{GITHUB_REPO}/actions/workflows/{workflow}/dispatches"
     payload = {
         "url":           url,
-        "enabled":       True,
+        "enabled":       title not in CREATE_DISABLED,
         "title":         title,
         "saveResponses": False,
         "schedule":      _cron_to_schedule(cron),
