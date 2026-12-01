@@ -1,0 +1,371 @@
+"""get_epic(store=False) and run_ig_listing_evidence. IG, Yahoo and the database are all replaced: nothing real is read.
+The IG market row is test_epic_listing's Prudential PLC row."""
+from datetime import datetime, timezone
+
+import pytest
+
+import ig_shim
+
+PRU = {"epic": "KA.D.PRU.DAILY.IP", "instrumentName": "Prudential PLC", "expiry": "DFB", "instrumentType": "SHARES",
+       "bid": 1180.0, "offer": 1181.0}
+UTC = timezone.utc
+
+
+class _Db:
+    def __init__(self, cached=None):
+        self.cached, self.sql = cached, []
+
+    def run(self, sql, **kw):
+        self.sql.append(" ".join(sql.split()).lower())
+        if "from epic_lookup where" in self.sql[-1] and self.cached:
+            return [(*self.cached, None)]
+        return []
+
+    def close(self):
+        pass
+
+    def writes(self):
+        return [s for s in self.sql if not s.startswith("select")]
+
+
+class _Refusal(ig_shim.requests.HTTPError):
+    def __init__(self, status, code):
+        response = type("R", (), {"status_code": status, "json": lambda self: {"errorCode": code}})()
+        super().__init__(f"{status} refused", response=response)
+
+
+def _details(name="Prudential PLC", kind="SHARES", bid=1180.0, offer=1181.0):
+    """A /markets/{epic} answer: the keys ig_shim reads, plus instrument.type and .unit (IG's API names, not seen live)."""
+    return {"instrument": {"name": name, "type": kind, "unit": "AMOUNT", "currencies": [{"code": "GBP"}]},
+            "snapshot": {"bid": bid, "offer": offer, "marketStatus": "EDITS_ONLY"}}
+
+
+def _wire(monkeypatch, answers, yahoo="Prudential plc", closes=(1180.0,), cached=None):
+    """answers: search term -> list of markets, or an exception to raise."""
+    db, alerts, asked = _Db(cached), [], []
+
+    def get(path, params=None, version=None):
+        if params is None:                                  # /markets/{epic}
+            asked.append(path)
+            answer = answers.get(path, _details())
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        term = params["searchTerm"]
+        asked.append(term)
+        answer = answers.get(term, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return {"markets": answer}
+
+    monkeypatch.setattr(ig_shim, "get_db", lambda: db)
+    monkeypatch.setattr(ig_shim, "_yahoo_name", lambda t: yahoo)
+    monkeypatch.setattr(ig_shim, "_last_close", lambda t: list(closes))
+    monkeypatch.setattr(ig_shim, "_removed_epic_refusal", lambda t: None)
+    monkeypatch.setattr(ig_shim, "_epic_alert", lambda *a, **k: alerts.append(a))
+    monkeypatch.setattr(ig_shim.session, "get", get)
+    return db, alerts, asked
+
+
+def test_store_false_finds_the_epic_and_writes_nothing(monkeypatch):
+    db, alerts, _ = _wire(monkeypatch, {"PRU": [PRU]})
+    assert ig_shim.get_epic("PRU.L", store=False) == PRU["epic"]
+    assert not db.writes() and not alerts
+    assert ig_shim.LAST_EPIC_TERMS.pop("PRU.L") == ["PRU"]
+    assert ig_shim.LAST_EPIC_SEEN.pop("PRU.L") == [PRU]
+
+
+def test_the_default_still_caches(monkeypatch):
+    db, _, _ = _wire(monkeypatch, {"PRU": [PRU]})
+    assert ig_shim.get_epic("PRU.L") == PRU["epic"]
+    assert [s for s in db.writes() if s.startswith("insert into epic_lookup")]
+
+
+def test_store_false_does_not_purge_or_alert_on_a_wrong_cached_row(monkeypatch):
+    db, alerts, _ = _wire(monkeypatch, {}, cached=("KA.D.PRU.DAILY.IP", "4imprint Group PLC"))
+    assert ig_shim.get_epic("PRU.L", store=False) is None
+    assert not db.writes() and not alerts
+
+
+@pytest.mark.parametrize("answers,yahoo,closes", [
+    ({"PRU": [PRU]}, "Prudential Financial, Inc.", (1180.0,)),          # a US ticker: every result another market's
+    ({"PRU.L": []}, "Prudential plc", (1180.0,)),
+    ({"PRU": [{**PRU, "instrumentName": "Aviva PLC"}]}, "Prudential plc", (1180.0,)),     # no name match
+    ({"PRU": [PRU]}, "Prudential plc", (50.0,)),                         # not at the close
+])
+def test_store_false_refusals_never_alert(monkeypatch, answers, yahoo, closes):
+    db, alerts, _ = _wire(monkeypatch, answers, yahoo=yahoo, closes=closes)
+    ticker = "PRU" if yahoo.endswith("Inc.") else "PRU.L"
+    assert ig_shim.get_epic(ticker, store=False) is None
+    assert not db.writes() and not alerts
+
+
+def test_store_false_does_not_alert_when_a_removed_epic_is_enforced(monkeypatch):
+    _, alerts, asked = _wire(monkeypatch, {})
+    monkeypatch.setattr(ig_shim, "EPIC_REMOVED_ENFORCE", True)
+    monkeypatch.setattr(ig_shim, "_removed_epic_refusal", lambda t: "removed as wrong")
+    assert ig_shim.get_epic("PRU.L", store=False) is None
+    assert not alerts and not asked
+
+
+def _job():
+    import run_ig_listing_evidence
+    return run_ig_listing_evidence
+
+
+EPIC = PRU["epic"]
+PATH = f"/markets/{EPIC}"
+OTHER = {**PRU, "instrumentName": "Aviva PLC"}
+RULES = ("price_ok", "market_ok", "type_ok", "name_ok")
+
+
+def test_a_stored_code_that_passes_all_four_rules_is_proven(monkeypatch):
+    _, _, asked = _wire(monkeypatch, {})
+    row, stop = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert stop is None and asked == [PATH]
+    assert (row["outcome"], row["verdict"], row["epic"]) == ("listed", "proven", EPIC)
+    assert (row["ig_name"], row["ig_type"], row["ig_currency"], row["ig_unit"], row["ig_status"]) == \
+        ("Prudential PLC", "SHARES", "GBP", "AMOUNT", "EDITS_ONLY")
+    assert (row["bid"], row["offer"], row["closes"], row["matched_close"], row["price_scale"]) == \
+        (1180.0, 1181.0, "[1180.0]", 1180.0, 1)
+    assert (row["our_name"], row["our_name_source"]) == ("Prudential plc", "Yahoo longName/shortName")
+    assert all(row[r] for r in RULES) and row["why"] is None
+
+
+@pytest.mark.parametrize("details,yahoo,epic,failed", [
+    (_details(bid=50.0, offer=51.0), "Prudential plc", EPIC, "price_ok"),
+    (_details(bid=None, offer=None), "Prudential plc", EPIC, "price_ok"),
+    (_details(kind="INDICES"), "Prudential plc", EPIC, "type_ok"),
+    (_details(), "Prudential plc", "UA.D.PRUUS.DAILY.IP", "market_ok"),
+    (_details(name="Prudential Bank PLC"), "Prudential plc", EPIC, "name_ok"),    # one shared word is not strict
+    (_details(), "", EPIC, "name_ok"),                                            # no name of our own
+    (_details(name="PRU"), "PRU", EPIC, "name_ok"),                               # the symbol is not a name
+])
+def test_any_failed_rule_goes_to_a_person_and_says_which(monkeypatch, details, yahoo, epic, failed):
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
+    _wire(monkeypatch, {f"/markets/{epic}": details}, yahoo=yahoo)
+    row, _ = _job().collect("PRU.L", epic, "FTSE 100")
+    assert row["verdict"] == "person"
+    assert [r for r in RULES if not row[r]] == [failed]
+    assert row["why"].startswith({"price_ok": "price", "type_ok": "type", "market_ok": "wrong market",
+                                  "name_ok": "name"}[failed])
+
+
+def test_a_404_on_a_stored_code_is_evidence_for_a_person(monkeypatch):
+    _wire(monkeypatch, {PATH: _Refusal(404, "error.service.marketdata.position.details.null")})
+    row, stop = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert (row["outcome"], row["verdict"], stop) == ("code_unknown", "person", None)
+    assert "HTTP 404" in row["why"]
+
+
+@pytest.mark.parametrize("answers,outcome,asked_for", [
+    ({"PRU": [PRU]}, "found", ["PRU", PATH]),
+    # the ticker search is empty: the company name is searched before anything is concluded
+    ({"prudential": [PRU]}, "found", ["PRU", "prudential", PATH]),
+    ({}, "not_found", ["PRU", "prudential"]),
+    ({"prudential": [OTHER]}, "refused", ["PRU", "prudential"]),
+    ({"PRU": [OTHER]}, "refused", ["PRU", "prudential"]),
+    # every ticker result is another market's: the name is still searched
+    ({"PRU": [{**PRU, "epic": "UA.D.PRUUS.DAILY.IP"}], "prudential": [PRU]}, "found", ["PRU", "prudential", PATH]),
+])
+def test_search_outcomes(monkeypatch, answers, outcome, asked_for):
+    db, alerts, asked = _wire(monkeypatch, answers)
+    row, stop = _job().collect("PRU.L", None, "FTSE 100")
+    assert (row["outcome"], stop, asked) == (outcome, None, asked_for)
+    assert row["terms"] == ", ".join(a for a in asked_for if a != PATH)
+    assert row["epic"] == (EPIC if outcome == "found" else "")
+    assert row["verdict"] == ("proven" if outcome == "found" else "person")
+    if outcome == "refused":
+        assert "Aviva PLC" in row["why"]
+    assert not db.writes() and not alerts
+
+
+@pytest.mark.parametrize("ticker,term", [("SAP.DE", "SAP"), ("4503.T", "4503"), ("BRK.B", "BRK.B"), ("BT-A.L", "BT-A")])
+def test_an_exchange_suffix_is_not_sent_to_ig(monkeypatch, ticker, term):
+    _, _, asked = _wire(monkeypatch, {}, yahoo="Some Company")
+    ig_shim.get_epic(ticker, store=False)
+    assert asked[0] == term
+
+
+def test_the_live_search_is_unchanged(monkeypatch):
+    _, _, asked = _wire(monkeypatch, {}, yahoo="SAP SE")
+    assert ig_shim.get_epic("SAP.DE") is None
+    assert asked == ["SAP.DE"]
+
+
+@pytest.mark.parametrize("answers", [
+    {"PRU": ig_shim.requests.ConnectionError("connection reset")},
+    {"PRU": [OTHER], "prudential": _Refusal(500, "error.x")},
+    {"PRU": [PRU], PATH: _Refusal(500, "error.x")},
+])
+def test_a_failed_call_is_an_error_with_its_cause_and_no_verdict(monkeypatch, answers):
+    _wire(monkeypatch, answers)
+    row, stop = _job().collect("PRU.L", None, "FTSE 100")
+    assert (row["outcome"], row["verdict"], stop) == ("error", None, None)
+    assert "connection reset" in row["last_error"] or "HTTP 500 error.x" in row["last_error"]
+
+
+def test_an_unreadable_close_or_yahoo_is_an_error_not_a_verdict(monkeypatch):
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    _wire(monkeypatch, {})
+    monkeypatch.setattr(ig_shim, "_last_close", lambda t: (_ for _ in ()).throw(OSError("bars file")))
+    row, _ = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert row["outcome"] == "error" and "OSError: bars file" in row["why"]
+    _wire(monkeypatch, {}, yahoo="")
+    monkeypatch.setitem(ig_shim._YNAME_WHY, "PRU.L", ig_shim._WHY_UNREACHABLE)
+    row, _ = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert row["outcome"] == "error" and "Yahoo was unreachable" in row["why"]
+
+
+@pytest.mark.parametrize("refusal", [_Refusal(403, "error.public-api.exceeded-api-key-allowance"), _Refusal(403, None),
+                                     _Refusal(429, None),
+                                     _Refusal(400, "error.public-api.exceeded-account-allowance")])
+def test_a_refusal_stops_and_names_its_cause(monkeypatch, refusal):
+    _wire(monkeypatch, {PATH: refusal})
+    row, stop = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert str(refusal.response.status_code) in stop and row["outcome"] == "error" and row["last_error"] in stop
+
+
+def test_a_403_in_the_name_search_also_stops(monkeypatch):
+    _, _, asked = _wire(monkeypatch, {"prudential": _Refusal(403, "x")})
+    _, stop = _job().collect("PRU.L", None, "FTSE 100")
+    assert "403" in stop and asked == ["PRU", "prudential"]
+
+
+def test_a_login_pause_stops_and_records_nothing(monkeypatch):
+    block = {"since": "2026-12-01 00:40 UTC", "reason": "error.security.invalid-details", "last_try": 1, "status": 401}
+    _wire(monkeypatch, {PATH: ig_shim.IGLoginBlocked(block)})
+    row, stop = _job().collect("PRU.L", EPIC, "FTSE 100")
+    assert row is None and "IG logins paused" in stop
+
+
+def _run(monkeypatch, results, block=None, note=None, clock=None):
+    """results: ticker -> (outcome, stop)."""
+    job = _job()
+    saved, logins = [], []
+    monkeypatch.setattr(ig_shim, "session", ig_shim.IGSession(api_key="k", username="u", password="p", account_id="A"))
+    monkeypatch.setattr(ig_shim, "_read_block", lambda a: block)
+    monkeypatch.setattr(ig_shim, "login_for_job", lambda n: logins.append(n) or note)
+    monkeypatch.setattr(job, "pending", lambda: [(t, None, "FX") for t in results])
+    monkeypatch.setattr(job, "collect", lambda t, e, m: (
+        job._row(t, "", results[t][0], why="cause " + t), results[t][1]))
+    monkeypatch.setattr(job, "save", lambda r: saved.append(r["ticker"]))
+    monkeypatch.setattr(job, "_proven_now", lambda: 0)
+    times = iter(clock or [])
+    monkeypatch.setattr(job, "_now", lambda: next(times, datetime(2026, 12, 1, 1, 0, tzinfo=UTC)))
+    return job.main(), saved, logins
+
+
+@pytest.mark.parametrize("hour,minute,runs", [(23, 0, False), (0, 29, False), (0, 30, True), (3, 13, True),
+                                              (3, 14, False), (12, 0, False)])
+def test_it_only_starts_in_the_night_window(monkeypatch, hour, minute, runs):
+    at = datetime(2026, 12, 1, hour, minute, tzinfo=UTC)
+    code, saved, logins = _run(monkeypatch, {"A": ("listed", None)}, clock=[at, at])
+    assert (code, bool(logins), saved) == ((0, True, ["A"]) if runs else (1, False, []))
+
+
+def test_it_stops_when_the_window_closes(monkeypatch):
+    at = lambda h, m: datetime(2026, 12, 1, h, m, tzinfo=UTC)
+    _, saved, _ = _run(monkeypatch, {"A": ("listed", None), "B": ("listed", None)},
+                       clock=[at(0, 45), at(3, 13), at(3, 14)])
+    assert saved == ["A"]
+
+
+def test_five_errors_in_a_row_stop_the_run_and_fail_it(monkeypatch, caplog):
+    code, saved, _ = _run(monkeypatch, {t: ("error", None) for t in "ABCDEFG"})
+    assert code == 1 and saved == list("ABCDE") and "5 errors in a row, the last: cause E" in caplog.text
+
+
+def test_a_success_resets_the_error_count(monkeypatch):
+    code, saved, _ = _run(monkeypatch, {t: ("listed" if t == "E" else "error", None) for t in "ABCDEFGHI"})
+    assert code == 0 and len(saved) == 9
+
+
+@pytest.mark.parametrize("first,code", [("listed", 0), ("error", 1)])
+def test_a_refusal_ends_the_run_and_fails_it_only_with_no_evidence(monkeypatch, first, code):
+    results = {"A": (first, None), "B": ("error", "IG refused: HTTP 403"), "C": ("listed", None)}
+    got, saved, _ = _run(monkeypatch, results)
+    assert (got, saved) == (code, ["A", "B"])
+
+
+def test_a_pause_means_no_login_and_a_failed_login_fails(monkeypatch):
+    code, saved, logins = _run(monkeypatch, {"A": ("listed", None)}, block={"since": "x", "reason": "y", "last_try": 1})
+    assert code == 0 and not logins and not saved
+    code, saved, _ = _run(monkeypatch, {"A": ("listed", None)}, note="IG LOGIN REFUSED (HTTP 401)")
+    assert code == 1 and not saved
+
+
+def test_gets_are_six_seconds_apart_and_counted(monkeypatch):
+    clock, waits = [100.0], []
+    monkeypatch.setattr(ig_shim.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ig_shim, "_wait", lambda s: (waits.append(s), clock.__setitem__(0, clock[0] + s)))
+    response = type("R", (), {"status_code": 200, "raise_for_status": lambda self: None, "json": lambda self: {}})()
+    monkeypatch.setattr(ig_shim.requests, "get", lambda *a, **k: response)
+    session = ig_shim.IGSession(api_key="k", username="u", password="p", account_id="A")
+    monkeypatch.setattr(session, "ensure_authenticated", lambda: None)
+    session.get("/markets")
+    session.get("/markets")
+    assert waits == [] and session.calls == 2                      # every other caller is not paced
+    session.min_interval = _job().SECONDS_PER_CALL
+    session.get("/markets")
+    clock[0] += 2
+    session.get("/markets")
+    assert waits == [6, 4] and session.calls == 4
+
+
+def test_never_attempted_first_in_asia_last_order_then_oldest(monkeypatch):
+    job = _job()
+    import run_hvf_report
+    monkeypatch.setattr(run_hvf_report, "UNIVERSE", {
+        "NSE (India)": ["TCS.NS"], "Hong Kong": ["0005.HK"], "ASX": ["AX.AX"], "A new market": ["NEWM"],
+        "FX": ["GBPUSD", "F1.L"], "FTSE 250": ["M.L"], "NASDAQ 100": ["NQ", "OLD"], "FTSE 100": ["F1.L", "F2.L"]})
+    at = lambda d: datetime(2026, 11, d, tzinfo=UTC)
+    evidence = [("F1.L", "E1", at(25)), ("OLD", "", at(1)), ("F2.L", "OLDCODE", at(2))]
+    monkeypatch.setattr(job, "_db_run", lambda sql, **k: [("F1.L", "E1"), ("F2.L", "NEWCODE")]
+                        if "epic_lookup" in sql else evidence)
+    got = job.pending()
+    # F2.L's code changed, so that pair was never attempted; F1.L is a FTSE 100 and an FX row: counted once
+    assert [t for t, _, _ in got] == ["F2.L", "NQ", "M.L", "GBPUSD", "NEWM", "AX.AX", "0005.HK", "TCS.NS",
+                                      "OLD", "F1.L"]
+    assert ("F2.L", "NEWCODE", "FTSE 100") in got
+
+
+def test_a_stored_code_is_the_pin_then_the_row():
+    assert ig_shim.stored_epic("PYPL", {"PYPL": "X"}) == "UC.D.PYPLVUS.DAILY.IP"
+    assert ig_shim.stored_epic("GBPUSD", {}) == "CS.D.GBPUSD.CFD.IP"
+    assert ig_shim.stored_epic("PRU.L", {"PRU.L": EPIC}) == EPIC
+    assert ig_shim.stored_epic("PRU.L", {}) is None
+
+
+@pytest.mark.parametrize("outcome", ["error", "listed"])
+def test_an_error_never_overwrites_evidence(monkeypatch, outcome):
+    job, calls = _job(), []
+    monkeypatch.setattr(job, "_db_run", lambda sql, **k: calls.append((sql, k)))
+    job.save(job._row("A", EPIC, outcome))
+    sql, values = calls[0]
+    updated = [c.split(" = ")[0] for c in sql.split("do update set ")[1].split(", ")]
+    assert "on conflict (ticker, epic)" in sql
+    if outcome == "error":
+        assert updated == ["attempted_at", "last_error"] and values["checked_at"] is None
+    else:
+        assert {"verdict", "outcome", "checked_at", "why", "last_error"} <= set(updated) and values["checked_at"]
+
+
+def test_the_columns_written_exist_and_the_job_is_scheduled():
+    import ast
+    import run_schema
+    sql = dict(run_schema.MIGRATIONS)["ig_listing_evidence: create"]
+    assert all(f"{c} " in sql for c in _job().FIELDS + ["attempted_at", "checked_at"])
+    assert "ig_listing_evidence: row level security" in dict(run_schema.MIGRATIONS)
+    tree = ast.parse(open("setup_cronjobs.py", encoding="utf-8").read())
+    jobs = next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "JOBS")
+    assert ("IG Listing Evidence", "45 0 * * 0,2-6", "trading-ig-listing-evidence.yml") in jobs
+
+
+def test_a_name_search_of_only_other_markets_does_not_alert(monkeypatch):
+    us = {**PRU, "epic": "UA.D.PRUUS.DAILY.IP"}
+    db, alerts, asked = _wire(monkeypatch, {"PRU": [{**PRU, "instrumentName": "Aviva PLC"}], "prudential": [us]})
+    assert ig_shim.get_epic("PRU.L", store=False) is None
+    assert asked == ["PRU", "prudential"] and not alerts and not db.writes()

@@ -1,0 +1,40 @@
+name: IG Listing Evidence (2026-11-30)
+
+# What IG lists for every scanned ticker. Read-only on IG; refuses to run outside 00:30-03:15 UTC and stops at IG's
+# first 403/allowance refusal. Triggered by cron-job.org via workflow_dispatch -- NEVER add a schedule: block
+# (GitHub-native cron is banned, user directive 2026-06-07).
+on:
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+# Two runs at once would double the IG request rate.
+concurrency:
+  group: ig-listing-evidence
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    env:
+      IG_API_KEY:            ${{ secrets.IG_API_KEY }}
+      IG_USERNAME:           ${{ secrets.IG_USERNAME }}
+      IG_PASSWORD:           ${{ secrets.IG_PASSWORD }}
+      IG_ACCOUNT_ID:         ${{ secrets.IG_ACCOUNT_ID }}
+      SUPABASE_USER:         ${{ secrets.SUPABASE_USER }}
+      SUPABASE_DB_PASSWORD:  ${{ secrets.SUPABASE_DB_PASSWORD }}
+      APP_SECRET_KEY:        ${{ secrets.APP_SECRET_KEY }}
+      # For ig_shim's own IG-login pause/fault emails; the job sends none of its own.
+      RESEND_API_KEY:        ${{ secrets.RESEND_API_KEY }}
+      YAHOO_USER:            ${{ secrets.YAHOO_USER }}
+      YAHOO_APP_PASSWORD:    ${{ secrets.YAHOO_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: python run_schema.py
+      - run: python run_ig_listing_evidence.py

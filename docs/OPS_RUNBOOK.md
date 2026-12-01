@@ -326,6 +326,28 @@ is flagged: "Releasing a false refusal" above.
 
 ---
 
+## IG listing evidence (`ig_listing_evidence`)
+
+`run_ig_listing_evidence.py` (cron-job.org "IG Listing Evidence", `45 0 * * 0,2-6`) records what IG says about every
+scanned ticker, one row per (ticker, epic): the code in use (pin, heuristic pin or `epic_lookup` row) read from IG
+(`listed`, or `code_unknown` on a 404), or with no code a search (`found` is then read the same way; `not_found`;
+`refused`, with what IG returned in `why`). Read-only on IG; writes only `ig_listing_evidence`.
+
+`verdict` is `proven` only when all four hold: IG's mid is within 8% of one of the last 5 stored closes
+(`matched_close`, `price_scale`); `_wrong_market` passes; IG's instrument type is the one expected for the market
+(`IG_TYPES` in the script); and the strict name match against Yahoo's name passes (Yahoo's, never IG's). A proof
+counts only while `checked_at` is at most 8 days old. Everything else is `person`. Nothing blocks an order on this yet.
+
+Order: pairs never attempted first (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
+commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt.
+
+Limits: at most one IG GET per 6 s; runs only 00:30-03:15 UTC (a dispatch outside that fails and calls nothing), so it
+starts after the 23:00 Price History Audit. It stops at the first 403, 429 or allowance refusal (the cause goes in that
+pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. The job fails (and Cron Watch
+reports it) outside the window, on a failed login, on 5 errors in a row, or when a refusal came before any evidence was
+recorded. It does nothing while IG logins are paused, and sends no email of its own. An error never overwrites earlier
+evidence. After the table first exists, re-run `build_data_dictionary.py`.
+
 ## 7. Database size
 
 Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.

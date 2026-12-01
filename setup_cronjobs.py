@@ -221,6 +221,9 @@ JOBS = [
     # re-fetched from Yahoo. Sunday 23:30 UTC: markets shut, so it captures a finished week.
     # This is why Supabase Storage latched off with exceed_egress_quota on 2026-08-16 -- see
     # docs/OPS_RUNBOOK.md section 4 and egress_report.py.
+    # What IG lists for every scanned ticker. Read-only on IG, at most one GET per 6 s; runs only 00:30-03:15 UTC: after
+    # the 23:00 Price History Audit (90-minute cap) and before the 03:30 Morning Chain. Nights of Mon-Sat.
+    ("IG Listing Evidence", "45 0 * * 0,2-6",  "trading-ig-listing-evidence.yml"),
     ("Supabase Database Backup", "30 23 * * 0", "supabase-backup.yml"),  # weekly read-only logical backup to IONOS outside the web root, newest 7 kept -- never a GitHub artifact (owner 2026-10-21)
     # The X-thread text for every carded instrument, stored as web_json_store `thread_by_ticker`. The web
     # host CANNOT build it: /api/thread called into quality_report and intraday_signals, both reach numpy,

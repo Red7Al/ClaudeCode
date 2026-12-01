@@ -665,6 +665,25 @@ MIGRATIONS = [
         "ALTER TABLE epic_lookup_removed ADD COLUMN IF NOT EXISTS order_hold text"
     ),
 
+    # What IG answered about each scanned (ticker, epic) pair (run_ig_listing_evidence.py): a stored code checked
+    # ('listed', 'code_unknown') or, with none, a search ('found', 'not_found', 'refused'; epic '' when there is none).
+    # verdict 'proven' counts only while checked_at is at most 8 days old; 'person' needs a person. A failed attempt sets
+    # only attempted_at and last_error.
+    (
+        "ig_listing_evidence: create",
+        "CREATE TABLE IF NOT EXISTS ig_listing_evidence (ticker text NOT NULL, epic text NOT NULL, "
+        "attempted_at timestamptz NOT NULL, checked_at timestamptz, outcome text NOT NULL CHECK (outcome IN "
+        "('listed', 'code_unknown', 'found', 'not_found', 'refused', 'error')), verdict text CHECK (verdict IN "
+        "('proven', 'person')), ig_name text, ig_type text, ig_currency text, ig_unit text, ig_status text, "
+        "bid numeric, offer numeric, closes text, matched_close numeric, price_scale numeric, our_name text, "
+        "our_name_source text, price_ok boolean, market_ok boolean, type_ok boolean, name_ok boolean, terms text, "
+        "why text, last_error text, PRIMARY KEY (ticker, epic))"
+    ),
+    (
+        "ig_listing_evidence: row level security",
+        "ALTER TABLE ig_listing_evidence ENABLE ROW LEVEL SECURITY"
+    ),
+
 ]
 
 

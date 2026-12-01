@@ -451,6 +451,11 @@ class IGSession:
 
     # IG sessions expire after 6 hours — refresh at 5.5 hours to be safe
     SESSION_TTL = IG_SESSION_TTL_SECONDS
+    # Pacing for a bulk reader (run_ig_listing_evidence): seconds between the login / one GET and the next GET (0 = none,
+    # every other caller), when the last was sent, and how many GETs have been sent.
+    min_interval = 0.0
+    last_call = 0.0
+    calls = 0
 
     def __init__(self, api_key: str = None, username: str = None, password: str = None,
                  account_id: str = None, login: str = None):
@@ -509,6 +514,7 @@ class IGSession:
         self._token              = resp.headers["X-SECURITY-TOKEN"]
         self._cst                = resp.headers["CST"]
         self._authenticated_at   = time.time()
+        self.last_call           = time.monotonic()
         log.info("IG authentication successful")
         if block:
             _lift_block(acct, block)
@@ -529,6 +535,11 @@ class IGSession:
     def get(self, path: str, version: str = "1", params: dict = None) -> dict:
         """Authenticated GET request to the IG API."""
         self.ensure_authenticated()
+        due = self.last_call + self.min_interval - time.monotonic() if self.min_interval else 0
+        if due > 0:
+            _wait(due)
+        self.last_call = time.monotonic()
+        self.calls += 1
         resp = requests.get(
             f"{IG_BASE_URL}{path}",
             headers=self._headers(version),
@@ -881,6 +892,10 @@ LAST_SIZE_ERROR = _PerThread()
 # ticker -> WHY get_epic returned nothing (what it tried and why it refused); describe_size_skip() reports it, so an alert
 # never says 'no IG epic' without saying what was checked (owner 2026-11-15: no due diligence was shown).
 LAST_EPIC_WHY = _PerThread()
+# Filled only by get_epic(store=False) (run_ig_listing_evidence): the search terms it sent IG, and every market IG
+# returned for them.
+LAST_EPIC_TERMS = _PerThread()
+LAST_EPIC_SEEN = _PerThread()
 # ticker -> the reason place_hvf_order_from_sig refused this thread's order on size; order_skip_reason() reads it.
 LAST_ORDER_SKIP = _PerThread()
 # epic -> IG's minimum deal size, from this thread's last calculate_position_size for it ("Create an order"
@@ -1597,7 +1612,12 @@ def _last_close(ticker: str):
 
 
 def _price_matches(market: dict, close) -> bool:
-    """IG's price for a search result sits within 8% of ONE of the ticker's recent closes (`close` is a float or a
+    """True when _price_match finds a close."""
+    return _price_match(market, close) is not None
+
+
+def _price_match(market: dict, close) -> Optional[tuple]:
+    """(close, scale) that IG's mid price matched, else None. IG's price for a search result sits within 8% of ONE of the ticker's recent closes (`close` is a float or a
     list of them), in the same units or x100 either way (pence/cents). P-05 2026-11-11 MEASURED over the 39 removed
     wrong-instrument epics that had IG prices and stored closes: 0 accepted by the last close, 0 by any of the last 5;
     the nearest sat 11.5% (M&M.NS) and 13.2% (3382.T, best of 5) from a close, outside the 8% band. MEASURED 2026-10-26: 13 scanned tickers sat on another instrument's code that the name check let
@@ -1608,10 +1628,10 @@ def _price_matches(market: dict, close) -> bool:
     bid, offer = market.get("bid"), market.get("offer")
     px = [float(p) for p in (bid, offer) if p]
     if not px or not close:
-        return False
+        return None
     mid = sum(px) / len(px)
     closes = close if isinstance(close, (list, tuple)) else [close]
-    return any(0.92 <= mid / c / scale <= 1.08 for c in closes if c for scale in (1, 100, 0.01))
+    return next(((c, scale) for c in closes if c for scale in (1, 100, 0.01) if 0.92 <= mid / c / scale <= 1.08), None)
 
 
 def tickers_for_epics(epics, every: bool = False) -> dict:
@@ -1681,16 +1701,17 @@ def _epic_alert(ticker: str, summary: str, detail: str = "", always: bool = Fals
         pass
 
 
-def _own_market(ticker: str, markets: list, y_name: str) -> list:
+def _own_market(ticker: str, markets: list, y_name: str, alert: bool = True) -> list:
     """The search results that can be this ticker's listing: not another market's family, not a US line for a suffixed
     ticker, not a depositary receipt the Yahoo name does not describe (_wrong_market). Filtered BEFORE the best is
     chosen, so a refused code can never win on score. When everything is refused, one alert goes through the live gate."""
     kept = [m for m in markets if not _wrong_market(ticker, m.get("epic", ""), m.get("instrumentName", ""), y_name)]
     if markets and not kept:
         log.error(f"get_epic {ticker}: all {len(markets)} IG results are another market's listing -- refusing")
-        _epic_alert(ticker, f"{ticker}: every IG result is another market's listing (non-UK epic, US line or ADR/GDR) -- "
+        if alert:
+            _epic_alert(ticker, f"{ticker}: every IG result is another market's listing (non-UK epic, US line or ADR/GDR) -- "
                             f"NOT cached, instrument skipped. Verify manually.",
-                    detail=str([(m.get("epic"), str(m.get("instrumentName")).replace("<", "(").replace(">", ")"))
+                        detail=str([(m.get("epic"), str(m.get("instrumentName")).replace("<", "(").replace(">", ")"))
                                 for m in markets[:6]]))   # IG's names go into an HTML email part: no tags
     return kept
 
@@ -1770,7 +1791,23 @@ def _epic_row(ticker: str):
     return [r for r in rows if r[0]], (f"{_HOLD}{held[0]}" if held else None)
 
 
-def get_epic(ticker: str) -> Optional[str]:
+def _lse_normalized(ticker: str) -> str:
+    """The ticker without Yahoo's London suffix: LAND.L -> LAND, BA..L -> BA., BT-A.L -> BT-A."""
+    return ticker[:-2] if ticker.endswith('.L') and len(ticker) > 2 else ticker
+
+
+def stored_epic(ticker: str, cached: dict) -> Optional[str]:
+    """The code get_epic would use without searching -- verified pin, then heuristic pin, then the epic_lookup row
+    (`cached`: ticker -> epic) -- or None. Asks IG nothing and ignores order holds: run_ig_listing_evidence checks it."""
+    keys = (ticker, _lse_normalized(ticker))
+    for table in (_EPIC_VERIFIED_OVERRIDES, _EPIC_HEURISTIC_PINS):
+        for key in keys:
+            if table.get(key):
+                return table[key]
+    return cached.get(ticker)
+
+
+def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     """
     Return the IG epic code for a given ticker symbol.
 
@@ -1780,13 +1817,21 @@ def get_epic(ticker: str) -> Optional[str]:
 
     Returns None if the instrument cannot be found, or its epic_lookup row carries an order_hold (pins and heuristics
     return first, so a hold does not reach them). A database error raises.
+
+    store=False (evidence search, nothing is acted on): no cache write, no purge of a bad row, no alert; a suffixed
+    ticker is searched without its suffix; the company name is searched even when the ticker search returns nothing;
+    the terms sent and markets returned go in LAST_EPIC_TERMS / _SEEN; and a failed name search raises instead of
+    reading as "no match".
     """
+    if not store:
+        LAST_EPIC_TERMS.pop(ticker, None)
+        LAST_EPIC_SEEN.pop(ticker, None)
 
     # Normalize Yahoo Finance LSE suffix before lookup.
     # Yahoo appends .L for LSE stocks (LAND.L, BA..L, RR.L, BT-A.L).
     # EPIC_MAP and the DB are keyed without .L (LAND, BA., RR, BT-A).
     # Strip the trailing .L so the cache always hits the right key.
-    normalized = ticker[:-2] if ticker.endswith('.L') and len(ticker) > 2 else ticker
+    normalized = _lse_normalized(ticker)
 
     # Step 0 — human-verified PIN (user 2026-06-24). A ticker in _EPIC_VERIFIED_OVERRIDES has a
     # hand-verified epic; return it DIRECTLY, bypassing cache/IG-search/identity-check. This is what
@@ -1852,6 +1897,8 @@ def get_epic(ticker: str) -> Optional[str]:
         # order_hold when the switch is on, alert. No IG re-search: its write-back would overwrite the row.
         why = f"cached epic {cached_epic} ({cached_desc}) does not match '{y_name}'"
         log.error(f"get_epic {ticker}: {why} — wrong-instrument, refusing")
+        if not store:
+            return _no_epic(ticker, f"{_IDENTITY}{why} (wrong instrument), so it was refused")
         try:
             done = ("order hold written" if hold_wrong_identity(ticker, cached_epic, why)
                     else "no order hold written (automatic holds are off)")
@@ -1872,7 +1919,8 @@ def get_epic(ticker: str) -> Optional[str]:
     _blocked = _removed_epic_refusal(ticker)
     if _blocked and EPIC_REMOVED_ENFORCE:
         log.error(f"get_epic {ticker}: {_blocked}")
-        _epic_alert(ticker, f"{ticker}: {_blocked}")
+        if store:
+            _epic_alert(ticker, f"{ticker}: {_blocked}")
         return _no_epic(ticker, _blocked)
 
     # Step 1b — no company name and no pin: an IG search result cannot be identity-checked, and choosing from it
@@ -1888,19 +1936,30 @@ def get_epic(ticker: str) -> Optional[str]:
 
     # Step 2 — Cache miss: search IG. Try any human-provided name aliases first (user 2026-07-03),
     # then the normalized ticker — the first term that returns markets wins.
-    _terms = (_SEARCH_TERM_ALIASES.get(ticker) or _SEARCH_TERM_ALIASES.get(normalized) or []) + [normalized]
+    # The evidence search drops an exchange suffix (SAP.DE -> SAP); the live search's term is unchanged.
+    code_term = normalized.rsplit(".", 1)[0] if not store and _is_suffixed(normalized) else normalized
+    _terms = (_SEARCH_TERM_ALIASES.get(ticker) or _SEARCH_TERM_ALIASES.get(normalized) or []) + [code_term]
     markets = []
+    sent = []                               # every term sent to IG, a failing one included
+    if not store:
+        LAST_EPIC_TERMS[ticker] = sent
     for _term in _terms:
+        sent.append(_term)
         log.info(f"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...")
         data = session.get("/markets", params={"searchTerm": _term}, version="1")
         markets = data.get("markets", [])
         if markets:
-            if _term != normalized:
+            if _term != code_term:
                 log.info(f"{ticker}: found via alias search term '{_term}'")
             break
-    if not markets:
+    # The evidence search goes on to the company name; without a name there is nothing else to try.
+    name_still_to_try = not store and bool(y_name)
+    if not markets and not name_still_to_try:
         log.warning(f"No IG market found for ticker: {ticker} (tried {_terms})")
         return _no_epic(ticker, "IG's market search returned no market for any search term tried")
+    seen = list(markets)
+    if not store:
+        LAST_EPIC_SEEN[ticker] = seen
 
     # ── Pick the RIGHT market, not the first one (user 2026-06-12: search for
     # 'LAND' returned Gladstone Land Corporation [US, UB.D.LANDUS] first, and
@@ -1931,11 +1990,11 @@ def get_epic(ticker: str) -> Optional[str]:
             s += 8                      # UK share family
         return s
 
-    markets = _own_market(ticker, markets, y_name)
-    if not markets:
+    markets = _own_market(ticker, markets, y_name, alert=store)
+    if not markets and not name_still_to_try:
         return _no_epic(ticker, f"{_IDENTITY}every IG result is another market's listing of this ticker (wrong family, a US line "
                                 "or a depositary receipt), so none was used")
-    best = max(markets, key=_epic_score)
+    best = max(markets, key=_epic_score, default={})
 
     # ── Identity verification (ASX 2026-06-12: ticker 'ASX' = ASE Technology
     # on Yahoo but the search's best score was ASX Ltd, the Australian
@@ -1962,15 +2021,20 @@ def get_epic(ticker: str) -> Optional[str]:
                 # instrument_names_match, so there is no wrong-instrument risk.
                 name_term = _name_search_term(y_name)
                 name_markets = []
-                if name_term and name_term.lower() != normalized.lower():
+                already = [normalized] if store else sent
+                if name_term and name_term.lower() not in [t.lower() for t in already]:
                     try:
                         log.info(f"get_epic {ticker}: no ticker-name match — retrying IG search by name "
                                  f"'{name_term}'")
+                        sent.append(name_term)
                         name_markets = session.get("/markets", params={"searchTerm": name_term},
                                                    version="1").get("markets", [])
                     except Exception as e:
                         log.warning(f"get_epic {ticker}: name search '{name_term}' failed: {e}")
-                name_match = [m for m in _own_market(ticker, name_markets, y_name)
+                        if not store:
+                            raise      # a failed search is not "no match", and a 403 must stop the evidence run
+                seen.extend(name_markets)
+                name_match = [m for m in _own_market(ticker, name_markets, y_name, alert=store)
                               if instrument_names_match(ticker, m.get("instrumentName", ""), y_name)]
                 if name_match:
                     markets = name_markets           # so the price check below sees the right set
@@ -1979,7 +2043,8 @@ def get_epic(ticker: str) -> Optional[str]:
                              f"{best.get('epic')} ({best.get('instrumentName')})")
                 else:
                     try:
-                        _epic_alert(ticker,
+                        if store:
+                            _epic_alert(ticker,
                                            f"{ticker} ({y_name}): no IG search result matches this "
                                            f"company's name (by ticker OR by name) — wrong-instrument "
                                            f"risk, NOT cached, instrument skipped.",
@@ -1987,6 +2052,9 @@ def get_epic(ticker: str) -> Optional[str]:
                                                        for m in markets[:6]]))
                     except Exception:
                         pass
+                    if not seen:
+                        log.warning(f"No IG market found for ticker: {ticker} (tried {sent})")
+                        return _no_epic(ticker, "IG's market search returned no market for any search term tried")
                     log.error(f"get_epic {ticker}: no candidate matches Yahoo name '{y_name}' "
                               f"(ticker + name search) — refusing")
                     return _no_epic(ticker, f"{_IDENTITY}IG returned markets but none matches the company name Yahoo gives")
@@ -2016,7 +2084,8 @@ def get_epic(ticker: str) -> Optional[str]:
                         f"close {close} -- taking {best.get('epic')} ({best.get('instrumentName')})")
         else:
             try:
-                _epic_alert(ticker,
+                if store:
+                    _epic_alert(ticker,
                                    f"{ticker}: no IG search result trades near its last close {close} -- "
                                    f"wrong-instrument risk, NOT cached, instrument skipped.",
                                    detail=str([(m.get('epic'), m.get('instrumentName'), m.get('bid'))
@@ -2030,6 +2099,8 @@ def get_epic(ticker: str) -> Optional[str]:
     epic        = best["epic"]
     description = best.get("instrumentName", "")
     market_type = best.get("instrumentType", "")
+    if not store:
+        return epic
 
     # Step 3 — Write back to Supabase cache keyed on the normalized ticker
     db = get_db()
