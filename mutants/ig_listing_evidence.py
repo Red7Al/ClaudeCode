@@ -46,4 +46,19 @@ MUTANTS = [
     m("crash_message_logged", JOB, "failed: {type(e).__name__} at:", "failed: {type(e).__name__}: {e} at:"),
     m("full_cause_logged", JOB, "log.error(f\"A ticker was not completed: {_kind(e)}",
       "log.error(f\"A ticker was not completed: {ticker} {cause}"),
+    # --- test specialist additions 2026-12-01 (test_ig_listing_evidence_adds.py) -------------------------------------
+    *[{**x, "tests": T + ["test_ig_listing_evidence_adds.py"]} for x in [
+        m("search_close_error_is_a_refusal", JOB, "if \"could not be read\" in why or ig_shim._WHY_UNREACHABLE in why:",
+          "if ig_shim._WHY_UNREACHABLE in why:"),
+        m("search_yahoo_unreachable_is_a_refusal", JOB,
+          "if \"could not be read\" in why or ig_shim._WHY_UNREACHABLE in why:", "if \"could not be read\" in why:"),
+        m("empty_ig_answer_is_evidence", JOB, "    if not instrument:\n        raise ValueError", "    if False:\n        raise ValueError"),
+        m("login_does_not_start_the_pacing", IG, "        self.last_call           = time.monotonic()\n", ""),
+        m("held_rows_proven_on_type_and_price", IG,
+          "    if not name_confirmed(ticker, epic, ig_name, yahoo_name):\n        return \"NAME_REVIEW\"\n",
+          "    if not name_confirmed(ticker, epic, ig_name, yahoo_name) and not evidence:\n        return \"NAME_REVIEW\"\n"),
+        m("listing_rule_skipped_with_evidence", IG,
+          "    if _wrong_market(ticker, epic, ig_name, yahoo_name):\n        return \"WRONG\"\n    evidence",
+          "    if _wrong_market(ticker, epic, ig_name, yahoo_name) and price_match is None:\n        return \"WRONG\"\n    evidence"),
+    ]],
 ]
