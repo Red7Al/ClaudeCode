@@ -124,14 +124,14 @@ def _cron_human(cron: str) -> str:
         def lbl(n):
             n = int(n)
             return _DAYS[n - 1] if 1 <= n <= 6 else "Sun"
-        if "-" in w and w.replace("-", "").isdigit():
-            a, b = w.split("-")
-            return f"{lbl(a)}-{lbl(b)}"
-        if "," in w:
-            return " & ".join(lbl(x) for x in w.split(","))
-        if w.isdigit():
-            return lbl(w)
-        return w
+        def part(p):
+            """One item of the comma list, a day or a range; None when it is neither (the raw field is then shown)."""
+            a, dash, b = p.partition("-")
+            if not a.isdigit() or (dash and not b.isdigit()):
+                return None
+            return f"{lbl(a)}-{lbl(b)}" if dash else lbl(a)
+        labels = [part(p) for p in w.split(",")]
+        return w if None in labels else " & ".join(labels)
     days = _wday(wday)
 
     return ", ".join(p for p in (when, days) if p)

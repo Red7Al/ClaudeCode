@@ -1,4 +1,4 @@
-
+import pytest
 
 # ── The run stats are fetched in PARALLEL (user 2026-09-05: "still very slow to render") ───────────────
 #
@@ -64,3 +64,28 @@ def test_a_failing_workflow_does_not_lose_the_others(monkeypatch):
 
     assert jobs["A"]["executions"] == 5
     assert "error" in jobs["B"], "the failing one reports its error rather than vanishing"
+
+
+# ── Every registered schedule must render (2026-12-01) ───────────────────────────────────────────────
+# "45 0 * * 0,2-6" (IG Listing Evidence) raised ValueError in _cron_human, so get_jobs, and with it every
+# hourly Cron Watch run, crashed.
+
+def test_every_registered_schedule_renders_with_named_days():
+    from hvf_web import scheduled_jobs as sj
+
+    jobs = sj._load_jobs()
+    assert len(jobs) > 30, "the registry was not read"
+    for title, cron, _workflow in jobs:
+        text = sj._cron_human(cron)
+        assert text != cron and (cron.split()[4] == "*" or any(d in text for d in sj._DAYS)), f"{title}: {cron} -> {text}"
+
+
+@pytest.mark.parametrize("wday,days", [
+    ("0,2-6", "Sun & Tue-Sat"), ("1-3,5", "Mon-Wed & Fri"), ("1-5", "Mon-Fri"), ("1,5", "Mon & Fri"),
+    ("0", "Sun"), ("6", "Sat"),
+    ("mon,tue", "mon,tue"), ("1,*/2", "1,*/2"), ("1-5/2", "1-5/2"), ("2-", "2-"),     # unreadable: shown as written
+])
+def test_weekday_lists_and_ranges(wday, days):
+    from hvf_web import scheduled_jobs as sj
+
+    assert sj._cron_human(f"45 0 * * {wday}") == f"00:45 UTC, {days}"
