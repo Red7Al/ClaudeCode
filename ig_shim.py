@@ -1744,9 +1744,9 @@ def _own_market(ticker: str, markets: list, y_name: str, alert: bool = True) -> 
 
 
 # Step 1c guard (P-26): an epic instrument-master removed as the wrong instrument must not be re-resolved by an IG search
-# until instrument-master clears the row (epic_lookup_removed.cleared_at). LOG-ONLY first: it says what it WOULD refuse and
-# counts it; set EPIC_REMOVED_ENFORCE = True to refuse.
-EPIC_REMOVED_ENFORCE = False
+# until instrument-master clears the row (epic_lookup_removed.cleared_at). ENFORCED (owner 2026-12-01: "enforce the
+# block"); False = log-only, it says what it WOULD refuse and counts it. The evidence search, get_epic(store=False), is exempt.
+EPIC_REMOVED_ENFORCE = True
 EPIC_REMOVED_WOULD_REFUSE = 0
 
 
@@ -1766,7 +1766,9 @@ def _removed_epic_refusal(ticker: str) -> Optional[str]:
         if not EPIC_REMOVED_ENFORCE:
             log.warning(f"get_epic {ticker}: epic_lookup_removed could not be read ({kind}); log-only mode, continuing")
             return None
-        log.error(f"get_epic {ticker}: epic_lookup_removed could not be read: {e}")
+        # Type only in the message (it reaches the browser); the full error is in the traceback, which getMessage never sees.
+        log.error(f"get_epic {ticker}: refused -- epic_lookup_removed could not be read ({kind}), so IG was not searched",
+                  exc_info=True)
         return f"epic_lookup_removed could not be read ({kind}; the log has the full error)"
     if not rows:
         return None
@@ -1848,7 +1850,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     store=False (evidence search, nothing is acted on): no cache write, no purge of a bad row, no alert; a suffixed
     ticker is searched without its suffix; the company name is searched even when the ticker search returns nothing;
     the terms sent and markets returned go in LAST_EPIC_TERMS / _SEEN; and a failed name search raises instead of
-    reading as "no match".
+    reading as "no match"; and the removed-epic block (Step 1c) is not applied, so a removed ticker can earn clearance.
     """
     if not store:
         LAST_EPIC_TERMS.pop(ticker, None)
@@ -1943,11 +1945,11 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
 
     # Step 1c — instrument-master removed this ticker's epic as the wrong instrument and has not cleared it: do not let
     # an IG search put a (possibly the same) wrong epic back. Keyed on the ORIGINAL ticker; pins and heuristics returned above.
-    _blocked = _removed_epic_refusal(ticker)
+    # Not asked for the evidence search (store=False): it acts on nothing, and its evidence is how clearance is earned.
+    _blocked = _removed_epic_refusal(ticker) if store else None
     if _blocked and EPIC_REMOVED_ENFORCE:
         log.error(f"get_epic {ticker}: {_blocked}")
-        if store:
-            _epic_alert(ticker, f"{ticker}: {_blocked}")
+        _epic_alert(ticker, f"{ticker}: {_blocked}")
         return _no_epic(ticker, _blocked)
 
     # Step 1b — no company name and no pin: an IG search result cannot be identity-checked, and choosing from it
@@ -3277,6 +3279,20 @@ def _good_till_str(dt) -> str:
     return dt.strftime("%Y/%m/%d %H:%M:%S")
 
 
+def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, signal_summary: str = "") -> None:
+    """A working order is never placed, amended or replaced without an epic (removed-row block or no
+    mapping). Logs the real cause (epic_missing_why) and emails the missed-trade alert."""
+    _why = epic_missing_why(ticker)
+    log.error(f"Cannot {action} working order for {ticker} — no epic found: {_why}")
+    try:
+        from notify import alert_missed_trade
+        alert_missed_trade(ticker, direction,
+                           ("[working order] " if action == "place" else f"[working order {action}] ") + _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP"),
+                           signal_summary)
+    except Exception as e:
+        log.warning(f"{ticker}: could not send the no-epic alert: {type(e).__name__}: {e}")
+
+
 def place_working_order(
     user_id:        str,
     ticker:         str,
@@ -3355,6 +3371,11 @@ def place_working_order(
     # cap must not freeze an existing order on stale levels.
     existing = _get_pending_working_order(ticker, user_id)
     if existing:
+        # No epic (removed-row block / no mapping): neither delete the old order nor amend it blind.
+        if not get_epic(ticker):
+            log.error(f"{ticker}: pending order {existing['deal_id']} left untouched — not deleted or amended without an epic")
+            _refuse_working_order_no_epic(ticker, direction, "amend or replace", signal_summary)
+            return None
         if existing["direction"] != direction:
             # Direction flipped (e.g. funnel re-classified) — replace the order.
             log.info(f"{ticker}: pending {existing['direction']} order exists but new signal is "
@@ -3395,15 +3416,7 @@ def place_working_order(
     # Step 2 — resolve epic
     epic = get_epic(ticker)
     if not epic:
-        _why = epic_missing_why(ticker)
-        log.error(f"Cannot place working order for {ticker} — no epic found: {_why}")
-        try:
-            from notify import alert_missed_trade
-            alert_missed_trade(ticker, direction,
-                               "[working order] " + _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP"),
-                               signal_summary)
-        except Exception:
-            pass
+        _refuse_working_order_no_epic(ticker, direction, "place", signal_summary)
         return None
 
     # Step 3 — paper trades: log the pending order only, never call IG
@@ -3763,7 +3776,10 @@ def update_working_order(deal_id: str, ticker: str, direction: str,
     try:
         # Re-derive order type against the live price (entry may have crossed it).
         epic = get_epic(ticker)
-        snap = get_snapshot(epic) if epic else {}
+        if not epic:
+            _refuse_working_order_no_epic(ticker, direction, "amend")
+            return None
+        snap = get_snapshot(epic)
         bid, offer = float(snap.get("bid", 0) or 0), float(snap.get("offer", 0) or 0)
         decimals   = int(snap.get("decimalPlacesFactor", 2) or 2)
         current    = offer if direction == "BUY" else bid

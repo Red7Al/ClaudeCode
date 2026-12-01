@@ -292,12 +292,23 @@ BEGIN
 END $$;
 ```
 
-Release a moved ticker with either statement; `get_epic` then finds no cached row and searches IG afresh:
+A moved ticker is released only by clearing its removed row; `get_epic` then finds no cached row and searches IG
+afresh. Setting `order_hold` to NULL alone does not release it: the removed-row block below still refuses it.
 
 ```sql
-UPDATE epic_lookup_removed SET order_hold = NULL WHERE ticker = '2502.T';
 UPDATE epic_lookup_removed SET cleared_at = now(), cleared_note = 'why' WHERE ticker = '2502.T' AND cleared_at IS NULL;
 ```
+
+### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
+
+A ticker with an uncleared `epic_lookup_removed` row (`cleared_at` null) and no cached or pinned epic is not searched on
+IG and gets no epic: the reason names the removed epic, date and removal reason, and is emailed only when the ticker has
+a live order or position. If the table cannot be read the ticker is refused too; the reason names the error type and the
+run log's traceback holds the error. instrument-master releases a ticker with the statement above.
+
+Not covered: a ticker that has an `epic_lookup` row again, a pinned or heuristic ticker, and a WATCHING row's promotion
+(it places from its stored epic and checks only the order hold). The evidence search, `get_epic(store=False)`, is exempt,
+so a refused ticker is still checked by the IG listing evidence job (an order hold still stops that search).
 
 ### Releasing a false refusal (a right epic judged wrong)
 
@@ -361,7 +372,7 @@ table first exists, re-run `build_data_dictionary.py`.
 (`setup_cronjobs.CREATE_DISABLED`; mode `create-missing`). Cron Watch skips a disabled job, so check the first run
 yourself.
 
-1. About 02:40 UTC, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
+1. Between 00:30 and 01:30 UTC, only on a Reliability GO, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
    first, so the IG part is shorter).
 2. Read the run log, and before 06:00 check there is no IG login pause (`app_config` key `ig_login_pause:<account>`
    with a `last_try`).

@@ -107,11 +107,11 @@ class _Sql:
         self.sql = []
         self.con.execute("create table epic_lookup (ticker text, epic text, description text, order_hold text)")
         self.con.execute("create table epic_lookup_removed (ticker text, epic text, description text, cleared_at text, "
-                         "order_hold text)")
+                         "order_hold text, removed_at text, reason text)")      # get_epic Step 1c reads the last two (live shape)
         self.con.executemany("insert into epic_lookup values (?,?,?,?)", [(*r[:3], r[4] if len(r) > 4 else None)
                                                                           for r in cached])
-        self.con.executemany("insert into epic_lookup_removed values (?,?,?,?,?)",
-                             [(*r[:3], None, "hold 2026-11-30") for r in removed])
+        self.con.executemany("insert into epic_lookup_removed (ticker, epic, description, cleared_at, order_hold) "
+                             "values (?,?,?,?,?)", [(*r[:3], None, "hold 2026-11-30") for r in removed])
 
     def run(self, sql, **kw):
         self.sql.append(sql)

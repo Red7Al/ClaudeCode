@@ -7,6 +7,20 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0d. 2026-12-01 -- removed-row block enforced (in progress, not live)
+
+- Decision (owner 2026-12-01, verbatim): "B - enforce the block - i want to trust trades 100%". Supersedes "Whether to enforce the guard is not decided" in 0c.
+- Order of work: (1) three fixes (`ig_shim.py`: the removed-table read-error log line carries the type only; `EPIC_REMOVED_ENFORCE = True`; the evidence search `get_epic(store=False)` is exempt); (2) security review and test-specialist SHIP on opus; (3) commit, deploy, live proof; (4) instrument-master gates, then the 12 approved moves of `ChangeRequests/20261121.txt` line 1 are made; (5) ig-integration checks the 26 newly refused tickers, open setups first.
+- The 26 newly refused (not re-measured): 0669.HK, 6146.T, 6758.T, 7270.T, 7532.T, 9432.T, 9984.T, BWZ, BZ=F, CT=F, EXE, GBIL, GEN, ISHG, LLC.AX, SPIP, SPTI, SPTS, TBIL, TLH, TT, WIP, ^IBEX, ^MXX, ^NSEI, ^STI.
+- The block does not cover removed tickers that are back in `epic_lookup`. Developer, from reading `ig_shim.py` (not run on live data): pinned and heuristic tickers also return before it, and a WATCHING row is promoted from its stored epic after the order-hold check only (`_promote_watching_order`), so the block does not stop that path.
+- State: in progress, **not live**. Nothing committed, pushed or deployed.
+- Question A, answered (owner 2026-12-01, verbatim: "A - yes"), to: "Remove these 8 from the FTSE 250: AML, BSIF, CHRY, GBG, IEM, IPF, JTC and MSLH? Their price history is kept, but they'd leave the Scanner Report." He was told they would be checked for live orders or positions first and nothing removed until then. That check is not done; nothing removed.
+- Superseded by the line above (kept as written). The owner then answered "no" to "Have you already answered Question A?". The session transcript does show him typing the quoted words at 14:01:29Z, in reply to "do you confirm removing these 8 from the FTSE 250 ...?": "Question A, answered (owner 2026-12-01, verbatim: "yes - i thought we already covered this"): remove AML, BSIF, CHRY, GBG, IEM, IPF, JTC, MSLH from the FTSE 250, stored history kept, rows no longer shown on the Scanner Report. Not approved: CCR, IBST, JIGI, BEZ, SDR, HWG, SNR (the other 7 of the 15). Not started; nothing removed. Gates and steps: ChangeRequests/20261201.txt P-04."
+- FTSE 250 removal of AML, BSIF, CHRY, GBG, IEM, IPF, JTC, MSLH (.L), approved "A - yes" (2026-12-01): supersedes "nothing removed" above for the code only. As relayed to the developer: instrument-master PROCEED (all entered in 8f348d1, none in another market); operator read IG at 19:02 UTC, 0 positions and no working order for any of them. `run_hvf_report.FTSE250` 248 to 240, universe 2,097 to 2,089 distinct. No database write; all rows kept, including `epic_lookup`. **Not committed, not live**: once deployed and the snapshot rebuilt, the 8 should leave the Scanner Report (not verified); test-specialist SHIP owed.
+- Owner rule (2026-12-01, verbatim, as relayed): "sme must be used for any decisions or recommendatipons - if you are deviating from this rule then raise a complaint - that is also a rule". In `CLAUDE.md` (not committed).
+- Developer breach 2026-12-01: told to make no database access, the developer imported `notify` from the working checkout to test a message class; import ran `db_pool`'s secrets bootstrap, which opened one read-only session on the live database. No write, no IG call.
+- Record: `ChangeRequests/20261201.txt`.
+
 ## 0c. 2026-11-29 -- SME models and SME engagement
 
 - Priority (owner 2026-11-29): testing, then push to go live.

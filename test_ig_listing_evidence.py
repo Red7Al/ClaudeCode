@@ -106,12 +106,14 @@ def test_store_false_refusals_never_alert(monkeypatch, answers, yahoo, closes):
     assert not db.writes() and not alerts
 
 
-def test_store_false_does_not_alert_when_a_removed_epic_is_enforced(monkeypatch):
-    _, alerts, asked = _wire(monkeypatch, {})
+def test_a_removed_ticker_can_still_earn_clearance(monkeypatch):
+    """The enforced removed-epic block does not stop the evidence job, which writes and alerts nothing here."""
+    db, alerts, asked = _wire(monkeypatch, {"PRU": [PRU]})
     monkeypatch.setattr(ig_shim, "EPIC_REMOVED_ENFORCE", True)
     monkeypatch.setattr(ig_shim, "_removed_epic_refusal", lambda t: "removed as wrong")
-    assert ig_shim.get_epic("PRU.L", store=False) is None
-    assert not alerts and not asked
+    row, stop = _job().collect("PRU.L", None, "FTSE 100")
+    assert (row["outcome"], row["verdict"], row["epic"], stop) == ("found", "proven", PRU["epic"], None)
+    assert asked == ["PRU", f"/markets/{PRU['epic']}"] and not alerts and not db.writes()
 
 
 def _job():

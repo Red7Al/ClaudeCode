@@ -45,6 +45,11 @@ speaking.** Every one had a single cheap command that would have prevented it.
   UPDATE 2026-11-15: the owner then gave the full SQL Server SME specification; `.claude/agents/sql-server.md` is created exactly
   to it, with the measured fact that the database is Postgres/Supabase stated first (each SQL Server concept is mapped to its
   Postgres equivalent before it is judged). Each SME's owner-given responsibilities and deliverables are in its definition.
+  **Owner 2026-12-01 (said twice):** "sme must be used for any decisions or recommendatipons - if you are deviating from
+  this rule then raise a complaint - that is also a rule". Every decision and recommendation comes from an SME; a
+  deviation is raised as a complaint (ChangeRequests line and feedback draft) in the same turn.
+  **Owner 2026-12-01:** "Pm can and should manage change requests" -- the project-manager writes ChangeRequests files
+  itself. This covers change requests only, not STATUS or decision entries.
   **Rule 3: Final output.** Before final recommendations: gather findings from all relevant SMEs; identify conflicts between
   them; resolve trade-offs explicitly; present ONE consolidated recommendation. **Final structure (owner 2026-11-15), used for every consolidated review:** "SME Review Summary" -- for each of Software Architect,
   Data Quality, Test Specialist, UI, UX, Security, Reliability and SQL Server SME: Findings, Risks, Recommendations; then Cross-SME
@@ -254,6 +259,10 @@ workflow file changes, put today's date in its `name:`.
     (`ig_shim.IDENTITY_AUTO_HOLD`).
   - Once tested, only proven IG mappings can be ordered. **Not built.** Enforcement would block 2,041 of 2,097 today.
   - The priority is then to make about 2,000 instruments tradeable (proven), then get it tested and live.
+  - **The removed-row block is enforced (owner 2026-12-01: "B - enforce the block - i want to trust trades 100%").** A
+    ticker with an uncleared `epic_lookup_removed` row and no cached or pinned epic is not searched on IG and not ordered
+    until instrument-master clears the row (`ig_shim.EPIC_REMOVED_ENFORCE`). The evidence search
+    `get_epic(store=False)` is exempt. Not live until tested, shipped and verified (`docs/STATUS.md`).
 
 - **CHANGE FREEZE until Friday 2026-11-06 20:00 UK -- owner 2026-11-02** ("do all 3 and then that's plan for no more
   changes until Friday at 8pm!!!"). After the three agreed changes (new-user request email alert, 100 extra

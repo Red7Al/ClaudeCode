@@ -1,7 +1,10 @@
 """P-25/P-26: get_epic Step 1c (epic_lookup_removed) and the migrations that create the table.
 Fixture rows are live epic_lookup_removed rows read 2026-11-22 (SHOP, 7270.T)."""
+import ast
 import datetime as dt
 import logging
+import pathlib
+import subprocess
 
 import pytest
 
@@ -149,10 +152,10 @@ def test_migrations_create_the_table_rls_columns_and_index_idempotently():
 
 
 # ---- added by the independent test specialist 2026-11-22 ----------------------------------------------------------------
-def test_the_shipped_default_is_log_only_and_the_query_is_keyed_on_the_ticker_alone(wired):
-    assert ig_shim.EPIC_REMOVED_ENFORCE is False or True      # the fixture sets it per test; the real default is read below
+def test_the_shipped_default_is_enforce_and_the_query_is_keyed_on_the_ticker_alone(wired):
+    # the fixture sets the flag per test, so the shipped value is read from the source
     src = open(ig_shim.__file__, encoding="utf-8").read()
-    assert "\nEPIC_REMOVED_ENFORCE = False\n" in src.replace("\r\n", "\n")
+    assert "\nEPIC_REMOVED_ENFORCE = True\n" in src.replace("\r\n", "\n")
     db = _Db([])
     wired(db)
     ig_shim.get_epic("SHOP")
@@ -176,11 +179,47 @@ def test_before_the_migration_a_missing_cleared_at_column_fails_safe_with_the_ty
         assert "DatabaseError" in caplog.text and "cleared_at" not in caplog.text and "secret.example" not in caplog.text
 
 
-@pytest.mark.xfail(strict=True, reason="DEFECT (specialist 2026-11-22): the ENFORCE read-error log line carries {e}; the order page "
-                   "forwards every log line that names the ticker (getMessage), so a connect error's host/user would reach the browser. "
-                   "Use the type plus exc_info=True like the _last_close handler. Latent: ENFORCE is False. Remove this mark when fixed.")
 def test_enforce_read_error_log_line_carries_no_error_text(wired, caplog):
-    wired(_Db(raises=RuntimeError("host=db.secret.example password=s3cret")), enforce=True)
+    """The order page forwards getMessage of every line naming the ticker: the type only there, the cause in exc_info."""
+    err = RuntimeError("host=db.secret.example password=s3cret")
+    wired(_Db(raises=err), enforce=True)
     with caplog.at_level(logging.INFO):
-        ig_shim.get_epic("SHOP")
+        assert ig_shim.get_epic("SHOP") is None
     assert not any("secret" in r.getMessage() for r in caplog.records)
+    [read_error] = [r for r in caplog.records if r.exc_info]
+    assert read_error.exc_info[1] is err and read_error.levelno == logging.ERROR
+    assert read_error.getMessage() == ("get_epic SHOP: refused -- epic_lookup_removed could not be read (RuntimeError), "
+                                       "so IG was not searched")
+
+
+# ---- 2026-12-01: the block is enforced; the read-only evidence search, get_epic(store=False), is exempt ------------------
+@pytest.mark.parametrize("rows,error", [([SHOP_ROW], None), ([], RuntimeError("boom"))], ids=["uncleared row", "read error"])
+def test_the_evidence_search_is_not_stopped_and_the_ordering_lookup_still_is(wired, rows, error):
+    db = _Db(rows, raises=error)
+    searches, alerts = wired(db, enforce=True)
+    assert ig_shim.get_epic("SHOP", store=False) == "UA.D.SHOPUS.DAILY.IP"
+    assert searches and not alerts and not [s for s in db.sql if not s.startswith("select")]
+    searched = len(searches)
+    assert ig_shim.get_epic("SHOP") is None
+    assert len(searches) == searched
+
+
+def test_only_the_evidence_job_asks_for_the_unblocked_search():
+    """store=False skips the removed-epic block, so no code that can order may pass it."""
+    root = pathlib.Path(ig_shim.__file__).parent
+    files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "*.py"], cwd=root, capture_output=True,
+                           text=True, check=True).stdout.splitlines()
+    found = []
+    for name in files:
+        if pathlib.PurePosixPath(name).name.startswith("test_") or not (root / name).is_file():
+            continue
+        text = (root / name).read_text(encoding="utf-8-sig", errors="replace")
+        if "get_epic" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", None))
+            if called == "get_epic" and (len(node.args) > 1 or any(k.arg in ("store", None) for k in node.keywords)):
+                found.append(name)
+    assert found == ["run_ig_listing_evidence.py"]

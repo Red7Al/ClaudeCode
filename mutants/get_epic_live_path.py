@@ -23,8 +23,9 @@ MUTANTS = [
     m("live_never_caches", "    if not store:\n        return epic\n", "    if True:\n        return epic\n"),
     m("live_mismatch_no_hold_no_alert", "        if not store:\n            return _no_epic(ticker, f\"{_IDENTITY}{why} (wrong instrument), so it was refused\")",
       "        if True:\n            return _no_epic(ticker, f\"{_IDENTITY}{why} (wrong instrument), so it was refused\")"),
-    m("live_removed_no_alert", "        if store:\n            _epic_alert(ticker, f\"{ticker}: {_blocked}\")",
-      "        if False:\n            _epic_alert(ticker, f\"{ticker}: {_blocked}\")"),
+    # 2026-12-01: the block is enforced and store=False never reaches it, so the alert is unconditional (specialist).
+    m("live_removed_no_alert", "        _epic_alert(ticker, f\"{ticker}: {_blocked}\")\n        return _no_epic(ticker, _blocked)",
+      "        return _no_epic(ticker, _blocked)"),
     m("live_own_market_no_alert", "markets = _own_market(ticker, markets, y_name, alert=store)",
       "markets = _own_market(ticker, markets, y_name, alert=False)"),
     m("live_name_mismatch_no_alert", "                        if store:\n                            _epic_alert(ticker,\n                                           f\"{ticker} ({y_name}): no IG",
