@@ -72,6 +72,8 @@ Deferred items (not blocking). Add new items at the top of the relevant section.
   distinct universe against every ticker with a `price_history` bar in the trailing 7 days, then
   re-querying each one directly — all eight return zero rows for `period=5d`.
 
+  2026-12-01: `BSIF.L`, `IPF.L` and `JTC.L` are removed from `UNIVERSE` in code (owner "A - yes"); not yet live.
+
   They cost a wasted fetch per scan each and, more importantly, they make the coverage numbers read
   worse than they are: any "N of the universe have X" figure counts eight instruments that can never
   have anything. Decide per ticker whether it is renamed (re-map in `config.YAHOO_MAP`) or gone

@@ -1,0 +1,38 @@
+"""FTSE 250 removal of 8 names, owner 2026-12-01 "A - yes" (test specialist 2026-12-01).
+
+The count tests in test_universe_markets / test_scan_progress pass if the WRONG 8 names are removed; these pin which.
+"""
+import run_hvf_report
+from run_hvf_report import FTSE250, UNIVERSE
+
+REMOVED = {"AML.L", "BSIF.L", "CHRY.L", "GBG.L", "IEM.L", "IPF.L", "JTC.L", "MSLH.L"}
+# Named in STATUS 2026-12-01 as NOT approved for removal (the other 7 of the 15 reviewed).
+KEPT_FTSE250 = {"CCR.L", "IBST.L", "JIGI.L", "HWG.L"}
+KEPT_ELSEWHERE = {"BEZ.L", "SDR.L", "SNR.L"}
+
+
+def test_the_eight_are_in_no_market():
+    scanned = {t for ts in UNIVERSE.values() for t in ts}
+    assert not REMOVED & scanned, sorted(REMOVED & scanned)
+    assert not {t.split(".")[0] for t in REMOVED} & scanned, "a suffix-less copy would scan the same name again"
+
+
+def test_only_the_eight_left_the_ftse_250():
+    assert len(FTSE250) == len(set(FTSE250)) == 240
+    assert KEPT_FTSE250 <= set(FTSE250)
+    scanned = {t for ts in UNIVERSE.values() for t in ts}
+    assert KEPT_ELSEWHERE <= scanned, sorted(KEPT_ELSEWHERE - scanned)
+
+
+def test_the_uk_universe_of_the_data_quality_audit_drops_them():
+    import run_data_quality_audit as dqa
+    uk = dqa._uk_universe()
+    assert not REMOVED & set(uk) and len(uk) == len(run_hvf_report.FTSE100) + 240
+
+
+def test_history_lookups_for_a_removed_ticker_fall_back_rather_than_fail():
+    """Stored rows are kept: the X market label and the price audit map give '' / no entry, not an error."""
+    import price_audit
+    import publish_one_to_x
+    assert publish_one_to_x._market_of("AML.L") == ""
+    assert "AML.L" not in price_audit._markets() and "AML.L" not in price_audit._universe()
