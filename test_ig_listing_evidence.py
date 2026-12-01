@@ -465,10 +465,26 @@ def test_a_crash_is_reported_without_its_message(monkeypatch, capsys):
     assert "failed: RuntimeError at:" in out.err and "KA.D" not in out.err
 
 
-def test_the_same_string_twice_is_unverified_even_for_the_evidence_job():
-    """main's rule (identity check 2026-11-30), kept: it also catches IG 'Prudential PLC' against Yahoo 'Prudential plc'."""
-    assert ig_shim.identity_verdict("PRU.L", EPIC, "Prudential PLC", "Prudential plc", ig_type="SHARES",
-                                    expected_type="SHARES", price_match=True) == "UNVERIFIED"
+@pytest.mark.parametrize("web,verdict,without_evidence", [(None, "PROVEN", "OK"), ("1", "UNVERIFIED", "UNVERIFIED")])
+def test_equal_names_are_possibly_copied_only_on_the_website(monkeypatch, web, verdict, without_evidence):
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    if web:
+        monkeypatch.setenv("HVF_WEB_TIER", web)
+    row = ("PRU.L", EPIC, "Prudential PLC", "Prudential plc")
+    assert ig_shim.identity_verdict(*row, ig_type="SHARES", expected_type="SHARES", price_match=True) == verdict
+    assert ig_shim.identity_verdict(*row) == without_evidence
+
+
+@pytest.mark.parametrize("ours", ["", None, "XAUUSD"])
+@pytest.mark.parametrize("web", [None, "1"])
+def test_a_commodity_with_no_yahoo_name_and_no_pin_is_never_proven(monkeypatch, ours, web):
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    if web:
+        monkeypatch.setenv("HVF_WEB_TIER", web)
+    assert "XAUUSD" not in ig_shim._EPIC_VERIFIED_OVERRIDES and "XAUUSD" not in ig_shim._EPIC_HEURISTIC_PINS
+    assert ig_shim.identity_verdict("XAUUSD", "CS.D.USCGC.TODAY.IP", "Spot Gold", ours, ig_type="COMMODITIES",
+                                    expected_type="COMMODITIES", price_match=True) == "UNVERIFIED"
+
 
 
 def test_a_heuristic_pin_on_a_share_family_keeps_the_name_rule(monkeypatch):

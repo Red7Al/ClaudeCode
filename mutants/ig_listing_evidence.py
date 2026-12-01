@@ -22,6 +22,9 @@ MUTANTS = [
     m("heuristic_share_family_waived", IG, "and not epic.startswith(_SHARE_FAMILIES)):", "):"),
     m("pin_name_not_waived_without_a_name", IG,
       "if unusable and not (evidence and name_confirmed(ticker, epic, ig_name, yahoo_name)):", "if unusable:"),
+    m("equal_names_unusable_everywhere", IG, "(os.environ.get(\"HVF_WEB_TIER\") == \"1\" and ig == yahoo)",
+      "ig == yahoo"),
+    m("missing_name_usable", IG, "return not ig or not yahoo or (os.environ", "return (os.environ"),
     m("type_keyed_wrong", JOB, "\"FX\": \"CURRENCIES\", \"Crypto\": \"CURRENCIES\"", "\"FX\": \"CURRENCIES\""),
     # --- the run ----------------------------------------------------------------------------------------------------
     m("window_opens_at_23", JOB, "RUN_FROM = (0, 30)", "RUN_FROM = (0, 0)"),

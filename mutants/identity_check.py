@@ -74,7 +74,7 @@ MUTANTS = [
      "find": "return [w for w in ws if w not in _NAME_LEGAL and w not in _NAME_STOPWORDS]",
      "replace": "return [w for w in ws if w not in _NAME_STOPWORDS]"},
     {"id": "verdict_identical_names_ok", "file": IG,
-     "find": "return not ig or not yahoo or ig == yahoo", "replace": "return not ig or not yahoo"},
+     "find": "(os.environ.get(\"HVF_WEB_TIER\") == \"1\" and ig == yahoo)", "replace": "False"},
     {"id": "verdict_placeholder_kept", "file": IG,
      "find": "    if is_placeholder_name(yahoo_name, ticker):\n        yahoo_name = \"\"\n", "replace": ""},
     {"id": "verdict_loose_match_is_ok", "file": IG,

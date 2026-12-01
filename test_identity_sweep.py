@@ -76,10 +76,20 @@ def test_the_four_confirmed_pairs_are_not_flagged_but_only_on_their_own_epic(row
     assert ig_shim.identity_verdict(t, "SE.D.ZZZZ.DAILY.IP", ig, "Another Company plc") == "WRONG"
 
 
-@pytest.mark.parametrize("row", [MEITUAN, BTC, (ASAHI[0], ASAHI[1], None, ASAHI[3]), (ASAHI[0], ASAHI[1], ASAHI[2], ""),
-                                 (MRSH[0], MRSH[1], MRSH[2], "")], ids=["identical", "btc", "no_ig", "no_name", "confirmed"])
-def test_a_missing_or_circular_name_is_unverified_never_ok(row):
+@pytest.mark.parametrize("row", [(ASAHI[0], ASAHI[1], None, ASAHI[3]), (ASAHI[0], ASAHI[1], ASAHI[2], ""),
+                                 (MRSH[0], MRSH[1], MRSH[2], "")], ids=["no_ig", "no_name", "confirmed"])
+def test_a_missing_name_is_unverified_never_ok(row, monkeypatch):
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
     assert ig_shim.identity_verdict(*row) == "UNVERIFIED"
+
+
+@pytest.mark.parametrize("row", [MEITUAN, BTC], ids=["identical", "btc"])
+def test_equal_names_are_circular_only_on_the_website(row, monkeypatch):
+    """The website's name is the scan's stored one; a job asks Yahoo itself (architect 2026-11-30)."""
+    monkeypatch.setenv("HVF_WEB_TIER", "1")
+    assert ig_shim.identity_verdict(*row) == "UNVERIFIED"
+    monkeypatch.delenv("HVF_WEB_TIER")
+    assert ig_shim.identity_verdict(*row) == "OK"
 
 
 def test_strict_mode_needs_the_same_core_name_and_the_default_is_unchanged():
@@ -140,7 +150,8 @@ def sweep(monkeypatch):
 def test_the_sweep_prints_the_counts_and_returns_wrong_and_unmatched_rows(sweep, caplog):
     wire, state = sweep
     held = (*SLB, "held 2026-11-30")
-    db = wire([PYPL, PLTR, ASAHI, MEITUAN, ANSS, held], removed=[HELD_2502])
+    db = wire([PYPL, PLTR, ASAHI, MEITUAN, ANSS, held], removed=[HELD_2502],
+              names={**{r[0]: r[3] for r in (PYPL, PLTR, ASAHI, ANSS, SLB, HELD_2502)}, MEITUAN[0]: ""})
     with caplog.at_level(logging.INFO, logger=dqa.log.name):
         found = dqa._identity_sweep_all_cached()
     line = "checked 7 of 7: WRONG 3, NAME_REVIEW 2, UNVERIFIED 1, OK 1; canaries 2/2"
@@ -194,10 +205,11 @@ def test_a_row_that_cannot_be_checked_fails_the_sweep_and_names_the_cause(sweep,
 
 def test_unverified_rising_above_the_previous_run_fails_and_equal_does_not(sweep):
     wire, state = sweep
-    wire([MEITUAN, ASAHI])
+    names = {MEITUAN[0]: "", BTC[0]: "", ASAHI[0]: ASAHI[3]}     # no name: unverified
+    wire([MEITUAN, ASAHI], names=names)
     assert dqa._identity_sweep_all_cached() == []              # first run: nothing to compare with
     assert dqa._identity_sweep_all_cached() == []              # the same count again
-    wire([MEITUAN, BTC])
+    wire([MEITUAN, BTC], names=names)
     _failed(r"UNVERIFIED rose from 1 to 2 \(Yahoo was unreachable for 0 rows\)")
 
 

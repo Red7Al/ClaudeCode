@@ -334,7 +334,8 @@ scanned ticker, one row per (ticker, epic): the code in use (pin, heuristic pin 
 `refused`, with what IG returned in `why`). Read-only on IG; writes only `ig_listing_evidence`.
 
 `verdict` is `proven` only when `ig_shim.identity_verdict` answers PROVEN: `_wrong_market` passes; the strict name
-match against Yahoo's name passes (two different strings: the same string twice is UNVERIFIED); IG's instrument type is
+match against Yahoo's name passes (a missing or symbol-only name is UNVERIFIED; equal strings count as possibly
+copied only on the website, whose name is the scan's stored one); IG's instrument type is
 the one expected for our market (`IG_TYPES`: FX, Crypto, Indices, Commodities; all others SHARES); and IG's mid is within
 8% of one of the last 5 stored closes (`matched_close`, `price_scale`). A pin, a confirmed pair, or a heuristic pin
 outside the share families waives the name rule only. A filled order is not proof. A proof counts only while

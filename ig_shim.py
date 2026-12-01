@@ -1564,16 +1564,17 @@ def name_confirmed(ticker: str, epic: str, ig_name: str, yahoo_name: str) -> boo
 
 
 def _names_unusable(ig_name: str, yahoo_name: str) -> bool:
-    """A name is missing, or the two are the same string, so one may have been copied from the other. The caller has
+    """A name is missing -- or, on the website only, the two are the same string: there our name is the scan's stored one,
+    which may have been copied from IG. A job asks Yahoo itself, so equal names are two sources agreeing. The caller has
     already blanked a name that is only the symbol."""
     ig, yahoo = (ig_name or "").strip().lower(), (yahoo_name or "").strip().lower()
-    return not ig or not yahoo or ig == yahoo
+    return not ig or not yahoo or (os.environ.get("HVF_WEB_TIER") == "1" and ig == yahoo)
 
 
 def identity_verdict(ticker: str, epic: str, ig_name: str, yahoo_name: str, ig_type: str = None,
                      expected_type: str = None, price_match: bool = None) -> str:
-    """THE verdict on a (ticker, epic) pair. 'WRONG' (_wrong_market), 'UNVERIFIED' (a name is missing or only the symbol,
-    or the two are the same string: never OK), 'OK' (confirmed pair or the same core name) or 'NAME_REVIEW'. Only the
+    """THE verdict on a (ticker, epic) pair. 'WRONG' (_wrong_market), 'UNVERIFIED' (_names_unusable, or a name that is
+    only the symbol: never OK), 'OK' (confirmed pair or the same core name) or 'NAME_REVIEW'. Only the
     evidence job gives IG's type, the expected type and whether the price matched, and only then can the answer be
     'PROVEN' (else 'NOT_PROVEN', or one of the failures above); there a pin or confirmation waives the name rule, a
     missing name included."""
