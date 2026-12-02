@@ -27,6 +27,7 @@
 import json
 import logging
 import os
+from typing import Optional
 
 import account_scope          # which working_orders rows belong to which trading account
 
@@ -162,8 +163,19 @@ class IdentityUnresolved(RuntimeError):
     """
 
 
-def _already_working(owner: str = None) -> set:
+def _note_source(sources: Optional[dict], found: set, label: str) -> None:
+    """Record, for a caller that asked (remove_instruments), WHICH guard half named each ticker."""
+    if sources is not None:
+        for t in found:
+            sources.setdefault(t, []).append(label)
+
+
+def _already_working(owner: str = None, strict: bool = False, sources: Optional[dict] = None) -> set:
     """Tickers we must not place another order on: a live working order, OR an open position.
+
+    strict=True (remove_instruments, 2026-12-02): the open-position half, which fails open below, raises
+    IdentityUnresolved too, so "no position" is only ever reported when IG was actually read. The default is
+    unchanged. sources, when a dict, is filled {ticker: [which half named it]}; the return value is unchanged.
 
     THE POSITION HALF WAS MISSING UNTIL 2026-09-04, and was being covered by accident. This read only
     working_orders in PENDING/WATCHING. Nothing had reconciled that table since the session monitors were
@@ -204,7 +216,9 @@ def _already_working(owner: str = None) -> set:
             rows = db.run("select distinct ticker from working_orders "
                           "where status in ('PENDING','WATCHING') and user_id = any(:ids)",
                           ids=account_scope.row_identities(owner))
-            skip |= {r[0] for r in (rows or [])}
+            from_table = {r[0] for r in (rows or [])}
+            _note_source(sources, from_table, "working_orders row (PENDING/WATCHING)")
+            skip |= from_table
         finally:
             db.close()
     except Exception as e:
@@ -226,6 +240,7 @@ def _already_working(owner: str = None) -> set:
         at_ig = set().union(*w_epic2tk.values())
         if at_ig:
             log.info(f"bridge: skipping {len(at_ig)} instrument(s) IG already holds a working order for")
+        _note_source(sources, at_ig, "IG working order")
         skip |= at_ig
     except Exception as e:
         raise IdentityUnresolved(f"IG working orders could not be read ({type(e).__name__}: {e}); refusing to place "
@@ -238,8 +253,12 @@ def _already_working(owner: str = None) -> set:
         held = set().union(*epic2tk.values())
         if held:
             log.info(f"bridge: skipping {len(held)} instrument(s) already held as open positions")
+        _note_source(sources, held, "IG open position")
         skip |= held
     except Exception as e:
+        if strict:
+            raise IdentityUnresolved(f"IG open positions could not be read ({type(e).__name__}: {e}); "
+                                     f"\"no position\" is not proven")
         # Fail open, as the working_orders half always has: an IG hiccup must not halt every placement.
         # It is logged at WARNING because for this pass the duplicate guard is weaker than intended.
         log.warning(f"bridge: open-position lookup failed, duplicate guard is weaker this pass: {e}")

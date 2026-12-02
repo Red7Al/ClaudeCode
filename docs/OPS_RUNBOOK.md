@@ -380,6 +380,22 @@ yourself.
 4. Only after a clean night, enable the schedule: Setup Cron Jobs, mode `repair`, title `IG Listing Evidence`.
 5. On any refusal, switch the cron-job.org job off again.
 
+## Removing instruments (`remove_instruments.py`, P-18; manual, never scheduled)
+
+`python remove_instruments.py --market "FTSE 250" --tickers AML.L,BSIF.L --reason "<dated ig-integration evidence>"`
+is read-only: one row per ticker (markets holding it, the commit that entered it, epic / hold / removed row, live and
+history counts, IG orders and positions per trading login), each ending CLEAR, BLOCKED (source and login) or UNKNOWN
+(login, exception type and message), then the universe size before and after, every `git grep -n` line pinning the old
+counts, and the exact `--confirm` line. The screen is appended to `ChangeRequests/removal-YYYYMMDD.list` (untracked).
+Only `--confirm "<identical list>"` edits, and only `run_hvf_report.py`: it deletes the tickers from that market, records
+them in `run_hvf_report.REMOVED` (a record; `UNIVERSE` stays the one membership list), re-imports the file in a fresh
+process and restores it if `UNIVERSE` lost anything but the list. It refuses unless every ticker is CLEAR, and a
+ticker still in another market is BLOCKED ("also in ..."). No database write, no IG order, no `get_epic` or search;
+stored rows are kept. It does log in to IG (POST /session per trading login; a refused login writes the shared
+`ig_login_pause` record) and a live run needs `HVF_LIVE=1`. IG is read through
+`order_bridge._already_working(login, strict=True)`, so an unreadable position list is UNKNOWN, not "none".
+Fix every pinned-count line it prints in the same change, then rule 6 confirmation of the exact list comes first.
+
 ## 7. Database size
 
 Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.

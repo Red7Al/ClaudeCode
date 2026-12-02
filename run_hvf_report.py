@@ -177,9 +177,7 @@ FTSE100 = [
 ]
 
 FTSE250 = [
-    # Removed 2026-12-01 (owner "A - yes"), all entered in 8f348d1: AML, BSIF, CHRY, GBG, IEM, IPF, JTC, MSLH (.L).
-    # Stored rows are kept.
-    # 240 names — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
+    # 240 names (8 removed 2026-12-01, see REMOVED below) — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
     # Investment trusts / closed-end funds are included; scanner handles Yahoo misses gracefully.
     "3IN.L", "FOUR.L", "AAS.L", "ASL.L", "AEP.L", "ALFA.L", "ATT.L",
     "AO.L", "APN.L", "ASHM.L", "AIE.L", "ATYM.L", "AGT.L", "AVON.L",
@@ -216,6 +214,20 @@ FTSE250 = [
     # Moved in from the other FTSE index (owner 2026-11-30).
     "BKG.L", "ENT.L", "MNDI.L", "PSN.L", "RMV.L",
 ]
+
+# Removed from the universe: a record only, UNIVERSE stays the one membership list (owner 2026-12-02).
+# Stored rows (price history, epic_lookup) are kept. Format: date | reason | commit that added it.
+# New entries are written by remove_instruments.py --confirm.
+REMOVED = {
+    "AML.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "BSIF.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "CHRY.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "GBG.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "IEM.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "IPF.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "JTC.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "MSLH.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+}
 
 # Complete S&P 500 list as at 2026-08-22: 503 listed share classes from the current public constituent
 # table. Yahoo class-share symbols use hyphens (BRK-B, BF-B). Overlaps with NASDAQ 100 are de-duplicated
