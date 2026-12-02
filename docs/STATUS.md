@@ -9,6 +9,7 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 ## 0d. 2026-12-01 -- removed-row block enforced (in progress, not live)
 
+- Owner 2026-12-02: "relax for routine work" (full SME panel and per-paragraph attribution skipped for scripted routine work such as instrument removal, once P-18's script exists; narrow reading in `CLAUDE.md` Rule 2, limits unverified; until the script exists the full process stands).
 - Decision (owner 2026-12-01, verbatim): "B - enforce the block - i want to trust trades 100%". Supersedes "Whether to enforce the guard is not decided" in 0c.
 - Order of work: (1) three fixes (`ig_shim.py`: the removed-table read-error log line carries the type only; `EPIC_REMOVED_ENFORCE = True`; the evidence search `get_epic(store=False)` is exempt); (2) security review and test-specialist SHIP on opus; (3) commit, deploy, live proof; (4) instrument-master gates, then the 12 approved moves of `ChangeRequests/20261121.txt` line 1 are made; (5) ig-integration checks the 26 newly refused tickers, open setups first.
 - The 26 newly refused (not re-measured): 0669.HK, 6146.T, 6758.T, 7270.T, 7532.T, 9432.T, 9984.T, BWZ, BZ=F, CT=F, EXE, GBIL, GEN, ISHG, LLC.AX, SPIP, SPTI, SPTS, TBIL, TLH, TT, WIP, ^IBEX, ^MXX, ^NSEI, ^STI.

@@ -50,6 +50,14 @@ speaking.** Every one had a single cheap command that would have prevented it.
   deviation is raised as a complaint (ChangeRequests line and feedback draft) in the same turn.
   **Owner 2026-12-01:** "Pm can and should manage change requests" -- the project-manager writes ChangeRequests files
   itself. This covers change requests only, not STATUS or decision entries.
+  **Owner 2026-12-02: "relax for routine work"** (answering whether routine removals should skip the full SME panel and the
+  per-paragraph attribution once the script exists; reason: cost, about 800k subagent tokens to remove 8 instruments,
+  "ridiculous inefficient - this must get better"). Narrow reading, each limit UNVERIFIED until the owner confirms it:
+  routine work = a repeatable procedure run by a scripted tool (instrument removal, once P-18's script exists) that moves no
+  trading number and touches no order/auth/secrets code. For routine work only: no full SME panel and no per-paragraph SME
+  attribution in replies; the script's output plus one reply line is enough. NOT relaxed: proof labels, Rule 1 assumptions,
+  rule 6 confirmation of the exact list before any removal, test-specialist SHIP for any code change, and the Deviations line
+  for steps taken with no SME. Until the script exists, the full process stands.
   **Rule 3: Final output.** Before final recommendations: gather findings from all relevant SMEs; identify conflicts between
   them; resolve trade-offs explicitly; present ONE consolidated recommendation. **Final structure (owner 2026-11-15), used for every consolidated review:** "SME Review Summary" -- for each of Software Architect,
   Data Quality, Test Specialist, UI, UX, Security, Reliability and SQL Server SME: Findings, Risks, Recommendations; then Cross-SME
