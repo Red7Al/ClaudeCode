@@ -83,11 +83,11 @@ def test_group_by_market_places_midcap_between_sp500_and_dax():
 
 def test_ftse_moves_between_the_two_indices_2026_11_30():
     """Owner 2026-11-30: 12 moves between FTSE 100 and FTSE 250 only; no additions, no removals.
-    FTSE 250 is 240 since 8 names were removed (owner 2026-12-01, "A - yes")."""
+    FTSE 250 is 237 since 8 names were removed (owner 2026-12-01, "A - yes") and 3 more (CCR IBST JIGI, owner 2026-12-02)."""
     down = {"BKG.L", "ENT.L", "MNDI.L", "PSN.L", "RMV.L"}
     up = {"ABDN.L", "CCC.L", "EZJ.L", "INVP.L", "ITH.L", "BBY.L", "WPP.L"}
     top, mid = UNIVERSE["FTSE 100"], UNIVERSE["FTSE 250"]
     assert up <= set(top) and not up & set(mid)
     assert down <= set(mid) and not down & set(top)
-    assert (len(top), len(set(top)), len(mid), len(set(mid))) == (102, 102, 240, 240)
+    assert (len(top), len(set(top)), len(mid), len(set(mid))) == (102, 102, 237, 237)
     assert "BBY" in UNIVERSE["S&P 500"], "Best Buy is a different instrument from BBY.L"

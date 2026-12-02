@@ -89,6 +89,6 @@ def test_the_old_total_was_unreachable():
     old_total = sum(len(t) for t in UNIVERSE.values())
     actually_scanned = _distinct()
 
-    assert old_total == 2172        # -8 FTSE 250 names, owner 2026-12-01 "A - yes"; +98 NASDAQ-100 / S&P MidCap 400 names, owner 2026-11-02 P-02 (was 2,082)
-    assert actually_scanned == 2089  # was 2,097 until the 8 FTSE 250 removals; 1,999 before P-02
+    assert old_total == 2169        # -3 FTSE 250 names, owner 2026-12-02 (CCR IBST JIGI); -8 FTSE 250 names, owner 2026-12-01 "A - yes"; +98 NASDAQ-100 / S&P MidCap 400 names, owner 2026-11-02 P-02 (was 2,082)
+    assert actually_scanned == 2086  # was 2,089 until the 3 FTSE 250 removals of 2026-12-02, 2,097 until the 8 of 2026-12-01; 1,999 before P-02
     assert actually_scanned < old_total, "the reconstruction must be unreachable, or this proves nothing"

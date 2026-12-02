@@ -177,13 +177,13 @@ FTSE100 = [
 ]
 
 FTSE250 = [
-    # 240 names (8 removed 2026-12-01, see REMOVED below) — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
+    # 237 names (8 removed 2026-12-01, 3 more 2026-12-02, see REMOVED below) — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
     # Investment trusts / closed-end funds are included; scanner handles Yahoo misses gracefully.
     "3IN.L", "FOUR.L", "AAS.L", "ASL.L", "AEP.L", "ALFA.L", "ATT.L",
     "AO.L", "APN.L", "ASHM.L", "AIE.L", "ATYM.L", "AGT.L", "AVON.L",
     "BME.L", "BGFD.L", "USA.L", "BCG.L", "BNKR.L", "BAG.L", "AJB.L",
     "BWY.L", "BHMG.L", "BYG.L", "BPCR.L", "BRGE.L", "BRSC.L", "BRWM.L",
-    "BOY.L", "BREE.L", "BPT.L", "BUT.L", "BYIT.L", "CCR.L", "CLDN.L", "CGT.L",
+    "BOY.L", "BREE.L", "BPT.L", "BUT.L", "BYIT.L", "CLDN.L", "CGT.L",
     "CWR.L", "CHG.L", "CSN.L", "CTY.L", "CKN.L", "CBG.L", "CMCX.L",
     "COA.L", "COST.L", "CWK.L", "CURY.L", "CVSG.L", "DLN.L", "DSCV.L",
     "DOM.L", "DRX.L", "DOCS.L", "DNLM.L", "EDIN.L", "EWI.L", "ELM.L",
@@ -192,10 +192,10 @@ FTSE250 = [
     "GCP.L", "GEN.L", "GNS.L", "GSCT.L", "GDWN.L", "GFTU.L", "GRI.L", "GPE.L",
     "UKW.L", "GNC.L", "GRG.L", "HMSO.L", "HBR.L", "HVPE.L", "HWG.L", "HAS.L",
     "HTWS.L", "HFEL.L", "HSL.L", "HRI.L", "HGT.L", "HICL.L", "HIK.L", "HILS.L",
-    "HFG.L", "HOC.L", "BOWL.L", "HTG.L", "IBST.L", "ICGT.L", "INCH.L",
+    "HFG.L", "HOC.L", "BOWL.L", "HTG.L", "ICGT.L", "INCH.L",
     "IHP.L", "INPP.L", "IWG.L", "IAD.L", "IPO.L",
     "ITV.L", "JMAT.L", "JSG.L", "JAM.L", "JCH.L", "JEMI.L", "JMGI.L", "JEDT.L",
-    "JEGI.L", "JGGI.L", "JIGI.L", "JFJ.L", "JUP.L", "KNOS.L", "KLR.L",
+    "JEGI.L", "JGGI.L", "JFJ.L", "JUP.L", "KNOS.L", "KLR.L",
     "KIE.L", "LRE.L", "LWDB.L", "EMG.L", "MEGP.L", "MRC.L", "MRCH.L",
     "MTRO.L", "MAB.L", "MTO.L", "GROW.L", "MNKS.L", "MONY.L", "MOON.L", "MGAM.L",
     "MGNS.L", "MUT.L", "MYI.L", "NBPE.L", "NCC.L", "N91.L", "NAS.L", "OCI.L",
@@ -227,6 +227,9 @@ REMOVED = {
     "IPF.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
     "JTC.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
     "MSLH.L": "2026-12-01 | IG does not list it (owner 'A - yes') | entered 8f348d1",
+    "CCR.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
+    "IBST.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
+    "JIGI.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
 }
 
 # Complete S&P 500 list as at 2026-08-22: 503 listed share classes from the current public constituent

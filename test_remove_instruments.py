@@ -80,7 +80,8 @@ def test_clear_ticker_gets_the_confirm_line(world, capsys):
     assert _run() == 0
     out = capsys.readouterr().out
     assert "| CLEAR" in out and '--confirm "3IN.L"' in out
-    assert "FTSE 250: 240 -> 239 (target 250)" in out
+    n = len(run_hvf_report.FTSE250)     # live size, so the next removal does not break this pin
+    assert f"FTSE 250: {n} -> {n - 1} (target 250)" in out
 
 
 def test_held_ig_position_is_blocked_naming_login_and_source(world, monkeypatch):
@@ -133,7 +134,7 @@ def test_confirmed_run_edits_only_the_named_ticker_and_records_it(world, monkeyp
     text = pathlib.Path(ri.REPORT).read_text(encoding="utf-8")
     assert '"3IN.L": "' in text.split("REMOVED = {")[1]
     after = REAL_LOAD()
-    assert "3IN.L" not in after["FTSE 250"] and len(after["FTSE 250"]) == 239
+    assert "3IN.L" not in after["FTSE 250"] and len(after["FTSE 250"]) == len(run_hvf_report.FTSE250) - 1
     assert {m: ts for m, ts in after.items() if m != "FTSE 250"} ==         {m: ts for m, ts in run_hvf_report.UNIVERSE.items() if m != "FTSE 250"}
 
 
