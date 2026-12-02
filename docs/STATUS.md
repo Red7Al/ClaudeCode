@@ -7,6 +7,19 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0e. 2026-12-02 -- per-user markets decisions (decided, not built)
+
+- **Decisions (owner 2026-12-02), recorded in `CLAUDE.md` Constraints "Per-user markets":** a market trades for a user only if both the user's setting and the system setting allow it (user list is a subset of the system list); users opt in via `markets_on`, a new user starts with none, one list drives both view and trading; bridge READY pre-orders obey the user's markets; when the system switches a market off, existing working orders and open positions are not cancelled and the account holder is emailed once; a user's own opt-out sends no email. **DECIDED, NOT BUILT.** Plan: `ChangeRequests/20261201.txt` P-21; build starts only after the owner sees the per-user migration table.
+- **Measured facts (source: data-quality / architect reads this session; the coordinator relayed the figures, I did not re-measure them):**
+  - Live `markets_disabled` = 'Crypto,FX,Government Bonds'; `trade_markets` = 'ALL'. MEASURED (data-quality).
+  - 8 users; 1 has Commodities in `markets_off` by the first read. The owner's own list was read from the IONOS file copy, which may lag Supabase. UNVERIFIED against Supabase.
+  - 15 READY orders in the last 90 days, 0 in markets the owner has hidden; `trade_log` 0 rows in 90 days. MEASURED (data-quality).
+  - All three Commodity cron jobs are enabled=False; the 2026-12-01 snapshot still had 25 Commodities records, so Commodities are scanned. MEASURED.
+  - Today `markets_off` is the stored list and READY pre-orders skip it. DERIVED from code (architect).
+- **Removal of CCR.L, IBST.L, JIGI.L** (commit 386f9c0, pushed and deployed 19:16 UTC). The live Scanner Report has NOT yet been verified without them; next published snapshot to check. UNVERIFIED.
+- **`.git/worktrees` stubs:** 45 of 45 stale stubs deleted; 22 registered worktrees remain. MEASURED (reported by the coordinator).
+- **Open items:** (a) the 9 worktrees under `.claude/worktrees` and one branch await an owner decision (P-23); (b) `clean_suite.py` fails silently (P-23); (c) the unexplained "PRICE-BARS SHADOW SUMMARY NOT IDENTICAL" (data-quality to explain); (d) the P-21 build plan is in `ChangeRequests/20261201.txt`.
+
 ## 0d. 2026-12-01 -- removed-row block enforced (in progress, not live)
 
 - Owner 2026-12-02: "relax for routine work" (full SME panel and per-paragraph attribution skipped for scripted routine work such as instrument removal, once P-18's script exists; narrow reading in `CLAUDE.md` Rule 2, limits unverified; until the script exists the full process stands).
