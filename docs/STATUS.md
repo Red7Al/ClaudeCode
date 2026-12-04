@@ -17,8 +17,9 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
   - All three Commodity cron jobs are enabled=False; the 2026-12-01 snapshot still had 25 Commodities records, so Commodities are scanned. MEASURED.
   - Today `markets_off` is the stored list and READY pre-orders skip it. DERIVED from code (architect).
 - **Removal of CCR.L, IBST.L, JIGI.L** (commit 386f9c0, pushed and deployed 19:16 UTC). The live Scanner Report has NOT yet been verified without them; next published snapshot to check. UNVERIFIED.
-- **`.git/worktrees` stubs:** 45 of 45 stale stubs deleted; 22 registered worktrees remain. MEASURED (reported by the coordinator).
-- **Open items:** (a) the 9 worktrees under `.claude/worktrees` and one branch await an owner decision (P-23); (b) `clean_suite.py` fails silently (P-23); (c) the unexplained "PRICE-BARS SHADOW SUMMARY NOT IDENTICAL" (data-quality to explain); (d) the P-21 build plan is in `ChangeRequests/20261201.txt`.
+- **2026-12-04 -- P-21 step 1 DONE:** `migrate_markets_on.py` (commit 700d1b0, local, not pushed) was run live by the operator after the owner approved the per-user table (Question 11 = A; permission rule added by the owner). `web_users` revision 196 to 197; `markets_on` set for all 7 users (Alex, Carl, KathrynH, Red7dp, Rhys Bramley, Rich, Stuart Bayliss); read-back identical; `markets_off` untouched; a second dry run says nothing to migrate; effective markets unchanged for every user. The exit code of the write command was not captured (the script's DONE line is the evidence). The 7-vs-8 users discrepancy above was closed on owner confirmation (8 was an earlier miscount, cause UNVERIFIED). **Nothing in the gate is built: the order path still ignores `markets_on`.**
+- **`.git/worktrees` stubs:** 45 of 45 stale stubs deleted. P-23 worktrees closed 2026-12-04; only `p02-extra-instruments` is kept (the "22 registered" count of 2026-12-02 is stale, not re-measured).
+- **Open items:** (a) `clean_suite.py` fails silently (P-23); (b) the unexplained "PRICE-BARS SHADOW SUMMARY NOT IDENTICAL" (data-quality to explain); (c) the P-21 build plan is in `ChangeRequests/20261201.txt`; next is step 2 of that plan.
 
 ## 0d. 2026-12-01 -- removed-row block enforced (in progress, not live)
 
