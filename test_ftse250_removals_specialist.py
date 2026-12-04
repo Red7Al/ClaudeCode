@@ -7,12 +7,11 @@ from run_hvf_report import FTSE250, REMOVED, UNIVERSE
 
 # The per-removal pin is now general: run_hvf_report.REMOVED is the record and test_remove_instruments pins that
 # nothing in it is scanned. The 8 of 2026-12-01 and the 3 of 2026-12-02 (CCR IBST JIGI, owner-approved list) stay named
-# here only so the 237 count below cannot be met by other names.
+# here only so the 235 count below cannot be met by other names.
 EIGHT = {"AML.L", "BSIF.L", "CHRY.L", "GBG.L", "IEM.L", "IPF.L", "JTC.L", "MSLH.L"}
 THREE = {"CCR.L", "IBST.L", "JIGI.L"}
-# Named in STATUS 2026-12-01 as NOT approved for removal and still kept after 2026-12-02.
-KEPT_FTSE250 = {"HWG.L"}
-KEPT_ELSEWHERE = {"BEZ.L", "SDR.L", "SNR.L"}
+# Owner-approved 2026-12-04 (P-27): taken over and delisted; no longer kept.
+FOUR = {"BEZ.L", "SDR.L", "SNR.L", "HWG.L"}
 
 
 def test_the_eight_are_recorded_as_removed():
@@ -27,16 +26,16 @@ def test_the_three_of_2026_12_02_are_recorded_and_gone():
 
 
 def test_only_the_eight_left_the_ftse_250():
-    assert len(FTSE250) == len(set(FTSE250)) == 237
-    assert KEPT_FTSE250 <= set(FTSE250)
+    assert len(FTSE250) == len(set(FTSE250)) == 235
     scanned = {t for ts in UNIVERSE.values() for t in ts}
-    assert KEPT_ELSEWHERE <= scanned, sorted(KEPT_ELSEWHERE - scanned)
+    assert not FOUR & scanned, sorted(FOUR & scanned)
+    assert FOUR <= set(REMOVED) and all(REMOVED[t].startswith("2026-12-04 |") for t in FOUR)
 
 
 def test_the_uk_universe_of_the_data_quality_audit_drops_them():
     import run_data_quality_audit as dqa
     uk = dqa._uk_universe()
-    assert not set(REMOVED) & set(uk) and len(uk) == len(run_hvf_report.FTSE100) + 237
+    assert not set(REMOVED) & set(uk) and len(uk) == len(run_hvf_report.FTSE250) + len(run_hvf_report.FTSE100)
 
 
 def test_history_lookups_for_a_removed_ticker_fall_back_rather_than_fail():

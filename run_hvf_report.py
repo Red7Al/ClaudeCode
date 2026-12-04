@@ -157,10 +157,10 @@ log = logging.getLogger("hvf_report")
 # ----------------------------------------------------------------------------------------------------------------------
 
 FTSE100 = [
-    # 102 names — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
+    # 100 names (102 until BEZ and SDR left, owner 2026-12-04) — sourced from Wikipedia 2026-06-11, converted to Yahoo .L format.
     # BT.A (LSE) → BT-A.L (Yahoo uses hyphen); SN. → SN.L; NG. → NG.L; BA. → BA.L; JD. → JD.L
     "III.L", "ADM.L", "AAF.L", "ALW.L", "AAL.L", "ANTO.L", "ABF.L", "AZN.L",
-    "AUTO.L", "AV.L", "BAB.L", "BA.L", "BARC.L", "BTRW.L", "BEZ.L",
+    "AUTO.L", "AV.L", "BAB.L", "BA.L", "BARC.L", "BTRW.L",
     "BP.L", "BATS.L", "BLND.L", "BT-A.L", "BNZL.L", "BRBY.L", "CNA.L", "CCEP.L",
     "CCH.L", "CPG.L", "CTEC.L", "CRDA.L", "DCC.L", "DGE.L", "DPLM.L", "EDV.L",
     "EXPN.L", "FCIT.L", "FRES.L", "GAW.L", "GLEN.L", "GSK.L", "HLN.L",
@@ -169,7 +169,7 @@ FTSE100 = [
     "LGEN.L", "LLOY.L", "LMP.L", "LSEG.L", "MNG.L", "MKS.L", "MRO.L", "MTLN.L",
     "NG.L", "NWG.L", "NXT.L", "PSON.L", "PSH.L", "PCT.L",
     "PRU.L", "RKT.L", "REL.L", "RTO.L", "RIO.L", "RR.L", "SGE.L",
-    "SBRY.L", "SDR.L", "SMT.L", "SGRO.L", "SVT.L", "SHEL.L", "SMIN.L", "SN.L",
+    "SBRY.L", "SMT.L", "SGRO.L", "SVT.L", "SHEL.L", "SMIN.L", "SN.L",
     "SPX.L", "SSE.L", "STAN.L", "SDLF.L", "STJ.L", "TSCO.L", "BBOX.L", "ULVR.L",
     "UU.L", "VOD.L", "WEIR.L", "WTB.L",
     # Moved in from the other FTSE index (owner 2026-11-30).
@@ -190,7 +190,7 @@ FTSE250 = [
     "ENOG.L", "ESCT.L", "EWG.L", "FCSS.L", "FEML.L", "FEV.L", "FSV.L", "FGT.L",
     "FGP.L", "FGEN.L", "FSG.L", "FRAS.L", "FCH.L", "GFRD.L", "GAMA.L",
     "GCP.L", "GEN.L", "GNS.L", "GSCT.L", "GDWN.L", "GFTU.L", "GRI.L", "GPE.L",
-    "UKW.L", "GNC.L", "GRG.L", "HMSO.L", "HBR.L", "HVPE.L", "HWG.L", "HAS.L",
+    "UKW.L", "GNC.L", "GRG.L", "HMSO.L", "HBR.L", "HVPE.L", "HAS.L",
     "HTWS.L", "HFEL.L", "HSL.L", "HRI.L", "HGT.L", "HICL.L", "HIK.L", "HILS.L",
     "HFG.L", "HOC.L", "BOWL.L", "HTG.L", "ICGT.L", "INCH.L",
     "IHP.L", "INPP.L", "IWG.L", "IAD.L", "IPO.L",
@@ -204,7 +204,7 @@ FTSE250 = [
     "PTEC.L", "PLUS.L", "PCGH.L", "POLN.L", "PPH.L", "PFD.L", "PHP.L", "PRN.L",
     "QQ.L", "QLT.L", "RNK.L", "RPI.L", "RAT.L", "RSW.L", "RHIM.L", "RCP.L",
     "ROR.L", "RS1.L", "RTW.L", "RICA.L", "SAFE.L", "SAGA.L", "SVS.L", "MNTN.L",
-    "ATR.L", "SDP.L", "SOI.L", "SAIN.L", "SEIT.L", "SNR.L", "SEQI.L", "SRP.L",
+    "ATR.L", "SDP.L", "SOI.L", "SAIN.L", "SEIT.L", "SEQI.L", "SRP.L",
     "SHC.L", "SHAW.L", "SRE.L", "SCT.L", "SPI.L", "SSPG.L", "SUPR.L", "SYNC.L",
     "THRL.L", "TATE.L", "TW.L", "TBCG.L", "TEP.L", "TMPL.L", "TEM.L", "TRIG.L",
     "THG.L", "TCAP.L", "TRN.L", "TPK.L", "TRY.L", "TRST.L", "TFIF.L", "UTG.L",
@@ -230,6 +230,10 @@ REMOVED = {
     "CCR.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
     "IBST.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
     "JIGI.L": "2026-12-02 | left the FTSE 250 at 30 Sep, provider-confirmed (owner approved list) | entered 8f348d1",
+    "BEZ.L": "2026-12-04 | owner-approved 2026-12-04 (rule 6, ChangeRequests 20261201 P-27); taken over and delisted: BEZ/SDR 2026-10-02 (AJ Bell 1 Oct 2026), SNR 2026-10-09 (AJ Bell 29 Sep 2026), HWG 2026-11-12 (6ix.com reprint of cancellation notice) | entered 00b4925",
+    "SDR.L": "2026-12-04 | owner-approved 2026-12-04 (rule 6, ChangeRequests 20261201 P-27); taken over and delisted: BEZ/SDR 2026-10-02 (AJ Bell 1 Oct 2026), SNR 2026-10-09 (AJ Bell 29 Sep 2026), HWG 2026-11-12 (6ix.com reprint of cancellation notice) | entered 00b4925",
+    "SNR.L": "2026-12-04 | owner-approved 2026-12-04 (rule 6, ChangeRequests 20261201 P-27); taken over and delisted: BEZ/SDR 2026-10-02 (AJ Bell 1 Oct 2026), SNR 2026-10-09 (AJ Bell 29 Sep 2026), HWG 2026-11-12 (6ix.com reprint of cancellation notice) | entered 8f348d1",
+    "HWG.L": "2026-12-04 | owner-approved 2026-12-04 (rule 6, ChangeRequests 20261201 P-27); taken over and delisted: BEZ/SDR 2026-10-02 (AJ Bell 1 Oct 2026), SNR 2026-10-09 (AJ Bell 29 Sep 2026), HWG 2026-11-12 (6ix.com reprint of cancellation notice) | entered 8f348d1",
 }
 
 # Complete S&P 500 list as at 2026-08-22: 503 listed share classes from the current public constituent

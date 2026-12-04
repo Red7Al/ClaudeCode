@@ -1,6 +1,6 @@
 # EndToEndTrading — start here
 
-A squeeze (HVF) continuation scanner and trading system. It scans every instrument in its universe (2,097 by `/api/status`, 2026-11-08; 2,086 in code once the 8 FTSE 250 removals of 2026-12-01 and the 3 of 2026-12-02 are live), publishes a snapshot,
+A squeeze (HVF) continuation scanner and trading system. It scans every instrument in its universe (2,097 by `/api/status`, 2026-11-08; 2,082 in code once the 8 FTSE 250 removals of 2026-12-01, the 3 of 2026-12-02 and the 4 of 2026-12-04 (BEZ SDR SNR HWG) are live), publishes a snapshot,
 serves a Flask web app at <https://www.squeezescanner.cloud>, and places orders on IG.
 
 ## Read in this order
