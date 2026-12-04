@@ -396,6 +396,24 @@ stored rows are kept. It does log in to IG (POST /session per trading login; a r
 `order_bridge._already_working(login, strict=True)`, so an unreadable position list is UNKNOWN, not "none".
 Fix every pinned-count line it prints in the same change, then rule 6 confirmation of the exact list comes first.
 
+## Per-user markets migration (`migrate_markets_on.py`, P-21 step 1; manual, never scheduled)
+
+Purpose: copy each user's effective markets (`config.MARKET_ORDER` minus their `markets_off`) into `settings.markets_on`.
+`markets_off` is never changed; a user who already has `markets_on` is SKIPPED, so a second run changes nothing. Manual
+only: not in `setup_cronjobs.JOBS`, no workflow.
+
+- **Dry run** (`python migrate_markets_on.py`): reads the Supabase `web_users` document, prints the per-user table, the
+  store revision and a fingerprint, and writes nothing.
+- **Write** (`HVF_LIVE=1 python migrate_markets_on.py --confirm <fingerprint>`): needs `HVF_LIVE` for
+  `db_pool.live_access`; re-reads the store and refuses unless the fingerprint of that fresh read equals `--confirm`.
+  It refuses unless the live store read is `(True, dict, int > 0)`; it never falls back to the local copy. It saves once
+  through `web_users._save`, which also rewrites the operator's local `data/web_users.json`, then reads back and compares.
+  There is no automatic rollback.
+- **Exit codes:** 0 = done, dry run, or nothing to migrate; 1 = refused (the cause is printed, nothing written);
+  2 = the read-back failed or differs from what was written. Exit 2 means the write may have landed: check the store by
+  hand (dry run again, compare `markets_off` and `markets_on` per user) before doing anything else.
+- **Rule 6:** nothing is written before the owner has seen the per-user table from the dry run.
+
 ## 7. Database size
 
 Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.
