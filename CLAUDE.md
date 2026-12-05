@@ -58,10 +58,13 @@ speaking.** Every one had a single cheap command that would have prevented it.
   attribution in replies; the script's output plus one reply line is enough. NOT relaxed: proof labels, Rule 1 assumptions,
   rule 6 confirmation of the exact list before any removal, test-specialist SHIP for any code change, and the Deviations line
   for steps taken with no SME. Until the script exists, the full process stands.
+  **Rule 2a: Claude relays; it does not interpret (P-34, owner 2026-12-05):** "You are not meant to try and add your recommendations or interpret info from an SME - this is a RULE !!" The main Claude relays each SME's recommendation and findings in the SME's own words, attributed by name; it adds no recommendation of its own and does not reinterpret or summarise away an SME's meaning. It may only brief SMEs, relay, and act on the SME's decision. Any other step is a Deviation and is raised as a complaint. Security checks (owner 2026-12-05: "i go with sme recommentation on security check like this"): the Security SME's recommendation is the decision; owner-only decisions and rule 6 are excepted. Owner 2026-12-05 answered 'A': Rule 2a overrides the older 'Own the work' and 'Decide and act' wording; the duties stay, with the SMEs. Owner 2026-12-05, answering X: 'the important thing is that a none SME i.e. you does NOT decide'.
+  **Shared SME knowledge (P-35, owner 2026-12-05):** home is `C:\Users\eahin\OneDrive\ClaudeCode\_shared\sme-knowledge`, a git clone of <https://github.com/Red7Al/sme-knowledge> used only for source control ("forget about C:\Claude\sme-knowledge"). Before domain work (SQL Server, UI/UX, security, testing, Purview) read the relevant `areas\<area>\INDEX.md`, load only the files it lists, and say which were used, or "no relevant entry", or "index not read". This project's CLAUDE.md overrides the shared knowledge. State 2026-12-05 (MEASURED: `git log`, `ls`): one commit (README only), no `areas`, so the answer is "index not read". The AI-DBA-SQL CLAUDE.md is NOT decided. Owner 2026-12-05: the skills files of the AI-DBA-SQL project "must be left alone for now" (the other project manages them).
+  **Push tested work (owner 2026-12-05):** "do not leave tested code outside a git push". A commit that has the test-specialist's SHIP is pushed; deploy is a separate, gated step.
   **Rule 3: Final output.** Before final recommendations: gather findings from all relevant SMEs; identify conflicts between
-  them; resolve trade-offs explicitly; present ONE consolidated recommendation. **Final structure (owner 2026-11-15), used for every consolidated review:** "SME Review Summary" -- for each of Software Architect,
+  them; resolve trade-offs explicitly; present ONE consolidated recommendation. The project-manager does this, with the SMEs; Claude relays it (Rule 2a). **Final structure (owner 2026-11-15), used for every consolidated review:** "SME Review Summary" -- for each of Software Architect,
   Data Quality, Test Specialist, UI, UX, Security, Reliability and SQL Server SME: Findings, Risks, Recommendations; then Cross-SME
-  Conflicts; Final Consolidated Recommendation; Assumptions Made; Confidence Level. An SME that does not apply says so and why.
+  Conflicts; Final Consolidated Recommendation; Assumptions Made; Confidence Level. An SME that does not apply says so and why. Relay rule: Rule 2a (P-34).
   **Owner 2026-11-29:** the project-manager may mark a panel SME that does not apply as "does not apply, because ..." without
   launching it.
 - **Owner 2026-12-02: "NEVER GUESS!!!" (P-22).** Never answer from a search fragment or one tool's output: read the source, check the apparatus with a second method, and mark anything not so checked UNVERIFIED.
@@ -77,7 +80,7 @@ speaking.** Every one had a single cheap command that would have prevented it.
 - **Missing information is a stop, not a guess -- owner 2026-11-13.** When information the task needs is missing and
   cannot be measured: **Stop. List the missing information. Ask for clarification. Do not generate code until
   clarification is received.** This applies to facts only the owner holds; engineering decisions you can prove on data
-  stay yours ("decide and act", below). If it is measurable, measure it; if it is not, do not assume it.
+  belong to the responsible SME (Rule 2; "decide and act", below). If it is measurable, measure it; if it is not, do not assume it.
 - **State confidence before every change -- owner 2026-11-13.** Before every change, output **Confidence: High /
   Medium / Low**. If it is below High: explain why, ask questions, and make no code changes. High means the change is
   proven on real data and its tests fail on the old code; anything resting on an unmeasured fact is not High.
@@ -94,13 +97,13 @@ speaking.** Every one had a single cheap command that would have prevented it.
   stash actually happened; the probe's conditions match production.
 - **A correction needs the same proof as the claim it corrects.**
 - **When evidence contradicts the owner's premise, stop and say so.** Do not act and footnote it.
-- **Brevity.** The answer and the one number behind it. No menus of options — one recommendation.
-- **Own the work.** Options and a recommendation come from you. "I can't" needs evidence: check `~/.ssh`,
+- **Brevity.** The answer and the one number behind it. No menus of options — one recommendation (the SME's).
+- **Own the work.** Options and a recommendation come from the responsible SME (Rule 2a). "I can't" needs evidence: check `~/.ssh`,
   `gh`, `.ionos.env`, the cron-job.org API before handing anything back. The owner deploys nothing.
 - **Decide and act; do not ask him again and again -- owner 2026-10-31: "You must have the time, resource and skill
   to make fully competent decisions without asking me over and again in emails. Why have a dog and bark myself?"**
-  Make the engineering decision, prove it on real data, ship it, and tell him once with the result. Do not add
-  emails to his inbox to check your work -- outcome checks report to the agent, who fixes what they find.
+  The responsible SME makes the engineering decision (delegation, Rule 2); Claude acts on it, proves it on real data, ships it, and tells him once with the result. Do not add
+  emails to his inbox to check your work -- outcome checks report to the responsible SME, which decides the fix; Claude acts on it.
 - **Subject-matter experts (SMEs) are engaged, not improvised -- owner 2026-11-14** ("make sure we have a software architect
   to help with group decisions"; "we should have UI, UX, testing and architect SME for the technology and quantitative
   developer SME for the business side of the trading"). Definitions are in `.claude/agents/`: `architect` (every
@@ -110,7 +113,7 @@ speaking.** Every one had a single cheap command that would have prevented it.
   **Owner 2026-11-21 ("2 - that i sfine")** added `ig-integration` (what IG actually lists: for each scanned instrument, its verified epic, unit and tradability, or dated no-listing evidence; read-only on IG) and `instrument-master` (the instrument lifecycle: gates every universe addition and epic-row removal, owns the no-epic backlog and the same-day market-cap and sector backfills), and gave `project-manager` the duty of rule traceability.
   Give the SME the code to read and the question, and act on its single recommendation. SMEs advise and review; the author
   builds; none of them replaces proof (MEASURED/DERIVED/unproven) or the owner's decisions.
-- **Commit anything successfully tested.** Do not leave verified work waiting to be offered.
+- **Commit anything successfully tested, on the test-specialist's SHIP.** Do not leave verified work waiting to be offered.
 - **If a change moves a number he reads, measure old vs new and tell him BEFORE shipping.**
 - **Record his decisions in the repository the moment he makes them — unprompted** (owner, 2026-10-21).
   An architectural or standing rule goes into `CLAUDE.md`; what was decided and its state into
@@ -248,8 +251,8 @@ workflow file changes, put today's date in its `name:`.
 
 - **Never delete a ChangeRequests file -- owner 2026-11-01: "do not delete the files !!"** A consolidated
   register (`20261101.txt`, every open item copied verbatim) does not make the earlier files disposable.
-- **Owner 2026-11-02: the 155 items carried into `20261101.txt` wait for his review; anything the agent ADDS
-  to the file after that is a new item the agent manages without his review** ("If you add anything to the
+- **Owner 2026-11-02: the 155 items carried into `20261101.txt` wait for his review; new items added to the file
+  after that are written by the project-manager (owner 2026-12-01) and managed by the project-manager without his review** ("If you add anything to the
   change request file - that can be managed by you without review from me as it is a new item").
   **Owner 2026-11-06: "wait 48 more hours for the review"** -- those items stay untouched until at least Sun
   2026-11-08 20:07 UK.
@@ -310,7 +313,7 @@ workflow file changes, put today's date in its `name:`.
   additions pass the `instrument-master` gates and same-day backfills. But no non-member stand-in is added where IG does not list a FTSE 100/250 member; the index stays short on tradable names (owner 2026-11-30).
 - **Market membership:** a share in two indices shows in both, its membership held once in one single place; overall totals count it once (owner 2026-11-30). A shared share is traded if any of its markets is on, in either direction (owner 2026-11-30). Not built.
 - FTSE 350 is not a separate market: it is the FTSE 100 and FTSE 250 together, derived, not stored separately (owner 2026-11-30).
-- **Quality first (owner 2026-11-30):** build three safeguards first, ahead of other work: (1) SME work cannot reach IG or the real database (BUILT 2026-12-05, awaiting test-specialist SHIP and release: `db_pool.live_access` refuses everything (database, IG, Storage, every email) unless Actions, the website, `HVF_LIVE=1`, or `HVF_LIVE=read` for reads only; it also refuses, naming the key, when `.env` sets any of the four process-mode switches; `docs/OPS_RUNBOOK.md` Live access); (2) live_state tests run only when explicitly enabled; (3) the identity audit must flag seeded known-wrong rows and print rows checked of the total. (2) and (3) not yet built.
+- **Quality first (owner 2026-11-30):** build three safeguards first, ahead of other work: (1) SME work cannot reach IG or the real database (BUILT 2026-12-05; opus test-specialist SHIP recorded in the 7e25bcd commit message (clean suite 2956 passed, 39/39 mutants); committed 7e25bcd and pushed with 8218c07, whose push CI (tests and secret scan) was green (7e25bcd has no run of its own); NOT deployed (UNVERIFIED without live access; no deploy is recorded in STATUS or ChangeRequests): release is gated on the IONOS `.env` switch-name check, parked by the owner because the IONOS ssh key is unset: `db_pool.live_access` refuses everything (database, IG, Storage, every email) unless Actions, the website, `HVF_LIVE=1`, or `HVF_LIVE=read` for reads only; it also refuses, naming the key, when `.env` sets any of the four process-mode switches; `docs/OPS_RUNBOOK.md` Live access); (2) live_state tests run only when explicitly enabled; (3) the identity audit must flag seeded known-wrong rows and print rows checked of the total. (2) and (3) not yet built.
 - **Per-user markets (owner 2026-12-02).** DECIDED, NOT BUILT (tracked `ChangeRequests/20261201.txt` P-21; build starts only after the owner sees the per-user migration table).
   (1) A market trades for a user only if BOTH that user's setting and the system setting allow it. The system setting is the gate; a user's choice can only narrow it. Owner verbatim: "different users will have different markets they can trade - they can only be traded if the system settings allow them to be traded" and "The users settings are a subset of the system settings".
   (2) Users OPT IN (`markets_on`); a new user starts with none; one list controls both what the user sees and what they trade (Q6 B, Q12 A).
@@ -336,10 +339,10 @@ workflow file changes, put today's date in its `name:`.
 - **AUS Open, UK Open and US Open stay DISABLED on cron-job.org — owner decision, settled 2026-10-08.**
   Last runs 2026-08-06. Do not re-enable them, do not "fix" anything that reports them missing, and do not
   raise them again. Session Watchdog skips any session whose cron-job.org job is disabled.
-- **The agent resolves data-quality findings; they do not go to the owner -- owner 2026-11-06** ("I am still getting
+- **Data-quality findings are resolved by the data-quality SME (with instrument-master for `epic_lookup` rows); they do not go to the owner -- owner 2026-11-06** ("I am still getting
   email each night about 100's of instruments - please resolve them yourself - I do not plan to pick these up"). The
   Data Quality Audit emails only a wrong-instrument finding on a live order or position; the rest stay in
-  `data_quality_log` and the run log for the agent. His "resolve them yourself" is also the approval to change those
+  `data_quality_log` and the run log for the data-quality SME. His "resolve them yourself" is also the approval to change those
   `epic_lookup` rows, removed rows kept in `epic_lookup_removed`.
 - **An alert is tested on whether it is true, not whether it was sent -- owner 2026-11-06** ("insufficient testing that
   hit me with conerning alerts - testing must improve !!"). Before any alert reaches the owner, run it on real data,
