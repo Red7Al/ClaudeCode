@@ -332,12 +332,46 @@ class LiveAccessRefused(RuntimeError):
     """This process may not act on live data."""
 
 
-def live_access(what: str) -> None:
-    """Return if this process may do `what` on live data, else raise LiveAccessRefused naming why."""
-    if _is_batch_job() or os.environ.get("HVF_WEB_TIER") == "1" or os.environ.get("HVF_LIVE") == "1":
+def _dotenv_switches(what: str) -> list:
+    """The process-mode switches the .env found from this file's folder sets, as written there. Every module that loads
+    .env uses load_dotenv(override=True) (no path), which finds the same file (test_live_access ratchet). An unreadable
+    .env (not UTF-8, no permission) raises LiveAccessRefused naming the cause: it cannot be shown to be free of switches."""
+    import dotenv
+    from app_secrets import is_process_switch      # lazy: app_secrets is not needed by the other db_pool callers
+    path = dotenv.find_dotenv()
+    try:
+        keys = list(dotenv.dotenv_values(path))
+    except (OSError, UnicodeDecodeError) as e:
+        raise LiveAccessRefused(f"{what} refused: .env ({path}) cannot be read ({type(e).__name__}: {e}), so it cannot be "
+                                "shown to set no process-mode switch; fix or remove the file.") from e
+    return [k for k in keys if is_process_switch(k)]
+
+
+def live_access(what: str, write: bool = True) -> None:
+    """Return if this process may do `what` on live data, else raise LiveAccessRefused naming why.
+    GitHub Actions, the website and HVF_LIVE=1 may do anything; HVF_LIVE=read only what has write=False (reads, an IG
+    login); nothing set refuses everything (owner 2026-12-05, P-24 safeguard 1); any other HVF_LIVE value is refused.
+    A .env that sets one of those process-mode switches (app_secrets.NEVER_FROM_STORE, any letter case) is refused first,
+    whatever the environment says: load_dotenv would hand every later run a standing HVF_LIVE=1. A .env that cannot be
+    read is refused too, naming why. Read each call, never cached (about 11 ms with a 60-line .env)."""
+    in_dotenv = _dotenv_switches(what)
+    if in_dotenv:
+        raise LiveAccessRefused(f"{what} refused: .env sets {', '.join(in_dotenv)}; process-mode switches may only come "
+                                "from the command line (docs/OPS_RUNBOOK.md, Live access).")
+    if _is_batch_job() or os.environ.get("HVF_WEB_TIER") == "1":
         return
-    raise LiveAccessRefused(f"{what} refused: not GitHub Actions, not the website, and HVF_LIVE is not 1. "
-                            "For a deliberate operator run set HVF_LIVE=1 (docs/OPS_RUNBOOK.md, Live access).")
+    mode = os.environ.get("HVF_LIVE")
+    if mode == "1" or (mode == "read" and not write):
+        return
+    if mode == "read":
+        raise LiveAccessRefused(f"{what} refused: HVF_LIVE=read allows reads only; nothing was sent. "
+                                "HVF_LIVE=1 is needed to write (docs/OPS_RUNBOOK.md, Live access).")
+    if mode:
+        raise LiveAccessRefused(f"{what} refused: HVF_LIVE='{mode}' is not 1 or read.")
+    raise LiveAccessRefused(f"{what} refused: not GitHub Actions, not the website, and HVF_LIVE is not set -- this "
+                            "process may not reach the live database or IG. For a deliberate read-only run set "
+                            "HVF_LIVE=read for that one command; to write or place orders HVF_LIVE=1 "
+                            "(docs/OPS_RUNBOOK.md, Live access).")
 
 
 def _read_only_unless_live(conn):
@@ -387,6 +421,7 @@ class DatabaseUnavailable(ConnectionError):
 def _connect(timeout: int = 15, attempts: int = 3):
     """One real connection, with the retry/backoff this module has always applied."""
     global _down_until
+    live_access("database read", write=False)     # a refusal is not an outage: it must not start the back-off below
     web_tier = not _is_batch_job()
     if web_tier and time.monotonic() < _down_until:
         raise DatabaseUnavailable(f"Supabase unreachable; not retrying for "

@@ -193,5 +193,5 @@ def main():
 
 if __name__ == "__main__":
     from dotenv import load_dotenv
-    load_dotenv(".env")
+    load_dotenv(override=True)
     sys.exit(main())

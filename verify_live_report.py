@@ -51,7 +51,7 @@ def main() -> int:
     print(f"live build {live_fp} == checkout {head[:7]}")
 
     from dotenv import load_dotenv
-    load_dotenv(".env")
+    load_dotenv(override=True)
     key = os.environ.get("REPORT_CHECK_KEY", "")
     if not key:
         print("REFUSED: REPORT_CHECK_KEY is not in .env")

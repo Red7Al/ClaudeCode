@@ -491,7 +491,7 @@ class IGSession:
         """Authenticate with IG and store session tokens. While IG is refusing this account's login, every job is
         held to one test login per LOGIN_PROBE_INTERVAL_S (see "Login pause" above); any other call raises IGLoginBlocked
         without contacting IG. A process that may not act on live data raises db_pool.LiveAccessRefused first."""
-        _db_pool.live_access("IG login")
+        _db_pool.live_access("IG login", write=False)
         acct = self._account_id
         block = _read_block(acct)
         if block and _now() - float(block.get("last_try") or 0) < LOGIN_PROBE_INTERVAL_S:
@@ -561,6 +561,7 @@ class IGSession:
 
     def post(self, path: str, body: dict, version: str = "1") -> dict:
         """Authenticated POST request to the IG API."""
+        _db_pool.live_access("IG order write")
         self.ensure_authenticated()
         resp = requests.post(
             f"{IG_BASE_URL}{path}",
@@ -578,6 +579,7 @@ class IGSession:
         Authenticated DELETE request to the IG API.
         IG does not support HTTP DELETE directly — uses POST with _method header.
         """
+        _db_pool.live_access("IG order write")
         self.ensure_authenticated()
         h = self._headers(version)
         h["_method"] = "DELETE"
@@ -589,6 +591,15 @@ class IGSession:
         )
         resp.raise_for_status()
         return resp.json()
+
+    # ------------------------------------------------------------------------------------------------------------------
+
+    def put(self, path: str, body: dict, version: str = "1"):
+        """Authenticated PUT to the IG API (amend a working order or a position). Returns the response; the caller
+        decides what a status means. Gated like post/delete: HVF_LIVE=read cannot send it."""
+        _db_pool.live_access("IG order write")
+        self.ensure_authenticated()
+        return requests.put(f"{IG_BASE_URL}{path}", headers=self._headers(version), json=body, timeout=15)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -3810,9 +3821,7 @@ def update_working_order(deal_id: str, ticker: str, direction: str,
         if good_till:
             body["goodTillDate"] = _good_till_str(good_till)
 
-        session.ensure_authenticated()
-        resp = requests.put(f"{IG_BASE_URL}/workingorders/otc/{deal_id}",
-                            headers=session._headers("2"), json=body, timeout=15)
+        resp = session.put(f"/workingorders/otc/{deal_id}", body, version="2")
         resp.raise_for_status()
         deal_ref = resp.json().get("dealReference")
         time.sleep(1)
@@ -4605,9 +4614,7 @@ def attach_trailing_stop(deal_id: str, trail_distance: float, increment: float |
         "guaranteedStop":        False,    # mutually exclusive with a trailing stop
     }
     try:
-        session.ensure_authenticated()
-        resp = requests.put(f"{IG_BASE_URL}/positions/otc/{deal_id}",
-                            headers=session._headers("2"), json=body, timeout=15)
+        resp = session.put(f"/positions/otc/{deal_id}", body, version="2")
         resp.raise_for_status()
         log.info(f"Trailing stop attached for {deal_id}: {trail_distance} pts (step {step})")
         return True
@@ -4632,13 +4639,7 @@ def update_stop(deal_id: str, new_stop_level: float) -> bool:
         "trailingStop": False,
     }
     try:
-        session.ensure_authenticated()   # refresh token before PUT — stop updates run outside health_check cadence
-        resp = requests.put(
-            f"{IG_BASE_URL}/positions/otc/{deal_id}",
-            headers=session._headers("2"),
-            json=body,
-            timeout=15
-        )
+        resp = session.put(f"/positions/otc/{deal_id}", body, version="2")   # authenticates first (stop updates run outside the health_check cadence)
         resp.raise_for_status()
         log.info(f"Stop updated for {deal_id} → new stop level: {new_stop_level}")
         return True

@@ -1236,6 +1236,9 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     if not (os.environ.get("RESEND_API_KEY")
             or (os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"))):
         return False
+    import trade_email
+    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection
+        return False
     import hashlib
     import json
     import config_store

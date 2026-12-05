@@ -10,35 +10,53 @@ Companion docs: `IONOS_DEPLOYMENT.md` (deployment detail), `docs/METHOD.md` (the
 
 ## Live access (who may log in to IG or write to the database)
 
-`db_pool.live_access` allows it only when one of these is set:
+`db_pool.live_access(what, write=True)` decides. **A process with nothing set reaches nothing (owner-approved
+2026-12-05, P-24 safeguard 1):** no database connection is opened, no IG login is sent, no Supabase Storage call is made
+and no email is sent.
 
-| Where | Why it is allowed |
-|---|---|
-| GitHub Actions (every workflow: scans, Order Bridge, schema, backfills, `trading-query.yml`) | `GITHUB_ACTIONS=true`, set by the runner |
-| The website on IONOS | `HVF_WEB_TIER=1`, set by `cgi-bin/app.py` |
-| A deliberate operator run from a shell | `HVF_LIVE=1`, set for that one command |
+| Where | Setting | Allowed |
+|---|---|---|
+| GitHub Actions (every workflow: scans, Order Bridge, schema, backfills, `trading-query.yml`) | `GITHUB_ACTIONS=true`, set by the runner | everything |
+| The website on IONOS | `HVF_WEB_TIER=1`, set by `cgi-bin/app.py` | everything |
+| A deliberate operator write or order run from a shell | `HVF_LIVE=1`, for that one command | everything |
+| A deliberate read-only run from a shell | `HVF_LIVE=read`, for that one command | database reads (the session is set read-only), the IG login (`/session`), Supabase Storage GET |
+| A developer or agent shell with nothing set | none | nothing: `LiveAccessRefused` before anything is sent |
 
-Anywhere else an IG login is refused before anything is sent (`LiveAccessRefused`), and every database session is
-read-only, so a write fails with Postgres's "cannot execute ... in a read-only transaction". Reads still work.
+Under `HVF_LIVE=read` every IG order write (`IGSession.post`, `delete`, `put`), every Storage write and every email
+(`send_simple_email`, `send_trade_email` and the website's Gmail fallback, all through `trade_email.email_allowed`)
+is refused, and a database write fails with Postgres's "cannot execute ... in a read-only transaction". Any other
+`HVF_LIVE` value (`true`, `yes`, `0`) is refused and the message names the value. `app_secrets.load_secrets_into_env`
+never copies `GITHUB_ACTIONS`, `HVF_WEB_TIER`, `HVF_LIVE` or `HVF_LIVE_STATE_TESTS` from the store into the environment
+(each skipped key is logged by name).
 
-Prefix the command, for that run only. **Never put `HVF_LIVE` in `.env`** and never export it in a shell profile.
+Prefix the command, for that run only. **Never put `HVF_LIVE` in `.env`** and never export it in a shell profile. This is enforced: `live_access` first reads
+`.env` (`dotenv.find_dotenv()`, on every call) and refuses, naming the key, if it sets any of `GITHUB_ACTIONS`, `HVF_WEB_TIER`,
+`HVF_LIVE` or `HVF_LIVE_STATE_TESTS` (`app_secrets.NEVER_FROM_STORE`). The match ignores letter case (on Windows `hvf_live=1` sets `HVF_LIVE`; `app_secrets.is_process_switch`), and a `.env` that cannot be
+read (not UTF-8, no permission) is refused, naming the cause: it cannot be shown to set no switch. The file read is the one in
+`db_pool.py`'s folder, which is the one every `load_dotenv(override=True)` loads (`test_live_access` ratchet: no `load_dotenv` takes a path).
+The check costs about 11 ms a call with a 60-line `.env` (the real one has about 20 lines; test-specialist measurement 2026-12-05).
+Before releasing, read the IONOS `.env` over ssh
+(read-only grep for those four names, any case): if it sets `HVF_WEB_TIER` the refusal would stop every website database read.
+UNVERIFIED until the operator reports.
 
 ```bash
-HVF_LIVE=1 ./.venv/Scripts/python.exe run_schema.py
+HVF_LIVE=1 ./.venv/Scripts/python.exe run_schema.py          # writes or orders
+HVF_LIVE=read ./.venv/Scripts/python.exe get_epic_old_new.py # reads only
 ```
 
-By hand this is needed for anything that writes or logs in to IG: `run_schema.py`, `run_price_history_prune.py`,
+By hand `HVF_LIVE=1` is needed for anything that writes or places orders, and `HVF_LIVE=read` (or 1) for anything that only reads the database, logs in to IG or reads Storage: `run_schema.py`, `run_price_history_prune.py`,
 `migrate_runtime_state_to_supabase.py --apply`, `migrate_secrets_to_supabase.py`, `mcap_backfill.py`,
 `price_audit.py`, `run_data_quality_audit.py` (and `--lookup-epic` / `--verify-epic`), the `scripts/repair_*.py`
 repairs, any report or job run locally, and a local web server (`hvf_web/run.bat`) that saves settings or places orders.
 Some reads run schema DDL first
 (`instrument_metrics.ensure_schema` outside the website), so they fail the same way and need `HVF_LIVE=1`.
-`./deploy_ionos.sh` needs nothing (it opens no database or IG session). `verify_live_report.py` needs nothing for the
-Scanner Report; a tab that logs in to IG shows the refusal. SQL typed into the Supabase editor (the order-hold blocks
-below) does not pass through this gate, nor do Supabase Storage calls or email.
+`./deploy_ionos.sh` needs nothing (it opens no database or IG session). `verify_live_report.py` needs `HVF_LIVE=read`
+(it reads the live payload; a tab that logs in to IG shows the refusal) -- UNPROVEN until the test-specialist runs it once
+with nothing set and once with `read`. SQL typed into the Supabase editor (the order-hold blocks
+below) does not pass through this gate.
 
-`live_state` tests are skipped unless `HVF_LIVE_STATE_TESTS=1`; even then they get a read-only database and no IG login
-unless `HVF_LIVE=1` is also set.
+`live_state` tests are skipped unless `HVF_LIVE_STATE_TESTS=1`; even then they reach nothing unless `HVF_LIVE=read` or
+`HVF_LIVE=1` is also set.
 
 ---
 
@@ -438,7 +456,9 @@ does not move. Reclaiming needs `VACUUM FULL`, which takes an ACCESS EXCLUSIVE l
 
 ## 8. Email
 
-`send_simple_email` / `send_trade_email` try Resend (HTTP), then fall back to Yahoo SMTP.
+`send_simple_email` / `send_trade_email` try Resend (HTTP), then fall back to Yahoo SMTP. Both first ask
+`trade_email.email_allowed` (`db_pool.live_access("email")`): a developer shell with nothing set, or `HVF_LIVE=read`, sends
+nothing and the log says `email not sent -- ... : <subject>`.
 
 **GitHub runners block outbound SMTP**, so on a runner Resend must work — the fallback cannot rescue it.
 Resend only sends FROM a **verified domain**. `config.EMAIL_FROM` is a yahoo.co.uk address, which Resend

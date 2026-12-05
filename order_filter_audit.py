@@ -449,7 +449,7 @@ def audit(user, tickers=None, record_for=None, allows=None, limits=None, at_trig
 if __name__ == "__main__":
     import json
     from dotenv import load_dotenv
-    load_dotenv(".env")
+    load_dotenv(override=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     from hvf_web import server
     import sys

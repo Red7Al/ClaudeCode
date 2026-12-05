@@ -65,7 +65,7 @@ def _tests_pass_the_live_access_gate(request, monkeypatch):
         except Exception:
             db_pool = None
         if db_pool is not None:
-            monkeypatch.setattr(db_pool, "live_access", lambda what: None, raising=False)
+            monkeypatch.setattr(db_pool, "live_access", lambda what, write=True: None, raising=False)
     yield
 
 

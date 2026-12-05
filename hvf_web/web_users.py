@@ -544,6 +544,9 @@ def _send_pwd_change_email(name: str, email: str):
         log.warning(f"send_simple_email failed for {name}: {e}")
     # Local fallback: the _TVW_EMAIL Gmail creds present on this machine (Actions uses Resend/Yahoo).
     try:
+        import trade_email
+        if not trade_email.email_allowed(subject):      # P-24: the same gate as every other email
+            return
         import smtplib
         from email.message import EmailMessage
         user = os.environ.get("_TVW_EMAIL_USERNAME", "").strip()
@@ -576,6 +579,9 @@ def _send_reset_code_email(name: str, email: str, code: str) -> bool:
     except Exception as e:
         log.warning(f"reset-code email via provider failed: {e}")
     try:    # local Gmail fallback (same as the change-notification email)
+        import trade_email
+        if not trade_email.email_allowed(subject):      # P-24: the same gate as every other email
+            return False
         import smtplib
         from email.message import EmailMessage
         user = os.environ.get("_TVW_EMAIL_USERNAME", "").strip()

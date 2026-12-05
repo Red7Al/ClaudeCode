@@ -25,6 +25,17 @@ import time
 
 log = logging.getLogger("app_secrets")
 
+# Process-mode switches that decide who may reach live data (db_pool.live_access) or run live tests. A stored value must
+# never turn one on: the store holds secrets, not permissions (owner 2026-12-05, P-24 safeguard 1).
+NEVER_FROM_STORE = ("GITHUB_ACTIONS", "HVF_WEB_TIER", "HVF_LIVE", "HVF_LIVE_STATE_TESTS")
+
+
+def is_process_switch(name: str) -> bool:
+    """True if `name` is one of NEVER_FROM_STORE in any letter case: on Windows os.environ ignores case, so a stored or
+    .env key `hvf_live` sets HVF_LIVE there (test-specialist re-review 2026-12-05). The one place that compares."""
+    return name.strip().upper() in NEVER_FROM_STORE
+
+
 _CACHE = {"ts": 0.0, "map": None}   # decrypted {key: value}
 _TTL = 300                          # seconds
 
@@ -145,6 +156,9 @@ def load_secrets_into_env(override: bool = False) -> int:
     n = 0
     try:
         for k, v in _load_all().items():
+            if is_process_switch(k):
+                log.warning(f"app_secrets: not copying {k} from the store into the environment (process-mode switch)")
+                continue
             if override or os.environ.get(k) in (None, ""):
                 os.environ[k] = v
                 n += 1

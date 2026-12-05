@@ -83,7 +83,7 @@ json.dump(result, open(out, "w", encoding="utf-8"))
 
 
 def read_rows(path: Path) -> None:
-    import db_pool          # read-only: a local shell cannot write (db_pool LiveAccessRefused)
+    import db_pool          # read-only: needs HVF_LIVE=read (db_pool.live_access); nothing set is refused, and a read-mode session cannot write
     db = db_pool.get_db()
     try:
         live = db.run("select ticker, epic, description, order_hold from epic_lookup")

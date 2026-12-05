@@ -21,6 +21,10 @@
 # break trade placement. All work is wrapped; failures are logged (and the caller
 # is unaffected).
 #
+# LIVE ACCESS (owner 2026-12-05, P-24 safeguard 1): every email is a write to the outside world, so
+# send_simple_email and send_trade_email ask email_allowed() first and send nothing when db_pool.live_access refuses
+# (a developer shell with nothing set, or HVF_LIVE=read). The website's Gmail fallback in hvf_web/web_users.py asks too.
+#
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
 # 1.12.0  2026-06-26  Alex Hind   (user 2026-06-26, backlog E) Add send_simple_email(subject, text, html) — a lightweight
@@ -627,13 +631,28 @@ def _send_via_yahoo(subject, text, html, charts, rcpts) -> bool:
     return True
 
 
+def email_allowed(subject: str) -> bool:
+    """True if this process may send an email now. db_pool.live_access decides (called through the module so a test stub
+    applies); a refusal is logged with its cause and False is returned. Never raises. Every email path asks this first."""
+    import db_pool
+    try:
+        db_pool.live_access("email", write=True)
+    except db_pool.LiveAccessRefused as refused:
+        log.warning(f"email not sent -- {refused}: {subject}")
+        return False
+    return True
+
+
 def send_simple_email(subject: str, text: str, html: str = None,
                       recipients=None) -> bool:
     """Lightweight email (no investment-case template / charts), reusing the SAME
     Resend-then-Yahoo provider selection as send_trade_email. For ad-hoc alerts
     such as the bounce-alert URGENT mail (backlog E). FAIL-SAFE: returns False and
-    logs on any problem; never raises into the caller."""
+    logs on any problem; never raises into the caller. Sends nothing, and says why, when email_allowed() refuses
+    (db_pool.live_access: nothing set, or HVF_LIVE=read)."""
     try:
+        if not email_allowed(subject):
+            return False
         try:
             from config import EMAIL_RECIPIENTS
         except Exception:
@@ -666,7 +685,8 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
     Email the investment case + charts for a newly opened trade (or, with
     event="Working order placed", for a pending HVF entry order). Prefers the Resend
     HTTP API (RESEND_API_KEY); falls back to Yahoo SMTP. FAIL-SAFE: returns False and
-    logs on any problem; never raises into the trade-placement path.
+    logs on any problem; never raises into the trade-placement path. Sends nothing, and says why, when
+    email_allowed() refuses (db_pool.live_access: nothing set, or HVF_LIVE=read).
     """
     try:
         try:
@@ -680,6 +700,8 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
         ref = deal_ref or trade.get("deal_id", "") or trade.get("deal_ref", "")
         ref_suffix = f" [{ref}]" if ref else ""
         subject = f"{event}: {ticker} {direction} @ {trade.get('level', '?')}{ref_suffix}"
+        if not email_allowed(subject):      # first thing after the subject exists: no charts are built for a refused send
+            return False
         # THE WEBSITE ("Create an order") sends the levels only (2026-10-21). The investment case imports
         # price_action and signals, and the charts matplotlib/pandas/yfinance -- all numpy, which is fatal on
         # the IONOS host. Building them there would hang the request AFTER IG had accepted the order, so the

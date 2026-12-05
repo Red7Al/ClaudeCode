@@ -207,6 +207,8 @@ def _decompress(data: bytes) -> bytes:
 
 
 def _request(method: str, url: str, **kwargs):
+    import db_pool       # here, not at the top: db_pool's import loads .env, and this module is imported by the website
+    db_pool.live_access(f"Supabase Storage {method}", write=method.upper() != "GET")
     response = requests.request(method, url, timeout=kwargs.pop("timeout", 60), **kwargs)
     return response
 
