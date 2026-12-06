@@ -1,4 +1,4 @@
-name: Order Bridge (snapshot -> IG working orders, 2026-10-31)
+name: Order Bridge (snapshot -> IG working orders, 2026-12-06)
 
 # Database -> IG working-order bridge (hvf_web/order_bridge.py) for the FULL scanned universe.
 #
@@ -105,23 +105,18 @@ jobs:
             echo "no evening summary on IONOS - the bridge reads the database"; exit 0; }
           python -c "import json; s=json.load(open('hvf_web/report_summary.json', encoding='utf-8')); n=json.load(open('hvf_web/snapshot.json', encoding='utf-8')); print('summary', s.get('generated_utc'), '| snapshot', n.get('generated_utc'), '| in use:', s.get('generated_utc') == n.get('generated_utc'))"
 
-      # Clear dead working orders BEFORE the bridge builds its skip-list from them (2026-09-11).
+      # PAUSED 2026-12-06 (P-66): the sweep runs as a DRY RUN. It reads and logs; it writes nothing.
       #
-      # _already_working() skips any ticker holding a PENDING or WATCHING row, so a row that IG no longer
-      # has silently keeps the bridge off that instrument -- no log line, no record. Measured 2026-09-03:
-      # the skip-list held 95 tickers while IG held SIX working orders, and six of that day's 29 candidates
-      # were skipped because of orders that did not exist. That is lost trading, not a reporting fault.
+      # IG showed 35 filled orders recorded as EXPIRED. The sweep calls a row DEAD when IG holds neither
+      # the order nor a matching OPEN position, which is also what a fill that has already closed looks
+      # like. Do not add the write flag back until working_order_state requires IG history before DEAD.
       #
-      # It runs HERE rather than on its own schedule so it cannot drift from the thing that needs it: the
-      # skip-list is rebuilt on the next line, from the table this just corrected.
+      # THE COST. _already_working() skips any ticker holding a PENDING or WATCHING row, so a row that is
+      # really dead now stays on the skip-list and the bridge places nothing on that instrument. That is
+      # lost trading, never an extra order. The log below names the rows it would have expired.
       #
-      # Only rows working_order_state calls DEAD are touched -- gone from IG, matching no open position,
-      # and unable to come back. A fill and a live WATCHING row are both left alone; reading absence as
-      # death is what expired 12 fills and 19 live watching orders on 2026-09-04.
-      #
-      # continue-on-error: a sweep failure must not stop the bridge. The consequence is the stale skip-list
-      # we already had, which fails safe -- the bridge places fewer orders, never wrong ones.
-      - name: Clear dead working orders so the skip-list is real
+      # continue-on-error: a sweep failure must not stop the bridge.
+      - name: List dead working orders (dry run, writes nothing - P-66)
         continue-on-error: true
         env:
           IG_API_KEY:           ${{ secrets.IG_API_KEY }}
@@ -134,7 +129,7 @@ jobs:
           YAHOO_USER:           ${{ secrets.YAHOO_USER }}
           YAHOO_APP_PASSWORD:   ${{ secrets.YAHOO_APP_PASSWORD }}
           APP_SECRET_KEY:       ${{ secrets.APP_SECRET_KEY }}
-        run: python run_working_order_sweep.py --apply
+        run: python run_working_order_sweep.py
 
       - run: python -m hvf_web.order_bridge
         env:

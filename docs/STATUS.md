@@ -7,6 +7,12 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0f. 2026-12-06 -- working-order sweep paused (P-66; built, not committed, not live)
+
+- The Order Bridge's sweep step now runs `run_working_order_sweep.py` without the write flag: it logs the rows it would expire and writes nothing. Reason: IG showed filled orders recorded as EXPIRED (ig-integration, as relayed: 35 EXPIRED, 3 CANCELLED); a fill already closed reads as DEAD. Guarded by `test_no_scheduled_sweep_writes_while_p66_is_open`.
+- While paused: a really dead PENDING/WATCHING row stays on the bridge skip-list; "Create an order" on that ticker is refused (same direction: skipped or the amend fails), and an opposite-direction signal places a new order leaving the old row (code read, not run). The State Audit will report such rows as "the sweep has not run". A hand run with `--apply` still writes.
+- Owed: the fix (DEAD needs IG history), then restore the write flag; correction of the wrong rows (rule 6).
+
 ## 0e. 2026-12-02 -- per-user markets decisions (decided, not built)
 
 - **Decisions (owner 2026-12-02), recorded in `CLAUDE.md` Constraints "Per-user markets":** a market trades for a user only if both the user's setting and the system setting allow it (user list is a subset of the system list); users opt in via `markets_on`, a new user starts with none, one list drives both view and trading; bridge READY pre-orders obey the user's markets; when the system switches a market off, existing working orders and open positions are not cancelled and the account holder is emailed once; a user's own opt-out sends no email. **DECIDED, NOT BUILT.** Plan: `ChangeRequests/20261201.txt` P-21; build starts only after the owner sees the per-user migration table.

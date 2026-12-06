@@ -487,7 +487,7 @@ def test_the_bridge_reads_the_sites_pair_and_the_other_reader_is_unchanged():
     for name in ("Fetch the latest Scanner snapshot", "Fetch the report summary"):
         assert by[name]["env"]["IONOS_SRC_DIR"] == "${{ secrets.IONOS_DIR }}/hvf_web", name
     assert "age > 36" in by["Fetch the latest Scanner snapshot"]["run"]
-    assert "2026-10-31" in wf["name"]
+    assert "2026-12-06" in wf["name"]
     # The site's pair is where the summary jobs install it.
     rs = open(".github/workflows/trading-report-summary.yml", encoding="utf-8").read()
     assert "${IONOS_DIR}/hvf_web/report_summary.json" in rs

@@ -146,15 +146,24 @@ def test_the_fill_reconcile_runs_before_the_closer_judges():
         "a position must be reconciled before it is judged, or its setup cannot be read"
 
 
-def test_the_sweep_runs_before_the_bridge_builds_its_skip_list():
-    """The sweep exists to keep _already_working() honest. Scheduled anywhere else it would drift from
-    the thing that needs it; unscheduled -- which it was until 2026-09-11 -- it does nothing at all."""
+def test_no_scheduled_sweep_writes_while_p66_is_open():
+    """PAUSE (2026-12-06, P-66). IG showed filled orders recorded as EXPIRED: a fill that had already closed
+    reads as DEAD. No workflow may run the sweep with the write flag until DEAD requires IG history. The
+    dry run stays in the Order Bridge, before the bridge, so the rows it would expire are still logged."""
     import pathlib
-    wf = pathlib.Path(".github/workflows/trading-order-bridge.yml").read_text(encoding="utf-8")
 
-    assert "run_working_order_sweep.py --apply" in wf, "the sweep is not scheduled anywhere"
-    assert wf.index("run_working_order_sweep.py") < wf.index("hvf_web.order_bridge"), \
-        "the skip-list is built from the table the sweep corrects, so the sweep must run first"
+    import yaml
+    runs = {}
+    for path in pathlib.Path(".github/workflows").glob("*.yml"):
+        for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+            runs.setdefault(path.name, []).extend(str(step.get("run") or "") for step in job.get("steps") or [])
+
+    sweeps = {name: [r.strip() for r in steps if "run_working_order_sweep" in r] for name, steps in runs.items()}
+    assert {name: cmds for name, cmds in sweeps.items() if cmds} == {
+        "trading-order-bridge.yml": ["python run_working_order_sweep.py"]}, "exactly one sweep, and a dry run"
+    bridge = runs["trading-order-bridge.yml"]
+    at = {key: next(i for i, r in enumerate(bridge) if key in r) for key in ("run_working_order_sweep", "hvf_web.order_bridge")}
+    assert at["run_working_order_sweep"] < at["hvf_web.order_bridge"]
 
 
 def test_both_consumers_ask_working_order_state_rather_than_deciding():
