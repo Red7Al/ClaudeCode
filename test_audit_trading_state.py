@@ -57,7 +57,7 @@ def test_a_dead_row_still_marked_pending_is_reported():
     found = ats.check_status_contradictions([_rec(ticker="DGE.L", good_till=None)],
                                             live_order_ids=(), positions=[])
 
-    assert len(found) == 1 and "sweep has not run" in found[0]
+    assert len(found) == 1 and "reconcile has not resolved it" in found[0]
 
 
 def test_a_healthy_book_reports_nothing():

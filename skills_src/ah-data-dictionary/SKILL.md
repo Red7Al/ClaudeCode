@@ -481,9 +481,9 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 ### `trade_log`  <span>(144 kB, ~42 rows)</span>
 
-**Holds** — Executed trades.
+**Holds** — Executed trades: one row per IG close.
 
-**Written by** — ig_shim.
+**Written by** — ig_shim._log_trade_close_to_db (the close paths and reconcile_fills). `close_deal_id` is IG's id for the close; NULL on rows written before 2026-12-06 or awaiting IG's figures.
 
 | column | type | null |
 |---|---|---|
@@ -504,6 +504,9 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 | `session` | text | yes |
 | `close_reason` | text | yes |
 | `signal_summary` | text | yes |
+| `deal_id` | text | yes |
+| `close_deal_id` | text | yes |
+| `repair_original` | text | yes |
 
 ### `positions`  <span>(144 kB, ~9 rows)</span>
 
@@ -794,7 +797,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Holds** — Daily profit and loss.
 
-**Written by** — The session summary job.
+**Written by** — ig_shim.rebuild_daily_pnl, from trade_log (UTC day). `total_pnl` is every closed trade, including hand-placed IG trades (session `IG_UNMATCHED`), so they count toward the daily loss limit; `trade_count`, `win_count` and `loss_count` leave them out (owner 2026-12-06).
 
 | column | type | null |
 |---|---|---|
@@ -806,6 +809,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 | `win_count` | integer | no |
 | `loss_count` | integer | no |
 | `daily_loss_hit` | boolean | yes |
+| `repair_original` | text | yes |
 
 ### `ig_validation_log`  <span>(48 kB, ~1 rows)</span>
 

@@ -67,8 +67,9 @@ def test_an_order_ig_still_holds_is_live():
     assert _state([_row()], ig_ids={"O-1"}, positions=[_pos()])[0][0] == wos.LIVE
 
 
-def test_an_order_gone_from_ig_with_no_position_is_dead():
-    assert _state([_row()], ig_ids=(), positions=[])[0][0] == wos.DEAD
+def test_an_order_gone_from_ig_with_no_position_and_no_history_is_unknown_never_dead():
+    """P-66: this was DEAD, and a fill that had already closed was written EXPIRED."""
+    assert _state([_row()], ig_ids=(), positions=[])[0][0] == wos.UNKNOWN
 
 
 def test_a_row_with_no_deal_id_is_never_dead_while_its_time_remains():
@@ -96,19 +97,19 @@ def test_two_rows_wanting_the_same_position_are_both_left_alone():
 def test_a_position_older_than_the_order_is_not_its_fill():
     st = _state([_row(placed="2026-09-03")], positions=[_pos(created="2026-08-06")])
 
-    assert st[0][0] == wos.DEAD
+    assert st[0][0] == wos.UNKNOWN
 
 
 def test_a_claimed_position_is_not_reused():
     st = _state([_row()], positions=[_pos(deal_id="P-1")], claimed={"P-1"})
 
-    assert st[0][0] == wos.DEAD
+    assert st[0][0] == wos.UNKNOWN
 
 
 def test_epic_direction_and_size_must_all_agree():
-    assert _state([_row()], positions=[_pos(epic="E2")])[0][0] == wos.DEAD
-    assert _state([_row()], positions=[_pos(direction="SELL")])[0][0] == wos.DEAD
-    assert _state([_row()], positions=[_pos(size=0.10)])[0][0] == wos.DEAD
+    assert _state([_row()], positions=[_pos(epic="E2")])[0][0] == wos.UNKNOWN
+    assert _state([_row()], positions=[_pos(direction="SELL")])[0][0] == wos.UNKNOWN
+    assert _state([_row()], positions=[_pos(size=0.10)])[0][0] == wos.UNKNOWN
 
 
 def test_a_fill_slightly_smaller_than_the_order_still_matches():
@@ -200,7 +201,7 @@ def test_the_result_is_aligned_with_the_input_order():
 
     st = _state(rows, ig_ids={"C"})
 
-    assert [s for s, _f in st] == [wos.DEAD, wos.WATCHING, wos.LIVE]
+    assert [s for s, _f in st] == [wos.UNKNOWN, wos.WATCHING, wos.LIVE]
 
 
 def test_duplicate_deal_ids_do_not_share_a_verdict():

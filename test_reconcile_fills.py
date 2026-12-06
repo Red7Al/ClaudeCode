@@ -111,25 +111,21 @@ def test_it_never_places_cancels_or_amends_anything_at_ig():
     tree = ast.parse(inspect.getsource(rf))
     called = {n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
               for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    for forbidden in ("place_working_order", "delete_working_order", "close_trade", "open_trade",
-                      "update_stop", "_promote_watching_order", "trade_opened", "send_trade_email"):
+    for forbidden in ("place_working_order", "delete_working_order", "update_working_order", "close_trade",
+                      "open_trade", "update_stop", "attach_trailing_stop", "_promote_watching_order", "post", "put",
+                      "delete", "trade_opened", "send_trade_email", "reconcile_working_orders"):
         assert forbidden not in called, f"{forbidden} must never be reachable from this job"
-    # The only IG calls permitted are the two reads. get_db is the database connection, not IG.
-    allowed = {"get_working_orders", "get_open_positions", "session_for", "acting_session", "get_db"}
+    # The only IG calls permitted are the four reads. get_db is the database connection, not IG.
+    allowed = {"get_working_orders", "get_open_positions", "get_activity", "get_transactions", "session_for",
+               "acting_session", "get_db"}
     assert {c for c in called if c.startswith("get_") or c.endswith("_order")} <= allowed
 
 
-def test_it_only_ever_moves_a_row_from_pending_to_filled():
-    """It must not mark anything CANCELLED or EXPIRED: clearing the phantom rows is a separate decision."""
-    src = inspect.getsource(rf)
+def test_a_status_is_changed_by_id_and_only_from_the_status_that_was_judged():
+    """deal_id is nullable and not unique to a row; the key is id, and the write is conditional."""
+    src = inspect.getsource(rf._set_status)
 
-    assert "'CANCELLED'" not in src and "'EXPIRED'" not in src
-    assert "status = 'PENDING'" in inspect.getsource(rf._mark_filled), \
-        "the update must be conditional on the row still being PENDING"
+    assert "where id = :v_id and status = :v_old and user_id = any(:own)" in src
 
 
-def test_a_dry_run_writes_nothing():
-    src = inspect.getsource(rf.run)
-
-    assert src.index("if not apply") < src.index("_mark_filled"), \
-        "the dry-run short-circuit must come before any write"
+# The effect of a dry run (nothing written, nothing emailed) is asserted in test_reconcile_history.py.

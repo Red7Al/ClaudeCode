@@ -954,6 +954,7 @@ def run_weekend_review():
     from config import CFTC_CODES
     from cot_analysis import refresh_all_cot
     from datetime import datetime, timedelta
+    from ig_shim import HAND_SESSION
 
     # Refresh COT
     log.info("Refreshing COT data...")
@@ -970,9 +971,11 @@ def run_weekend_review():
     # Weekly P&L
     conn = _pool_get_db()
     since = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    # The money is every trade; the count, win rate and best trade leave out hand-placed IG trades (owner 2026-12-06).
     rows  = conn.run(
-        f"select sum(pnl), count(*), sum(case when pnl>0 then 1 else 0 end) "
-        f"from trade_log where closed_at >= '{since}'"
+        f"select sum(pnl), count(*) filter (where session is distinct from :hand), "
+        f"count(*) filter (where pnl > 0 and session is distinct from :hand) "
+        f"from trade_log where closed_at >= '{since}'", hand=HAND_SESSION
     )
     total_pnl   = float(rows[0][0] or 0)
     trade_count = int(rows[0][1]   or 0)
@@ -981,7 +984,8 @@ def run_weekend_review():
 
     best_rows = conn.run(
         f"select ticker, direction, pnl from trade_log "
-        f"where closed_at >= '{since}' order by pnl desc limit 1"
+        f"where closed_at >= '{since}' and session is distinct from :hand order by pnl desc limit 1",
+        hand=HAND_SESSION
     )
     best_trade = (f"{best_rows[0][0]} {best_rows[0][1]} +£{best_rows[0][2]:.2f}"
                   if best_rows else "None")

@@ -102,9 +102,9 @@ def check_status_contradictions(recs, live_order_ids, positions):
         if state == wos.FILLED:
             out.append(f"{rec['ticker']} is still {rec['status']} but IG holds the position it became "
                        f"({fill.get('deal_id')}) — the fill reconcile has not run")
-        elif state == wos.DEAD:
+        elif state in (wos.DEAD, wos.UNKNOWN):
             out.append(f"{rec['ticker']} is still {rec['status']} but IG has neither the order nor a "
-                       f"matching position — the sweep has not run")
+                       f"matching position — the reconcile has not resolved it")
     return out
 
 

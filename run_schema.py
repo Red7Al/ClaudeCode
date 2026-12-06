@@ -338,6 +338,23 @@ MIGRATIONS = [
         "positions: add Let Winners Run account fingerprint",
         "ALTER TABLE positions ADD COLUMN IF NOT EXISTS lwr_account_fingerprint text"
     ),
+    # P-70 (2026-12-06): close logging safe to repeat, and originals kept by the history repair.
+    (
+        "trade_log: add IG position deal id",
+        "ALTER TABLE trade_log ADD COLUMN IF NOT EXISTS deal_id text"
+    ),
+    (
+        "trade_log: add IG close deal id",
+        "ALTER TABLE trade_log ADD COLUMN IF NOT EXISTS close_deal_id text"
+    ),
+    (
+        "trade_log: add repair_original",
+        "ALTER TABLE trade_log ADD COLUMN IF NOT EXISTS repair_original text"
+    ),
+    (
+        "daily_pnl: add repair_original",
+        "ALTER TABLE daily_pnl ADD COLUMN IF NOT EXISTS repair_original text"
+    ),
     (
         "working_orders: index on status",
         "CREATE INDEX IF NOT EXISTS idx_working_orders_status ON working_orders(status)"

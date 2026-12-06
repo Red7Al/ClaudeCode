@@ -1225,11 +1225,12 @@ _ALERTED_NO_DB = set()   # (bucket:day, subject hash) sent by THIS process while
 ALERT_EMAILS_PER_DAY = 10     # owner 2026-10-27: "140 is way too many" -- a hard ceiling across every job
 
 
-def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int = None) -> bool:
+def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int = None, recipients=None) -> bool:
     """Email a system alert (2026-10-27): Slack is not used (owner 2026-10-08), so alerts that only posted there reached
     nobody. The same alert is emailed once per UTC day and at most ALERT_EMAILS_PER_DAY alerts a day in all, counted in
     app_config (shared by every job, like the IG login pause). MEASURED 2026-10-27: no alert fired in 24 recent runs of
     Closing Window, Order Bridge, Session Close and State Audit; the ceiling is for a fault that repeats every run.
+    recipients: the account holder, for an IG account alert; else the global list.
     No sender configured: nothing is sent. The count cannot be recorded (database down): sent anyway, but only ONE email per
     running process in total (_ALERTED_NO_DB; owner 2026-11-15, option B). The shared daily ceiling cannot hold then, because
     every job is a fresh process: at most one email per job run (specialist: ~45 identical emails an hour at peak without it)."""
@@ -1265,7 +1266,7 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
         _ALERTED_NO_DB.add((key, sig))
         log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {subject}")
     from trade_email import send_simple_email
-    return send_simple_email(subject=subject, text=text)
+    return send_simple_email(subject=subject, text=text, **({"recipients": recipients} if recipients else {}))
 
 
 def alert_system_error(session: str, component: str, summary: str, detail: str = "", email: bool = True):

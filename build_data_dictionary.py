@@ -106,8 +106,13 @@ NOTES = {
                  "A missing rate must yield None, never 1.0: a silent 1.0 would report a foreign market "
                  "cap as though it were sterling."),
     "positions": ("Engine-side open position records.", "ig_shim.", ""),
-    "trade_log": ("Executed trades.", "ig_shim.", ""),
-    "daily_pnl": ("Daily profit and loss.", "The session summary job.", ""),
+    "trade_log": ("Executed trades: one row per IG close.",
+                  "ig_shim._log_trade_close_to_db (the close paths and reconcile_fills).",
+                  "close_deal_id is IG's id for the close; NULL on rows written before 2026-12-06 or awaiting IG's figures."),
+    "daily_pnl": ("Daily profit and loss.", "ig_shim.rebuild_daily_pnl, from trade_log (UTC day).",
+                  "total_pnl is every closed trade, including hand-placed IG trades (session IG_UNMATCHED), so they "
+                  "count toward the daily loss limit; trade_count, win_count and loss_count leave them out "
+                  "(owner 2026-12-06)."),
     "missed_trade_log": ("Setups that passed detection but were not taken, and why.",
                          "The bridge and the order gate.",
                          "The place to look when asked why something was not ordered."),

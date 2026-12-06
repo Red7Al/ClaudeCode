@@ -329,6 +329,54 @@ def check_account_requests(dry_run: bool = False) -> int:
     return len(new)
 
 
+# ── The IG reconciler's heartbeat (P-70, 2026-12-06). reconcile_fills runs inside the Closing Window job as a
+# continue-on-error step, so a reconciler that fails every pass leaves that job GREEN and check() sees nothing. It is
+# judged on its own record of the last pass that completed with no error.
+RECONCILE_STATE_KEY = "reconcile_watch_state"
+RECONCILE_QUIET_MINUTES = 60        # a pass every 10 minutes; this long without a good one is a fault
+
+
+def _reconcile_slot(now):
+    """The latest time at or before `now` the Closing Window was scheduled (*/10 5-20 UTC, Monday to Friday)."""
+    import datetime as _dt
+    t = now
+    while t.weekday() >= 5 or t.hour < 5:
+        t = (t - _dt.timedelta(days=1)).replace(hour=20, minute=50, second=0, microsecond=0)
+    return t.replace(hour=20, minute=50, second=0, microsecond=0) if t.hour > 20 else t
+
+
+def check_reconcile(dry_run: bool = False, now=None) -> int:
+    """1 when the reconciler has newly stopped completing, else 0. Told once, and again when it recovers."""
+    import datetime as _dt
+    import reconcile_fills
+    import web_store
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    slot = _reconcile_slot(now - _dt.timedelta(minutes=RECONCILE_QUIET_MINUTES))
+    if slot < reconcile_fills._utc(reconcile_fills.LIVE_FROM) + _dt.timedelta(hours=5):
+        return 0                                    # no pass was due yet
+    readable, beat = web_store.read_json_store(reconcile_fills.HEARTBEAT_KEY)
+    beat = beat or {}
+    last_ok = beat.get("last_ok")
+    stale = not readable or not last_ok or (
+        _dt.datetime.fromisoformat(last_ok) < slot - _dt.timedelta(minutes=30))
+    told = bool((web_store.load_json_store(RECONCILE_STATE_KEY) or {}).get("told"))
+    log.info("IG reconciler: last good pass %s%s", last_ok or "none", " -- STALE" if stale else "")
+    if dry_run or stale == told:
+        return 0
+    if stale:
+        cause = ("its heartbeat could not be read from the database" if not readable
+                 else "; ".join(beat.get("errors") or []) or "no error was recorded: the passes are not running")
+        _notify("⚠ IG reconciliation has STOPPED",
+                f"No pass has completed since {last_ok or 'it was installed'} (one was due {slot:%Y-%m-%d %H:%M} "
+                f"UTC). Fills and closes are not being recorded and mismatches are not being reported.\n"
+                f"Last attempt: {beat.get('at') or 'none'}\nCause: {cause}\n"
+                f"Job: Closing Window (trading-closing-window.yml), step reconcile_fills.py --apply")
+    else:
+        _notify("✅ IG reconciliation RECOVERED", f"A pass completed at {last_ok}.")
+    web_store.save_json_store(RECONCILE_STATE_KEY, {"built_at": time.time(), "told": stale})
+    return 1 if stale else 0
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     ap = argparse.ArgumentParser(description=__doc__)
@@ -343,6 +391,12 @@ def main() -> int:
         check_account_requests(dry_run=a.dry_run)
     except Exception as exc:          # never let the request alert cost the failure alerts
         log.error("account request check failed: %s", exc)
+    try:
+        failing += check_reconcile(dry_run=a.dry_run)
+    except Exception as exc:
+        log.error("IG reconciliation heartbeat check failed: %s", exc)
+        _notify("⚠ IG reconciliation could not be checked", f"{type(exc).__name__}: {exc}")
+        failing += 1
     if failing:
         log.error("%d job(s) NEWLY failing or stale", failing)
     return 1 if failing else 0

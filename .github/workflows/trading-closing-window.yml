@@ -1,4 +1,4 @@
-name: Closing Window (capture the break bar, judge same-day opens, 2026-10-27)
+name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-06)
 
 # Runs every ten minutes through the trading day and does two things for whichever instruments are
 # inside their OWN exchange's closing window at that moment:
@@ -74,7 +74,8 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt
 
-      # Mark PENDING working orders FILLED once IG shows the position they became. This runs FIRST because
+      # THE ONE RECONCILER (P-70, 2026-12-06): fills, closes, positions rows and daily_pnl from IG's own history,
+      # with an email on any mismatch and a heartbeat Cron Watch checks. This runs FIRST because
       # the judging step reads the setup an order was placed from out of working_orders rows whose status
       # is FILLED, and nothing else reconciles them: ig_shim.reconcile_working_orders is called only from
       # the two disabled session monitors, so the last reconcile before this was added was 2026-09-04.
@@ -84,10 +85,10 @@ jobs:
       # able to judge since it was armed (0700.HK 2026-09-07, SYY 2026-09-09), both failing their volume
       # tests on a stored break bar.
       #
-      # reconcile_fills is NOT reconcile_working_orders. It makes two IG reads and writes one status column.
-      # It never places an order, never deletes one, never promotes a WATCHING row and sends no notification
-      # (account owner, 2026-09-11: fill-status only).
-      - name: Reconcile fills so the judging step can read each position's setup
+      # reconcile_fills is NOT reconcile_working_orders. Every IG call it makes is a read: it never places, amends
+      # or deletes an order and never promotes a WATCHING row. It records nothing from before its LIVE_FROM date;
+      # the history repair (--repair) is never run here.
+      - name: Reconcile with IG (fills, closes, positions) before anything is judged
         continue-on-error: true
         run: python reconcile_fills.py --apply
 

@@ -33,6 +33,8 @@
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
 # 1.0.0   2026-09-03  Alex Hind   Initial build.
+# 1.1.0   2026-12-06  Alex Hind   P-70: reconcile_fills is the one reconciler. This reads no IG history, so an order
+#                                 gone from IG is UNKNOWN to it, never DEAD; only age can expire a row here.
 # ======================================================================================================================
 
 import argparse

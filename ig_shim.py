@@ -1217,8 +1217,36 @@ def get_transactions(from_iso: str, to_iso: str = None, strict: bool = False) ->
             "size": _parse_money(sz) if sz not in ("", "-") else None,
             "currency": t.get("currency"),
             "kind": kind,
+            "reference": t.get("reference"),   # = the close activity's dealId (measured 2026-12-06, 153 of 153)
         })
     return out
+
+
+def get_activity(from_iso: str, gap_s: float = 6.0) -> list:
+    """The acting account's activity since from_iso (IG /history/activity v3, detailed), every page. RAISES on any
+    failure or on a history it could not read to the end: a partial history must never read as "nothing happened".
+    gap_s spaces the pages (IG allows 30 non-trading requests a minute per account; stay at or under 10)."""
+    from urllib.parse import parse_qs, urlparse
+    params = {"from": from_iso, "detailed": True, "pageSize": 500}
+    out, seen = [], set()
+    for _page in range(20):
+        data = session.get("/history/activity", version="3", params=params) or {}
+        new = 0
+        for act in data.get("activities") or []:
+            key = (act.get("dealId"), act.get("date"), act.get("description"))
+            if key not in seen:
+                seen.add(key)
+                out.append(act)
+                new += 1
+        nxt = ((data.get("metadata") or {}).get("paging") or {}).get("next")
+        if not nxt:
+            return out
+        to = (parse_qs(urlparse(nxt).query).get("to") or [""])[0]
+        if not to or not new:
+            raise RuntimeError(f"IG activity history since {from_iso} could not be paged past {len(out)} records")
+        params = dict(params, to=to[:19])
+        time.sleep(gap_s)
+    raise RuntimeError(f"IG activity history since {from_iso} has more than 20 pages")
 
 
 def get_account_info() -> dict:
@@ -2269,27 +2297,16 @@ def get_close_reason(deal_id: str) -> tuple[str, float]:
             version="3",
             params={"from": "2020-01-01T00:00:00", "detailed": True, "dealId": deal_id}
         )
-        activities = data.get("activities", [])
-
-        for act in activities:
-            channel     = act.get("channel", "").upper()
-            act_type    = act.get("type", "").upper()
-            close_level = float(act.get("level", 0) or 0)
-            actions     = act.get("details", {}).get("actions", [])
-
-            # Check action types for stop/limit triggers
-            for action in actions:
-                action_type = action.get("actionType", "").upper()
-                if "STOP" in action_type:
-                    return "STOP_HIT", close_level
-                if "LIMIT" in action_type or "PROFIT" in action_type:
-                    return "TARGET_HIT", close_level
-
-            # Fall back to channel / type
-            if channel in ("DEALER", "SYSTEM", "CLOSE"):
-                return "SYSTEM", close_level
-            if act_type == "CLOSE":
-                return "MANUAL", close_level
+        import working_order_state as wos
+        for act in data.get("activities", []):
+            # Only the close itself. The opening record also carries STOP_ORDER_FILLED, and the price is in
+            # details.level -- the top-level `level` does not exist (P-68).
+            if str(act.get("status") or "ACCEPTED").upper() != "ACCEPTED":
+                continue
+            det = act.get("details") or {}
+            if not any(wos.is_close(str(a.get("actionType") or "").upper()) for a in det.get("actions") or []):
+                continue
+            return wos.close_reason(act), float(det.get("level") or 0)
 
     except Exception as e:
         log.warning(f"Could not determine close reason for {deal_id}: {e}")
@@ -4029,8 +4046,7 @@ def reconcile_working_orders() -> dict:
       gone + matching NEW position in /positions → FILLED: insert into the
           positions table (monitor then manages closure normally), announce via
           notify.trade_opened + trade email
-      gone + no matching position → CANCELLED (or EXPIRED when good-till passed),
-          announce via notify.working_order_outcome — nothing ends silently
+      gone + no matching position → left PENDING for reconcile_fills (it reads IG's history),
 
     Returns {"pending": n, "filled": [...], "cancelled": [...], "expired": [...]}.
     Never raises — monitors must not crash on a reconcile failure.
@@ -4234,19 +4250,11 @@ def reconcile_working_orders() -> dict:
                 except Exception as e:
                     log.warning(f"Fill email failed for {ticker}: {e}")
             else:
-                expired = bool(good_till and good_till < now_utc)
-                outcome = "EXPIRED" if expired else "CANCELLED"
-                _set_working_order_status(deal_id, outcome,
-                                          notes="good-till passed" if expired
-                                          else "removed from IG without fill")
-                summary["expired" if expired else "cancelled"].append(ticker)
-                log.info(f"Working order {outcome}: {ticker} {direction} @ {entry} ({deal_id})")
-                try:
-                    from notify import working_order_outcome
-                    working_order_outcome(ticker, direction, float(entry or 0), outcome,
-                                          detail=f"Session {sess}.", deal_ref=deal_id)
-                except Exception as e:
-                    log.warning(f"Outcome notification failed for {ticker}: {e}")
+                # Gone from IG with no open position is NOT dead: a fill that already closed looks the same (P-66).
+                # reconcile_fills reads IG's history and decides; this leaves the row PENDING.
+                summary["pending"] += 1
+                log.info(f"{ticker}: order {deal_id} is gone from IG with no open position — left PENDING for "
+                         f"reconcile_fills to settle from IG's history")
 
     except Exception as e:
         log.error(f"reconcile_working_orders failed: {e}")
@@ -5042,9 +5050,10 @@ def _log_position_to_db(
     user_id, epic, ticker, direction, size,
     open_price, stop_loss, take_profit, deal_id,
     paper_trade, session_name, signal_summary,
-    lwr_owner_login=None, lwr_account_fingerprint=None
+    lwr_owner_login=None, lwr_account_fingerprint=None, opened_at=None
 ):
-    """Insert a new open position record into the Supabase positions table."""
+    """Insert a new open position record into the Supabase positions table. opened_at: IG's own time when the
+    row is written after the fact (reconcile_fills); None means now."""
     if lwr_owner_login:
         _ensure_lwr_owner_columns()
     db = get_db()
@@ -5073,9 +5082,13 @@ def _log_position_to_db(
             v_open=open_price, v_stop=stop_loss, v_tp=take_profit,
             v_deal=deal_id, v_paper=paper_trade, v_session=session_name, v_signal=signal_summary
             )
+        if opened_at:
+            db.run("update positions set opened_at = :o where deal_id = :d", o=opened_at, d=deal_id)
         log.info(f"Position logged to Supabase: {deal_id}")
+        return None
     except Exception as ex:
         log.error(f"Failed to log position to Supabase: {ex}")
+        return f"{type(ex).__name__}: {ex}"
     finally:
         db.close()
 
@@ -5200,43 +5213,95 @@ def _post_trade_review(pos: dict, pnl: float, close_reason: str):
         log.warning(f"Post-trade review failed for {pos.get('deal_id', '?')}: {e}")
 
 
-def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str):
+TRADE_CLOSE_COLUMNS = (("trade_log", "deal_id"), ("trade_log", "close_deal_id"),
+                       ("trade_log", "repair_original"), ("daily_pnl", "repair_original"))
+
+
+def ensure_trade_close_columns(db) -> None:
+    """The columns repeat-safe close logging needs (also in run_schema). Additive; alters only what is missing."""
+    have = {(r[0], r[1]) for r in db.run(
+        "select table_name, column_name from information_schema.columns "
+        "where table_schema = 'public' and table_name in ('trade_log','daily_pnl')") or []}
+    for table, column in TRADE_CLOSE_COLUMNS:
+        if (table, column) not in have:
+            db.run(f"alter table {table} add column if not exists {column} text")
+
+
+# trade_log.session of a close nothing of this system ordered (a hand-placed IG trade). Owner 2026-12-06: its money
+# COUNTS in daily_pnl.total_pnl (so toward the daily loss limit); it is in no win/loss count, win rate or R figure.
+HAND_SESSION = "IG_UNMATCHED"
+
+
+def pnl_pct(direction: str, open_price: float, close_price: float) -> float:
+    """The price move as a percentage in the trade's favour."""
+    if not open_price:
+        return 0
+    move = close_price - open_price if direction == "BUY" else open_price - close_price
+    return round(move / open_price * 100, 4)
+
+
+def rebuild_daily_pnl(db, user_id, day) -> None:
+    """One user's daily_pnl row for one UTC day, REBUILT from trade_log -- never incremented, so repeating it
+    changes nothing. daily_loss_hit is left as it is. total_pnl is every trade; the counts leave out HAND_SESSION."""
+    db.run("""insert into daily_pnl (user_id, trade_date, total_pnl, trade_count, win_count, loss_count)
+              select cast(:v_uid as uuid), cast(:v_day as date), coalesce(sum(pnl), 0),
+                     count(*) filter (where session is distinct from :v_hand),
+                     count(*) filter (where pnl > 0 and session is distinct from :v_hand),
+                     count(*) filter (where pnl < 0 and session is distinct from :v_hand)
+                from trade_log
+               where user_id = cast(:v_uid as uuid) and (closed_at at time zone 'UTC')::date = cast(:v_day as date)
+              on conflict (user_id, trade_date) do update
+              set total_pnl = excluded.total_pnl, trade_count = excluded.trade_count,
+                  win_count = excluded.win_count, loss_count = excluded.loss_count""",
+           v_uid=user_id, v_day=str(day), v_hand=HAND_SESSION)
+
+
+def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str, close_deal_id: str = None,
+                           closed_at: str = None, pnl: float = None, pos: dict = None, review: bool = True,
+                           keep_open: bool = False, original: str = None, adopt_id=None) -> Optional[str]:
     """
-    Move a closed position from the positions table to the trade_log table.
-    Computes P&L and updates the daily_pnl summary for the user.
+    Record a closed position in trade_log, remove its positions row and rebuild that day's daily_pnl.
+    SAFE TO REPEAT: one trade_log row per IG close (close_deal_id), or per position when IG's close id is not
+    known yet (the close button) -- reconcile_fills then fills that row with IG's figures.
+
+    close_deal_id / closed_at (UTC ISO) / pnl: IG's own, when read from history; else computed and now.
+    pos: the trade as IG reports it, when there may be no positions row. keep_open: a partial close.
+    review=False: no slippage alert or post-trade review (history read after the fact).
+    adopt_id: a trade_log row written without IG ids that reconcile_fills matched to this close; completed, not
+    added again. Its old figures are kept in repair_original.
+    Returns None when recorded, else the cause.
     """
     db = get_db()
     try:
-        # Fetch original position record
-        rows = db.run("select * from positions where deal_id = :d", d=deal_id)
-        if not rows:
-            log.warning(f"Position {deal_id} not found in Supabase for close logging")
-            return
-
-        # Map row tuple to named dict
-        cols = [
-            "id", "user_id", "epic", "ticker", "direction", "size",
-            "open_price", "stop_loss", "take_profit", "atr_multiplier",
-            "deal_id", "paper_trade", "opened_at", "session", "signal_summary"
-        ]
-        pos        = dict(zip(cols, rows[0]))
+        ensure_trade_close_columns(db)
+        if pos is None:
+            rows = db.run("select id, user_id, epic, ticker, direction, size, open_price, stop_loss, take_profit, "
+                          "atr_multiplier, deal_id, paper_trade, opened_at, session, signal_summary "
+                          "from positions where deal_id = :d", d=deal_id)
+            if not rows:
+                log.warning(f"Position {deal_id} not found in Supabase for close logging")
+                return "no positions row"
+            # Map row tuple to named dict
+            cols = [
+                "id", "user_id", "epic", "ticker", "direction", "size",
+                "open_price", "stop_loss", "take_profit", "atr_multiplier",
+                "deal_id", "paper_trade", "opened_at", "session", "signal_summary"
+            ]
+            pos    = dict(zip(cols, rows[0]))
         open_price = float(pos["open_price"])
         size       = float(pos["size"])
         direction  = pos["direction"]
 
-        # Compute P&L
-        pnl     = (close_price - open_price) * size if direction == "BUY" \
+        # P&L: IG's own figure when we have it, else computed from the levels
+        if pnl is None:
+            pnl = (close_price - open_price) * size if direction == "BUY" \
                   else (open_price - close_price) * size
-        pnl_pct = (
-            (close_price - open_price) / open_price * 100 if direction == "BUY"
-            else (open_price - close_price) / open_price * 100
-        ) if open_price else 0
 
         # ── Stop slippage detection ───────────────────────────────────────────────────────────────────────────────────
         # Was the position closed significantly worse than the stop level?
         # If so, override the close_reason and alert — this is actionable information.
         stop_loss = float(pos["stop_loss"]) if pos["stop_loss"] else None
-        if stop_loss and stop_loss > 0:
+        if review and stop_loss and stop_loss > 0:
             stop_dist = abs(open_price - stop_loss)
             if direction == "BUY" and close_price < stop_loss and stop_dist > 0:
                 # Closed below where the stop was set
@@ -5284,52 +5349,68 @@ def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str):
                     except Exception as ae:
                         log.warning(f"Could not send slippage alert: {ae}")
 
-        db.run(
-            """insert into trade_log
-               (user_id, epic, ticker, direction, size, open_price, close_price,
-                stop_loss, pnl, pnl_pct, paper_trade, opened_at, closed_at,
-                session, close_reason, signal_summary)
-               values
-               (:v_uid, :v_epic, :v_ticker, :v_dir, :v_size, :v_open, :v_close,
-                :v_stop, :v_pnl, :v_pnl_pct, :v_paper, :v_opened, now(),
-                :v_session, :v_reason, :v_signal)""",
-            v_uid=pos["user_id"], v_epic=pos["epic"], v_ticker=pos["ticker"],
-            v_dir=direction, v_size=size, v_open=open_price, v_close=close_price,
-            v_stop=pos["stop_loss"], v_pnl=round(pnl, 2), v_pnl_pct=round(pnl_pct, 4),
-            v_paper=pos["paper_trade"], v_opened=pos["opened_at"],
-            v_session=pos["session"], v_reason=close_reason, v_signal=pos["signal_summary"]
-        )
+        if close_deal_id:
+            found = db.run("select id from trade_log where close_deal_id = :c", c=close_deal_id)
+            # A row the close button wrote for this position, still waiting for IG's figures.
+            waiting = [] if found else (db.run("select id from trade_log where deal_id = :d "
+                                               "and close_deal_id is null", d=deal_id)
+                                        or ([[adopt_id]] if adopt_id is not None else []))
+        else:
+            found, waiting = db.run("select id from trade_log where deal_id = :d", d=deal_id), []
+        values = dict(v_close=close_price, v_pnl=round(pnl, 2), v_pnl_pct=pnl_pct(direction, open_price, close_price),
+                      v_closed=closed_at, v_reason=close_reason, v_cid=close_deal_id)
+        old_day = None
+        if waiting:
+            old_day = db.run("select (closed_at at time zone 'UTC')::date from trade_log where id = :i",
+                             i=waiting[0][0])[0][0]
+            db.run("""update trade_log set
+                             repair_original = coalesce(repair_original, json_build_object('close_price', close_price,
+                                 'pnl', pnl, 'pnl_pct', pnl_pct, 'closed_at', closed_at,
+                                 'close_reason', close_reason)::text),
+                             deal_id = :v_deal, close_price = :v_close, pnl = :v_pnl, pnl_pct = :v_pnl_pct,
+                             closed_at = coalesce(cast(:v_closed as timestamptz), closed_at),
+                             close_reason = :v_reason, close_deal_id = :v_cid
+                       where id = :v_id""", v_id=waiting[0][0], v_deal=deal_id, **values)
+        elif not found:
+            db.run(
+                """insert into trade_log
+                   (user_id, epic, ticker, direction, size, open_price, close_price,
+                    stop_loss, pnl, pnl_pct, paper_trade, opened_at, closed_at,
+                    session, close_reason, signal_summary, deal_id, close_deal_id, repair_original)
+                   values
+                   (:v_uid, :v_epic, :v_ticker, :v_dir, :v_size, :v_open, :v_close,
+                    :v_stop, :v_pnl, :v_pnl_pct, :v_paper, :v_opened, coalesce(cast(:v_closed as timestamptz), now()),
+                    :v_session, :v_reason, :v_signal, :v_deal, :v_cid, :v_original)""",
+                v_uid=pos["user_id"], v_epic=pos["epic"], v_ticker=pos["ticker"],
+                v_dir=direction, v_size=size, v_open=open_price,
+                v_stop=pos["stop_loss"] or 0, v_paper=pos["paper_trade"], v_opened=pos["opened_at"],
+                v_session=pos["session"], v_signal=pos["signal_summary"], v_deal=deal_id,
+                v_original=original, **values
+            )
 
-        # Remove from open positions
-        db.run("delete from positions where deal_id = :d", d=deal_id)
-        log.info(f"Trade closed and logged: {deal_id} | P&L = £{pnl:.2f}")
-
-        # Update daily P&L summary (upsert)
-        win  = 1 if pnl > 0 else 0
-        loss = 1 if pnl < 0 else 0
-        db.run(
-            """insert into daily_pnl
-               (user_id, trade_date, total_pnl, trade_count, win_count, loss_count)
-               values (:v_uid, current_date, :v_pnl, 1, :v_win, :v_loss)
-               on conflict (user_id, trade_date) do update
-               set total_pnl   = daily_pnl.total_pnl   + excluded.total_pnl,
-                   trade_count = daily_pnl.trade_count  + 1,
-                   win_count   = daily_pnl.win_count    + excluded.win_count,
-                   loss_count  = daily_pnl.loss_count   + excluded.loss_count""",
-            v_uid=pos["user_id"], v_pnl=round(pnl, 2), v_win=win, v_loss=loss
-        )
+        # Remove from open positions (a partial close leaves the position open)
+        if not keep_open:
+            db.run("delete from positions where deal_id = :d", d=deal_id)
+        day = str(closed_at)[:10] if closed_at else datetime.now(timezone.utc).date().isoformat()
+        for each in {day, str(old_day) if old_day else day}:
+            rebuild_daily_pnl(db, pos["user_id"], each)
+        # No money figure for a close read back from history: that run's log is public.
+        log.info(f"Trade closed and logged: {deal_id}" + (f" | P&L = £{pnl:.2f}" if review else ""))
 
     except Exception as ex:
         log.error(f"Failed to log trade close to Supabase: {ex}")
+        return f"{type(ex).__name__}: {ex}"
     finally:
         db.close()
 
     # Post-trade review — runs outside the DB transaction so a review failure
     # never prevents the close from being recorded.
-    try:
-        _post_trade_review(pos, pnl, close_reason)
-    except Exception as re:
-        log.warning(f"Post-trade review raised unexpected error for {deal_id}: {re}")
+    if review:
+        try:
+            _post_trade_review(pos, pnl, close_reason)
+        except Exception as re:
+            log.warning(f"Post-trade review raised unexpected error for {deal_id}: {re}")
+    return None
 
 
 # ======================================================================================================================
