@@ -336,6 +336,9 @@ workflow file changes, put today's date in its `name:`.
   ("please progress with this"). Measured that day: the 43 filled bridge trades made +4.70R but lost £16.84; the
   10 placed at IG's minimum with > 2x the 2% risk held 73% of all £ at risk and returned -0.79R. Such an order is
   skipped with a logged reason, not placed at the minimum (`ig_shim.calculate_position_size`).
+- **Let Winners Run is to go live, configurable for each user (owner 2026-12-06).** He answered "c" (go live) and said
+  "this ability to let winners run must be configurable for each user". Not switched on; preconditions and what is built
+  are in `docs/STATUS.md`.
 - **AUS Open, UK Open and US Open stay DISABLED on cron-job.org — owner decision, settled 2026-10-08.**
   Last runs 2026-08-06. Do not re-enable them, do not "fix" anything that reports them missing, and do not
   raise them again. Session Watchdog skips any session whose cron-job.org job is disabled.

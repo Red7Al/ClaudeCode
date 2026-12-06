@@ -433,10 +433,25 @@ Closed by the owner: alerts — "I have had alerts from email anyway"; GitHub em
 
 | Decision | Detail | Recommendation |
 |---|---|---|
-| Let Winners Run: observe, live, or off | `archive/LET_WINNERS_RUN_DECISION.md` | observe first |
+| Let Winners Run: **DECIDED 2026-12-06 -- GO LIVE** (owner answered "c"). **Not switched on yet** (note below) | `archive/LET_WINNERS_RUN_DECISION.md` | preconditions first |
 | Account isolation | `archive/ACCOUNT_ISOLATION_ARCHITECTURE.md` | finding 6 (revocation does nothing) is a five-line fix |
 | Commodities trade but are hidden; any login can flip the bridge | `BACKLOG.md` Trading safety, Security | a rule from him, then a small fix |
 | Security headers / sessions | `archive/SECURITY_RECOMMENDATIONS.md` | headers in `.htaccess` first |
+
+**Let Winners Run (2026-12-06).** `LIVE_LET_WINNERS_RUN_ENABLED` and `LWR_OBSERVE_ONLY` are both `False` in `ig_shim.py`.
+quant-dev and reliability had recommended staying off. It acts only at target, so it does not address the 2026-09-18 stop
+complaint. To clear before switching on (reliability's preconditions):
+
+- Fix: an IG-login failure still writes a fresh heartbeat.
+- Fix: the LWR watchdog posts to Slack only, so its alert reaches nobody.
+- P-10: take-profit removal / minimum stop distance.
+- A verified IG amend.
+- test-specialist SHIP.
+
+**Owner requirement (2026-12-06), verbatim: "this ability to let winners run must be configurable for each user".**
+Whether it is fully built is TO BE VERIFIED. Code read only: `ig_shim._lwr_cfg` reads each user's `let_winners_run`
+switch, but the page labels that switch 'Show the "Let winners run" report' and says its trail is used only in the
+Performance comparison (`hvf_web/index.html`), so going live must not rely on that wording.
 
 ## 6. Complaints on record — read before speaking
 
