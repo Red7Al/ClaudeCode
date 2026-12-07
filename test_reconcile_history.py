@@ -518,6 +518,61 @@ def test_a_heartbeat_never_written_is_a_fault_once_a_pass_was_due(watch):
     assert cw.check_reconcile(now=MONDAY) == 1 and "STOPPED" in told[0][0]
 
 
+def test_an_unreadable_heartbeat_is_could_not_check_not_stopped(watch, monkeypatch):
+    """A failed read says nothing about the reconciler: no "STOPPED" claim, nothing remembered, so no false
+    "RECOVERED" later."""
+    import web_store
+    world, told = watch
+    monkeypatch.setattr(web_store, "read_json_store", lambda k: (False, None))
+    monkeypatch.setattr(web_store, "load_json_store", lambda k: None)
+
+    assert cw.check_reconcile(now=MONDAY) == 1
+    assert cw.check_reconcile(now=MONDAY, dry_run=True) == 0
+
+    ((subject, body),) = told
+    assert "could not be checked" in subject and "STOPPED" not in subject + body
+    assert "could not be read" in body and world["store"] == {}
+
+
+def test_a_database_that_refuses_the_connection_is_could_not_check(monkeypatch):
+    """The same, with the real store functions and a connection that really fails."""
+    told = []
+
+    def refused(*a, **k):
+        raise ConnectionError("pool full")
+    monkeypatch.setattr("db_pool.get_db", refused)
+    monkeypatch.setattr(cw, "_notify", lambda subject, body: told.append(subject))
+
+    assert cw.check_reconcile(now=MONDAY) == 1
+    (subject,) = told
+    assert "could not be checked" in subject
+
+
+def _main_with_only_the_reconcile_check(monkeypatch, *argv):
+    """Cron Watch's main() with the real check_reconcile, whatever today's date is."""
+    monkeypatch.setattr(rf, "LIVE_FROM", "2000-01-01T00:00:00")
+    monkeypatch.setattr(cw, "check", lambda **kw: 0)
+    monkeypatch.setattr(cw, "check_account_requests", lambda dry_run=False: 0)
+    monkeypatch.setattr("sys.argv", ["run_cron_watch.py", *argv])
+    return cw.main()
+
+
+def test_a_dry_run_of_cron_watch_sends_and_saves_nothing_about_the_reconciler(watch, monkeypatch):
+    world, told = watch
+
+    assert _main_with_only_the_reconcile_check(monkeypatch, "--dry-run") == 0
+    assert told == [] and world["store"] == {}
+
+
+def test_a_reconcile_check_that_crashes_is_told_with_its_cause_and_fails_the_run(watch, monkeypatch):
+    world, told = watch
+    world["store"][rf.HEARTBEAT_KEY] = {"last_ok": "not a time"}
+
+    assert _main_with_only_the_reconcile_check(monkeypatch) == 1
+    ((subject, body),) = told
+    assert "could not be checked" in subject and "ValueError" in body and "not a time" in body
+
+
 # ── The monitor path no longer decides on its own that an order is dead ────────────────────────────
 
 def test_the_monitor_reconcile_leaves_a_gone_order_pending(monkeypatch):

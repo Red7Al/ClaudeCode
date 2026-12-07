@@ -251,6 +251,8 @@ def _run_main(monkeypatch, failing, requests_fn, argv=()):
 
     monkeypatch.setattr(w, "check", fake_check)
     monkeypatch.setattr(w, "check_account_requests", fake_requests)
+    # main() also checks the IG reconciler's heartbeat (a database read, quiet only before its first due pass).
+    monkeypatch.setattr(w, "check_reconcile", lambda dry_run=False: 0)
     monkeypatch.setattr(sys, "argv", ["run_cron_watch.py", *argv])
     return w.main(), calls
 
@@ -278,6 +280,7 @@ def test_the_failure_check_runs_before_the_request_check(monkeypatch):
     order = []
     monkeypatch.setattr(w, "check", lambda **kw: order.append("check") or 0)
     monkeypatch.setattr(w, "check_account_requests", lambda dry_run=False: order.append("requests") or 0)
+    monkeypatch.setattr(w, "check_reconcile", lambda dry_run=False: 0)
     monkeypatch.setattr(sys, "argv", ["run_cron_watch.py"])
     w.main()
     assert order == ["check", "requests"]

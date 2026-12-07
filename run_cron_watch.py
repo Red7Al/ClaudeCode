@@ -355,17 +355,24 @@ def check_reconcile(dry_run: bool = False, now=None) -> int:
     if slot < reconcile_fills._utc(reconcile_fills.LIVE_FROM) + _dt.timedelta(hours=5):
         return 0                                    # no pass was due yet
     readable, beat = web_store.read_json_store(reconcile_fills.HEARTBEAT_KEY)
+    if not readable:                                # says nothing about the reconciler: remember nothing
+        log.error("IG reconciler: heartbeat unreadable")
+        if dry_run:
+            return 0
+        _notify("⚠ IG reconciliation could not be checked",
+                "Its heartbeat could not be read from the database (the Cron Watch run log has the error), so "
+                "whether passes are completing is unknown.")
+        return 1
     beat = beat or {}
     last_ok = beat.get("last_ok")
-    stale = not readable or not last_ok or (
+    stale = not last_ok or (
         _dt.datetime.fromisoformat(last_ok) < slot - _dt.timedelta(minutes=30))
     told = bool((web_store.load_json_store(RECONCILE_STATE_KEY) or {}).get("told"))
     log.info("IG reconciler: last good pass %s%s", last_ok or "none", " -- STALE" if stale else "")
     if dry_run or stale == told:
         return 0
     if stale:
-        cause = ("its heartbeat could not be read from the database" if not readable
-                 else "; ".join(beat.get("errors") or []) or "no error was recorded: the passes are not running")
+        cause = "; ".join(beat.get("errors") or []) or "no error was recorded: the passes are not running"
         _notify("⚠ IG reconciliation has STOPPED",
                 f"No pass has completed since {last_ok or 'it was installed'} (one was due {slot:%Y-%m-%d %H:%M} "
                 f"UTC). Fills and closes are not being recorded and mismatches are not being reported.\n"
