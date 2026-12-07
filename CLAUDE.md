@@ -130,7 +130,10 @@ speaking.** Every one had a single cheap command that would have prevented it.
   the same turn (queued on his machine; he sends it with `/feedback`). The 12 complaints of 2026-09-28..10-31 were
   drafted that day as 9 items, one per distinct issue.
 - **His outstanding instructions are the queue.** Faults you find yourself are parked unless they block
-  them.
+  them. Operational issues are the exception (next line).
+- **Owner 2026-12-07: "sme should fix any and all operational issues".** Operational issues are fixed by the
+  responsible SMEs without asking him. The existing limits still apply: test-specialist SHIP, rule 6 for destructive
+  changes, owner-only decisions.
 
 ## Before you write code
 
