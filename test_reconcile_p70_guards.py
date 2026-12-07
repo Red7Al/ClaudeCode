@@ -208,9 +208,9 @@ class _RecDb:
 
 def _rep(original=True):
     item = {"close": {"position_id": "ORDER1", "close_id": "CLOSE1", "reason": "SYSTEM", "date": "2026-11-19"},
-            "tx": TX["CLOSE1"], "original": _prow() if original else None, "pos": _pos()}
+            "tx": TX["CLOSE1"], "original": _prow() if original else None, "pos": _pos(), "keep_open": False}
     old = {"id": "t-1", "user_id": PROFILE, "closed_at": "2026-11-25", "close_price": 0, "pnl": 500.25}
-    return {"statuses": [], "inserts": [], "updates": [(old, item)], "unresolved": [],
+    return {"statuses": [], "inserts": [], "updates": [(old, item)], "removals": [], "unresolved": [],
             "days": {(PROFILE, "2026-11-19"): (None, (-4.75, 1))}}
 
 
@@ -245,6 +245,7 @@ def test_apply_repair_deletes_no_positions_row_it_did_not_list(monkeypatch):
 
 def _old_trade(opened, size=0.5, id_="t-1"):
     return {"id": id_, "user_id": PROFILE, "epic": "EPIC.A", "direction": "SELL", "size": size, "opened_at": opened,
+            "open_price": 1000.5,
             "closed_at": dt.datetime(2026, 11, 25, 9, tzinfo=UTC), "close_price": 0, "pnl": 500.25,
             "close_reason": "SYSTEM", "close_deal_id": None}
 

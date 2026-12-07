@@ -442,7 +442,7 @@ def test_the_repair_lists_status_trade_day_and_row_removal_and_what_it_leaves():
 
 
 def test_an_old_trade_row_is_updated_not_added_again_and_both_days_are_rebuilt():
-    old = {"id": "t-1", "user_id": PROFILE, "epic": "EPIC.A", "direction": "SELL", "size": 0.5,
+    old = {"id": "t-1", "user_id": PROFILE, "epic": "EPIC.A", "direction": "SELL", "size": 0.5, "open_price": 1000.5,
            "opened_at": dt.datetime(2026, 11, 18, 23, 51, tzinfo=UTC),
            "closed_at": dt.datetime(2026, 11, 25, 9, 0, tzinfo=UTC), "close_price": 0, "pnl": 500.25,
            "close_reason": "SYSTEM", "close_deal_id": None}
@@ -607,7 +607,7 @@ def test_the_monitor_reconcile_leaves_a_gone_order_pending(monkeypatch):
 
 def _old_row(id_="t-1", **kw):
     """A trade_log row as the deployed (old) close button writes it: no IG ids."""
-    row = {"id": id_, "user_id": PROFILE, "epic": "EPIC.A", "direction": "SELL", "size": 0.5,
+    row = {"id": id_, "user_id": PROFILE, "epic": "EPIC.A", "direction": "SELL", "size": 0.5, "open_price": 1000.5,
            "opened_at": dt.datetime(2026, 11, 18, 23, 51, tzinfo=UTC)}
     row.update(kw)
     return row
@@ -699,7 +699,7 @@ class _OldRows(_Book):
 
     def run(self, sql, **kw):
         q = " ".join(sql.split())
-        if q.startswith("select id, user_id, epic, direction, size, opened_at from trade_log"):
+        if q.startswith("select id, user_id, epic, direction, size, opened_at, open_price from trade_log"):
             assert kw["s"] == rf.LIVE_FROM and kw["u"] == [PROFILE]
             return [[r[c] for c in rf.LEGACY_COLUMNS] for r in self.old]
         return super().run(sql, **kw)

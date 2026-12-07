@@ -24,6 +24,10 @@
 # (--repair), which is a DRY RUN listing every proposed change and printing that list's code. --apply writes only with
 # --confirm <code> of the list the owner confirmed (CLAUDE.md rule 6) and refuses if the list has changed since.
 # No workflow passes either.
+# The repair (P-80): an IG close naming an order's deal id proves its fill (the fill itself may be older than the
+# history read); a trade_log row without IG ids is matched on open price too, and a close it cannot be told apart from
+# (a row differing only in open price included) is not added; a position IG still holds keeps its row; a list with a
+# BLOCK line cannot be applied.
 #
 # Which state a working order is in is NOT decided here -- see working_order_state.
 #
@@ -50,7 +54,7 @@ IG_CALL_GAP_S = 6.0                    # at most 10 IG reads a minute (the accou
 NO_PNL_GRACE_H = 2                     # IG's transaction can trail its activity record
 OPEN = ("PENDING", "WATCHING")
 
-LEGACY_COLUMNS = ("id", "user_id", "epic", "direction", "size", "opened_at")
+LEGACY_COLUMNS = ("id", "user_id", "epic", "direction", "size", "opened_at", "open_price")
 ORDER_COLUMNS = ("deal_id", "ticker", "epic", "direction", "size", "placed_at", "status", "good_till", "user_id",
                  "id", "entry_level", "stop_level", "limit_level", "otype", "session", "signal_summary",
                  "fill_deal_id", "lwr_owner_login", "lwr_account_fingerprint")
@@ -260,43 +264,60 @@ def _by_deal(orders):
     return out
 
 
+def _same_price(a, b):
+    """Two open levels are one trade's. Exact: measured 2026-12-07, each of the 9 id-less trade_log rows holds IG's
+    openLevel to the last digit. A missing level proves nothing."""
+    return a is not None and b is not None and abs(float(a) - float(b)) < 1e-6
+
+
 def _legacy_near(item, legacy):
-    """The trade_log rows (written without an IG id) that could be this close."""
+    """The trade_log rows (written without an IG id) that could be this close. Rows with its open price (or with
+    none) are the candidates; only when there is no such row do rows differing in open price alone count, so that
+    the close is never added silently beside one of them."""
     pos = item["pos"]
     opened = dt.datetime.fromisoformat(str(pos["opened_at"])) if pos["opened_at"] else None
-    return [r for r in legacy
+    near = [r for r in legacy
             if r["epic"] == pos["epic"] and r["direction"] == pos["direction"]
             and abs(float(r["size"]) - pos["size"]) < 1e-6
             and (opened is None or r["opened_at"] is None or abs(r["opened_at"] - opened) < dt.timedelta(hours=36))]
+    return [r for r in near
+            if r["open_price"] is None or _same_price(r["open_price"], pos["open_price"])] or near
 
 
 def _legacy_match(item, legacy):
     """The one existing trade_log row (written without an IG id) that is this close, or None."""
     near = _legacy_near(item, legacy)
-    return near[0] if len(near) == 1 and item["pos"]["opened_at"] and near[0]["opened_at"] else None
+    sure = (len(near) == 1 and item["pos"]["opened_at"] and near[0]["opened_at"]
+            and _same_price(near[0]["open_price"], item["pos"]["open_price"]))
+    return near[0] if sure else None
 
 
 def _adopt_legacy(plan, legacy, logged):
     """A deployed close button still running the old code writes a trade_log row with no IG id: that row is this
-    close, so it is completed, not added again. When it cannot be told which row, nothing is written."""
+    close, so it is completed, not added again. When it cannot be told which row, nothing is written. The one
+    matcher, for the scheduled run and the repair. Returns the rows no close was matched to."""
     legacy, keep = list(legacy), []
-    for item in plan["closes"]:
-        c = item["close"]
-        near = [] if c["close_id"] in logged else _legacy_near(item, legacy)
-        old = _legacy_match(item, near)
+    fresh = [item for item in plan["closes"] if item["close"]["close_id"] not in logged]
+    for item in fresh:                   # every sure match first: a row one close owns cannot put another in doubt
+        old = _legacy_match(item, legacy)
         if old:
             legacy.remove(old)
             item["adopt"], item["pos"]["user_id"] = old["id"], str(old["user_id"])
-        elif near:
+    for item in plan["closes"]:
+        c = item["close"]
+        near = _legacy_near(item, legacy) if item in fresh and "adopt" not in item else []
+        if near:
+            rows = sorted(f"{r['id']} (open {r['open_price']})" for r in near)
             plan["waiting"].append(c["date"])
             plan["mismatches"][f"close:{c['close_id']}"] = (
                 f"IG closed {item['pos']['ticker']} {item['pos']['direction']} {item['pos']['size']} (position "
-                f"{c['position_id']}) at {item['tx']['close_level']} on {c['date']}Z. trade_log row(s) "
-                f"{', '.join(str(r['id']) for r in near)} may already be this trade and it cannot be told which, so "
-                "this close is NOT recorded.")
+                f"{c['position_id']}, close {c['close_id']}, opened at {item['pos']['open_price']}) at "
+                f"{item['tx']['close_level']} on {c['date']}Z. trade_log row(s) {', '.join(rows)} may already be this "
+                "trade and it cannot be told which, so this close is NOT recorded.")
             continue
         keep.append(item)
     plan["closes"] = keep
+    return legacy
 
 
 def build_plan(orders, live_ids, positions, history, transactions, position_rows, logged, names, profile_ids,
@@ -550,51 +571,92 @@ def run(user=None, apply=False):
 # History repair -- dry run unless --apply; never scheduled
 # ----------------------------------------------------------------------------------------------------------------------
 
-def build_repair(orders, history, transactions, position_rows, trade_rows, daily, names, profile_ids, since,
-                 now=None, owners=None):
-    """Every change the repair proposes. Pure. trade_rows: the account's trade_log since `since`;
-    daily: {(user id, 'YYYY-MM-DD'): row} from daily_pnl."""
-    import ig_shim
-    now = now or dt.datetime.now(dt.timezone.utc)
-    out = {"statuses": [], "inserts": [], "updates": [], "unresolved": [], "days": {}}
-    by_deal = _by_deal(orders)
+def _repair_statuses(out, orders, by_deal, history, transactions, since, now):
+    """Orders IG shows filled that are recorded otherwise. Proof is the fill, or an IG close naming the order's deal
+    id: the fill can be older than the history read, and then the open time is the close's transaction's."""
+    closes = {}
+    for c in history["closes"]:
+        closes.setdefault(c["position_id"], []).append(c["close_id"])
     for row in orders:
         ident = str(row.get("deal_id") or "")
         if by_deal.get(ident) is not row:
             continue                                 # no deal id, or a placeholder never sent to IG
-        fill = history["fills"].get(ident)
-        if fill and row["status"] != "FILLED":
+        fill, proof = history["fills"].get(ident), closes.get(ident)
+        if (fill or proof) and row["status"] != "FILLED":
+            if fill:
+                when, how = fill["date"], f"IG filled it {fill['date']}Z"
+            else:
+                when, close_id = next(((str(transactions[c]["open_date"])[:19], c) for c in proof
+                                       if (transactions.get(c) or {}).get("open_date")), (None, None))
+                if not when:                         # writing it would stamp filled_at with the time of the repair
+                    out["unresolved"].append(
+                        f"order {row['id']} {row['ticker']} {row['status']}: IG close {', '.join(sorted(proof))} shows "
+                        "it filled, but no transaction gives the time it opened; left unchanged")
+                    continue
+                how = f"IG close {close_id} names this order; opened {when}Z"
             out["statuses"].append((row, "FILLED", f"was {row['status']}; set FILLED by history repair "
-                                    f"{now:%Y-%m-%d} (IG filled it {fill['date']}Z)", ident, fill["date"]))
-        elif not fill and row["status"] in ("EXPIRED", "CANCELLED") and ident not in history["deleted"] \
+                                    f"{now:%Y-%m-%d} ({how})", ident, when))
+        elif not (fill or proof) and row["status"] in ("EXPIRED", "CANCELLED") and ident not in history["deleted"] \
                 and str(row.get("placed_at"))[:10] >= since[:10]:
             out["unresolved"].append(f"order {row['id']} {row['ticker']} {row['status']}: no IG activity record; "
                                      "left unchanged")
+
+
+def _repair_blockers(out, orders, left):
+    """Why this list must not be applied (P-80): a trade_log row left alone that may be a trade being added, and a
+    close being recorded that is neither a filled order of ours nor labelled hand-placed."""
+    import ig_shim
+    why = [f"trade_log row {r['id']} {r['epic']} is left unchanged and has the same open price {r['open_price']} as "
+           f"the added close {item['close']['close_id']} ({item['pos']['ticker']}): it may be the same trade"
+           for item in out["inserts"] for r in left
+           if r["epic"] == item["pos"]["epic"] and _same_price(r["open_price"], item["pos"]["open_price"])]
+    filled = _by_deal([o for o in orders if o["status"] == "FILLED"] + [row for row, *_ in out["statuses"]])
+    labelled = [(item, item["pos"]["session"]) for item in out["inserts"]]
+    labelled += [(item, old.get("session")) for old, item in out["updates"]]       # an update keeps the row's label
+    why += [f"close {item['close']['close_id']} {item['pos']['ticker']} (position {item['close']['position_id']}, "
+            f"session {session}): no filled order of ours, and not labelled hand-placed ({ig_shim.HAND_SESSION})"
+            for item, session in labelled
+            if item["close"]["position_id"] not in filled and session != ig_shim.HAND_SESSION]
+    return why
+
+
+def build_repair(orders, history, transactions, position_rows, trade_rows, daily, names, profile_ids, since,
+                 now=None, owners=None, open_ids=()):
+    """Every change the repair proposes. Pure. trade_rows: the account's trade_log since `since`;
+    daily: {(user id, 'YYYY-MM-DD'): row} from daily_pnl; open_ids: the positions IG still holds."""
+    import ig_shim
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = {"statuses": [], "inserts": [], "updates": [], "removals": [], "unresolved": [], "days": {}}
+    by_deal = _by_deal(orders)
+    _repair_statuses(out, orders, by_deal, history, transactions, since, now)
     logged = {str(r["close_deal_id"]) for r in trade_rows if r.get("close_deal_id")}
     plan = {"closes": [], "waiting": [], "mismatches": {}}
-    _plan_closes(plan, history, transactions, by_deal, position_rows, logged, set(), names, profile_ids,
+    _plan_closes(plan, history, transactions, by_deal, position_rows, logged, set(open_ids), names, profile_ids,
                  since, now, profile_ids if owners is None else owners)
     legacy = [r for r in trade_rows if not r.get("close_deal_id")]
+    left = _adopt_legacy(plan, legacy, logged)
+    by_id = {r["id"]: r for r in legacy}
     after = {r["id"]: (str(r["user_id"]), r["closed_at"].astimezone(dt.timezone.utc).date().isoformat(),
                        float(r["pnl"]), r.get("session")) for r in trade_rows}
     touched = set()
     for n, item in enumerate(plan["closes"]):
-        old = None if item["close"]["close_id"] in logged else _legacy_match(item, legacy)
+        old = by_id.get(item.get("adopt"))
         day = str(item["tx"]["date"])[:10]
         if old:
-            legacy.remove(old)
             out["updates"].append((old, item))
             touched.add(after[old["id"]][:2])
             after[old["id"]] = (str(old["user_id"]), day, float(item["tx"]["pnl"]), old.get("session"))
             touched.add(after[old["id"]][:2])
         else:
-            out["inserts"].append(item)              # an already-logged close only drops its positions row
-            if item["close"]["close_id"] not in logged:
+            if item["close"]["close_id"] in logged:
+                out["removals"].append(item)         # already in trade_log: only its positions row goes
+            else:
+                out["inserts"].append(item)
                 after[f"new{n}"] = (str(item["pos"]["user_id"]), day, float(item["tx"]["pnl"]), item["pos"]["session"])
             touched.add((str(item["pos"]["user_id"]), day))
     out["unresolved"] += [v.splitlines()[0] for v in plan["mismatches"].values()]
-    out["unresolved"] += [f"trade_log row {r['id']} {r['epic']}: no IG close matches it; left unchanged"
-                          for r in legacy]
+    out["unresolved"] += [f"trade_log row {r['id']} {r['epic']}: no IG close was matched to it; left unchanged"
+                          for r in left]
     closed = {c["position_id"] for c in history["closes"]}
     out["unresolved"] += [f"positions row {p['ticker']} {i}: IG history shows no close; left unchanged"
                           for i, p in position_rows.items() if i not in closed]
@@ -604,6 +666,7 @@ def build_repair(orders, history, transactions, position_rows, trade_rows, daily
         out["days"][key] = (None if old is None else (float(old["total_pnl"]), int(old["trade_count"])),
                             (round(sum(p for p, _s in trades), 2),         # as ig_shim.rebuild_daily_pnl
                              sum(1 for _p, session in trades if session != ig_shim.HAND_SESSION)))
+    out["blockers"] = _repair_blockers(out, orders, left)
     return out
 
 
@@ -623,14 +686,17 @@ def describe_repair(rep):
         lines.append(f"TRADE   add {pos['ticker']} {pos['direction']} {pos['size']} open {pos['open_price']} close "
                      f"{tx['close_level']} at {tx['date']}Z pnl {tx['pnl']} ({pos['session']}), close "
                      f"{item['close']['close_id']}")
-    for item in rep["inserts"] + [i for _old, i in rep["updates"]]:
-        if item["original"]:
+    for item in rep["inserts"] + [i for _old, i in rep["updates"]] + rep["removals"]:
+        if item["original"] and not item["keep_open"]:
+            known = (f"; close {item['close']['close_id']} is already in trade_log, no trade added"
+                     if item in rep["removals"] else "")
             lines.append(f"REMOVE  positions row {item['original']['ticker']} {item['close']['position_id']} "
-                         f"(closed at IG {item['close']['date']}Z; row kept in trade_log.repair_original)")
+                         f"(closed at IG {item['close']['date']}Z{known}; row kept in trade_log.repair_original)")
     for (user, day), (old, new) in rep["days"].items():
         was = "no row" if old is None else f"pnl {old[0]} trades {old[1]}"
         lines.append(f"DAY     {day} user {user[:8]}: {was} -> pnl {new[0]} trades {new[1]}")
     lines += [f"LEFT    {u}" for u in rep["unresolved"]]
+    lines += [f"BLOCK   {b}" for b in rep["blockers"]]
     lines.append(f"TOTAL   {len(rep['statuses'])} status change(s), {len(rep['updates'])} trade update(s), "
                  f"{len(rep['inserts'])} trade(s) added, {len(rep['days'])} day(s) rebuilt, "
                  f"{len(rep['unresolved'])} left unchanged")
@@ -661,11 +727,19 @@ def apply_repair(rep, user):
                    v_pct=ig_shim.pnl_pct(item["pos"]["direction"], item["pos"]["open_price"], tx["close_level"]),
                    v_close=tx["close_level"], v_pnl=tx["pnl"], v_closed=f"{str(tx['date'])[:19]}+00:00",
                    v_reason=c["reason"], v_deal=c["position_id"], v_cid=c["close_id"], v_id=old["id"])
-            if item["original"]:
+            if item["original"] and not item["keep_open"]:
                 db.run("delete from positions where deal_id = :d", d=c["position_id"])
+        for item in rep["removals"]:                 # the close logger keeps an original only on a row it inserts
+            db.run("""update trade_log
+                         set repair_original = cast(coalesce(cast(repair_original as jsonb), cast('{}' as jsonb))
+                                                    || cast(:v_original as jsonb) as text)
+                       where close_deal_id = :v_cid""",
+                   v_original=json.dumps({"positions": item["original"]}, default=str),
+                   v_cid=item["close"]["close_id"])
     finally:
         db.close()
-    apply_plan({"statuses": rep["statuses"], "positions": [], "closes": rep["inserts"]}, user, summary)
+    apply_plan({"statuses": rep["statuses"], "positions": [], "closes": rep["inserts"] + rep["removals"]}, user,
+               summary)
     db = get_db()
     try:
         for user_id, day in rep["days"]:
@@ -677,7 +751,8 @@ def apply_repair(rep, user):
 
 def repair(since, user=None, apply=False, confirm=None):
     """List (and with apply, make) the history repair since `since`. Returns the lines. Raises on a failed read.
-    apply writes only when `confirm` is the code of the list as it is NOW (rule 6): otherwise REFUSED."""
+    apply writes only when `confirm` is the code of the list as it is NOW (rule 6) and the list has no BLOCK line:
+    otherwise REFUSED."""
     from hvf_web import server
     from db_pool import get_db
     import ig_shim
@@ -686,7 +761,7 @@ def repair(since, user=None, apply=False, confirm=None):
     if not profile_ids:
         raise RuntimeError(f"no trading profile is bound to {user}")
     since = f"{since[:10]}T00:00:00"
-    _live, _positions, activity, transactions = read_ig(user, since)
+    _live, positions, activity, transactions = read_ig(user, since)
     history = wos.history_from_activity(activity)
     deals = set(history["fills"]) | {c["position_id"] for c in history["closes"]}
     db = get_db()
@@ -699,8 +774,8 @@ def repair(since, user=None, apply=False, confirm=None):
         position_rows = _position_rows(db, user)
         owners = _account_owners(db, user, profile_ids)
         close_id = "close_deal_id" if _has_close_ids(db) else "null"
-        columns = ("id", "user_id", "epic", "direction", "size", "opened_at", "closed_at", "close_price", "pnl",
-                   "pnl_pct", "close_reason", "session", "close_deal_id")
+        columns = LEGACY_COLUMNS + ("closed_at", "close_price", "pnl", "pnl_pct", "close_reason", "session",
+                                    "close_deal_id")
         trade_rows = [dict(zip(columns, r)) for r in db.run(
             f"select {', '.join(columns[:-1])}, {close_id} from trade_log "
             "where user_id = any(:u) and closed_at >= :s", u=profile_ids, s=since) or []]
@@ -711,9 +786,13 @@ def repair(since, user=None, apply=False, confirm=None):
         db.close()
     names = ig_shim.tickers_for_epics(c["epic"] for c in history["closes"])
     rep = build_repair(orders, history, transactions, position_rows, trade_rows, daily, names, profile_ids, since,
-                       owners=owners)
+                       owners=owners, open_ids={p["deal_id"] for p in positions})
     lines = describe_repair(rep)
     code = _code(lines)
+    if rep["blockers"]:
+        why = f"{len(rep['blockers'])} BLOCK line(s) above must be resolved first"
+        return lines + ([f"REFUSED nothing written: {why}."] if apply else
+                        ["DRY RUN - nothing written.", f"This list cannot be applied: {why}."])
     if not apply:
         return lines + ["DRY RUN - nothing written.", f"To apply exactly this list: --apply --confirm {code}"]
     if confirm != code:
