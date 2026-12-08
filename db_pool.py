@@ -41,6 +41,9 @@ import logging
 
 import pg8000.native
 
+import log_mask
+log_mask.install_if_actions()       # a public Actions log must not show deal ids, addresses or trade details (P-78)
+
 log = logging.getLogger("db_pool")
 
 SUPABASE_HOST       = "aws-0-eu-west-1.pooler.supabase.com"

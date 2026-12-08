@@ -378,7 +378,7 @@ def apply_plan(plan, user, summary):
             finally:
                 db.close()
             summary["filled"] += status == "FILLED"
-            log.info("  %s (order %s) -> %s", row["ticker"], row["id"], status)
+            log.info("  order %s -> %s", row["id"], status)
         except Exception as exc:
             summary["errors"].append(f"could not mark order {row['id']} {row['ticker']} {status}: {exc}")
     for row, p in plan["positions"]:
@@ -545,11 +545,12 @@ def run(user=None, apply=False):
         summary["matched"] = len(summary["rows"])
         summary["unmatched"] = [{"key": k, "why": v.splitlines()[0]} for k, v in plan["mismatches"].items()]
         for row, status, _note, _fill, _when in plan["statuses"]:
-            log.info("  plan: %s order %s -> %s", row["ticker"], row["id"], status)
+            log.info("  plan: order %s -> %s", row["id"], status)
         log.info("  plan: %d position row(s), %d close(s), %d mismatch(es)",
                  len(plan["positions"]), len(plan["closes"]), len(plan["mismatches"]))
-        for line in summary["unmatched"]:
-            log.warning("  mismatch %s", line["why"])
+        kinds = [key.split(":", 1)[0] for key in plan["mismatches"]]
+        if kinds:                     # counts only: this log is public (P-78); the email carries the details
+            log.warning("  mismatches by kind: %s", ", ".join(f"{k} {kinds.count(k)}" for k in sorted(set(kinds))))
         complete_to = min(plan["waiting"]) if plan["waiting"] else now.strftime("%Y-%m-%dT%H:%M:%S")
         if not apply:
             log.info("DRY RUN - nothing written. Re-run with --apply.")

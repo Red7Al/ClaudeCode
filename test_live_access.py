@@ -541,7 +541,7 @@ def _run_probe(tmp_path, tree_env, cwd_env, hvf_live=None):
     tree, other = tmp_path / "tree", tmp_path / "other"
     tree.mkdir(parents=True)
     other.mkdir(parents=True)
-    for f in ("db_pool.py", "app_secrets.py"):
+    for f in ("db_pool.py", "app_secrets.py", "log_mask.py"):   # all db_pool imports
         shutil.copy(root / f, tree / f)
     (tree / "probe.py").write_text(_PROBE, encoding="utf-8")
     for folder, text in ((tree, tree_env), (other, cwd_env)):

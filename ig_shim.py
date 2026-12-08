@@ -3245,7 +3245,7 @@ def _log_working_order_to_db(deal_ref, deal_id, user_id, ticker, epic, direction
                                :v_entry, :v_stop, :v_limit, :v_otype, :v_hvf, :v_till,
                                :v_status, :v_paper, :v_session, :v_signal, :v_prox)""",
                     **common)
-            log.info(f"Working order logged to Supabase: {deal_id} ({ticker} {direction} @ {entry_level}) [{status}]")
+            log.info(f"Working order logged to Supabase [{status}]")       # no trade details: public log (P-78)
         finally:
             db.close()
     except Exception as ex:
@@ -3751,7 +3751,7 @@ def place_working_order(
             log.warning(f"Working order {ticker}: alert was NOT sent: {type(e3).__name__}: {e3}")
         return None
 
-    log.info(f"Working order confirmed: {deal_id} ({ticker} {direction} {otype} @ {entry_level})")
+    log.info("Working order confirmed by IG")                              # no trade details: public log (P-78)
     try:
         cause = _log_working_order_to_db(deal_ref, deal_id, user_id, ticker, epic, direction,
                                          size, entry_level, stop_level, limit_level, otype,

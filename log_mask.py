@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+# ======================================================================================================================
+# File:         log_mask.py
+# Created:      2026-12-07
+#
+# THE ONE MASK for what a GitHub Actions run writes to its log. The repository is PUBLIC, so every run log is too
+# (security, P-78): IG deal ids, email addresses and trade details had been readable there since June.
+#
+# db_pool calls install_if_actions() when it is imported, so every job that uses the database has it. It wraps
+# logging.Formatter.format, which every handler (basicConfig's included, and tracebacks) goes through.
+#
+# What it masks:
+#   * email addresses and IG deal ids (and WATCH- placeholders), and an instrument written before an order state
+#     (PENDING, FILLED ...), wherever they appear;
+#   * on a TRADE LINE (one with a deal id, BUY or SELL, an entry/stop/limit/level/size/pnl value, "@ number" or a
+#     pound sign): every number, and the instrument written beside BUY/SELL or at the start of the message.
+# What it cannot do: recognise an instrument named elsewhere in a sentence, or anything written with print().
+# A line that carries those must not put them in the log in the first place.
+#
+# Not installed outside GitHub Actions (the website and a hand run keep full logs), nor inside pytest (CI sets
+# GITHUB_ACTIONS=true, and tests read what was logged).
+# ======================================================================================================================
+
+import logging
+import os
+import re
+import sys
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+DEAL = re.compile(r"\bDIA[A-Z0-9]{9,}\b|\bWATCH-[\w.^=-]+")
+TRADE_LINE = re.compile(r"<deal>|\b(?:BUY|SELL)\b|\b(?:entry|stop|limit|level|size|pnl)\b\s*[=:]?\s*-?\d|@ ?\d|£", re.I)
+_TICKER = r"(?=[A-Z0-9.^=-]*[A-Z^=.])[A-Z0-9^][A-Z0-9.^=-]{0,11}"
+BEFORE_SIDE = re.compile(rf"(?<![\w.]){_TICKER}(?=\s+(?:BUY|SELL)\b)")
+AFTER_SIDE = re.compile(rf"(\b(?:BUY|SELL)\s+(?:(?:STOP|LIMIT)\s+)?(?:\d+(?:\.\d+)?\s+x\s+)?){_TICKER}(?![\w])")
+# An order's state written after its instrument ("keeping XYZ.L PENDING").
+BEFORE_STATE = re.compile(rf"(?<![\w./]){_TICKER}(?=\s+(?:PENDING|WATCHING|FILLED|EXPIRED|CANCELLED)\b)")
+AT_START = re.compile(rf"^(\s*){_TICKER}(?=:\s)")
+NUMBER = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)*(?![\w])")
+# "2026-12-07 09:31:44,123 [INFO] " -- the log's own stamp is not a trade detail.
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\d[ T][\d:,.]+\s+(?:\[?[A-Z]+\]?\s+)?)?(.*)$", re.S)
+
+
+def mask_line(line: str) -> str:
+    stamp, text = STAMP.match(line).groups()
+    text = DEAL.sub("<deal>", EMAIL.sub("<email>", text))
+    text = BEFORE_STATE.sub("<instrument>", text)
+    if TRADE_LINE.search(text):
+        text = AT_START.sub(r"\1<instrument>", text)
+        text = BEFORE_SIDE.sub("<instrument>", text)
+        text = AFTER_SIDE.sub(r"\1<instrument>", text)
+        text = NUMBER.sub("#", text)
+    return (stamp or "") + text
+
+
+def mask(text: str) -> str:
+    return "\n".join(mask_line(line) for line in text.split("\n"))
+
+
+def install() -> None:
+    """Mask everything any logging handler writes from here on. Safe to call twice."""
+    if getattr(logging.Formatter.format, "_masks", False):
+        return
+    unmasked = logging.Formatter.format
+
+    def format(self, record):
+        return mask(unmasked(self, record))
+
+    format._masks = True
+    logging.Formatter.format = format
+
+
+def install_if_actions() -> None:
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true" and "pytest" not in sys.modules:
+        install()
