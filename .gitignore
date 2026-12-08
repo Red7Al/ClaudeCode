@@ -66,7 +66,11 @@ hvf_web/run.log
 a.tmp
 
 # Personal ToDo / change-request notes to Claude — local working notes, not tracked
-ChangeRequests/
+ChangeRequests/*
+!ChangeRequests/ARCHIVE/
+ChangeRequests/ARCHIVE/*
+!ChangeRequests/ARCHIVE/HANDOVER-2026-08-25.md
+!ChangeRequests/ARCHIVE/HANDOVER-2026-09-13.md
 tests_fixtures/performance-best-settings.png
 
 # Production packages are reproducible build outputs, never source.
