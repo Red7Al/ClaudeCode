@@ -9,6 +9,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Owner 2026-12-08, answer "A": the SMEs may fix the carried items that are live-money bugs without waiting for that review; everything else stays held. Fixes only; limits in `CLAUDE.md` "Change control".**
 
+**Owner 2026-12-08: "Crypto, FX and Government Bonds are not considered for trading currently - THIS MAY CHANGE in 2027".**
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP, not pushed, not live)
 
 - `log_mask.py`, installed by `db_pool` in GitHub Actions only: masks email addresses, IG deal ids and the figures on trade lines in everything `logging` writes. The two working-order lines in `ig_shim.py` and the reconciler's mismatch lines no longer carry trade details.

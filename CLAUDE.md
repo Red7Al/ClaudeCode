@@ -328,6 +328,7 @@ workflow file changes, put today's date in its `name:`.
   (3) Bridge READY pre-orders must obey the user's market choice too (Q11 A).
   (4) When the SYSTEM switches a market off, existing IG working orders and open positions in it are NOT cancelled; the account holder is emailed their details once (Q10 C, Q14 A). A user's own opt-out sends no email (Q13 B).
   (5) Today (architect, from code): `markets_off` is the stored list and READY pre-orders skip it; nothing enforces (3) yet.
+- **Owner 2026-12-08:** "Crypto, FX and Government Bonds are not considered for trading currently - THIS MAY CHANGE in 2027".
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
