@@ -260,6 +260,10 @@ workflow file changes, put today's date in its `name:`.
   change request file - that can be managed by you without review from me as it is a new item").
   **Owner 2026-11-06: "wait 48 more hours for the review"** -- those items stay untouched until at least Sun
   2026-11-08 20:07 UK.
+  **Owner 2026-12-08, answer "A": the SMEs may now fix those carried items that are bugs affecting live money,
+  without waiting for the review; everything else stays held.** Fixes only: cancelling orders, moving rows, moving
+  stops and changing the exposure-cap exemption stay with the owner. Removing data still needs their explicit yes
+  (rule 6); test-specialist SHIP still applies.
 - Mark an item `[In Progress]` the moment you pick it up, `[Completed]` only when verified. Never batch.
 - The marker must be the **last token** on the line — `_CR_TAIL` is end-anchored; anywhere else reads as
   Not Started. Validate with `hvf_web.server._cr_status`, never a substring check.

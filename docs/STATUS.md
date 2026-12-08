@@ -7,6 +7,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+**Owner 2026-12-08, answer "A": the SMEs may fix the carried items that are live-money bugs without waiting for that review; everything else stays held. Fixes only; limits in `CLAUDE.md` "Change control".**
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP, not pushed, not live)
 
 - `log_mask.py`, installed by `db_pool` in GitHub Actions only: masks email addresses, IG deal ids and the figures on trade lines in everything `logging` writes. The two working-order lines in `ig_shim.py` and the reconciler's mismatch lines no longer carry trade details.
