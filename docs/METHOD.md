@@ -65,7 +65,9 @@ threads — uses it, so they cannot disagree.
 
 The **Order Bridge** (`hvf_web/order_bridge.py`, cron `0 6-22/2 * * 1-5`) is the only enabled execution
 source. READY setups within the proximity band and above `bridge_min_quality` become IG working orders at
-the exact entry, with stop and target attached. Every placement passes `ig_shim.check_circuit_breakers`.
+the exact entry, with stop and target attached. These working orders do not pass `ig_shim.check_circuit_breakers`
+(exempt since 2026-07-11). Owner 2026-12-08: the daily loss limit is to apply to them, once `daily_pnl` is shown true;
+the open-position limit stays exempt. Decided, not built (`CLAUDE.md` Constraints).
 Lifecycle WATCHING → PENDING → FILLED / CANCELLED / EXPIRED lives in `working_orders`; only
 `working_order_state.classify` may interpret a row's absence from IG's book.
 

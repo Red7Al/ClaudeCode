@@ -13,6 +13,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Owner 2026-12-08, answer "B": publish exactly two archive files, `ChangeRequests/ARCHIVE/HANDOVER-2026-08-25.md` and the redacted `HANDOVER-2026-09-13.md` (not `.original.md`); admitted by name in `.gitignore`. The other three documents stay private; nothing deleted; the rest of `ChangeRequests/` stays untracked. Committed, not pushed (hold on pushes to `main`).**
 
+**Owner 2026-12-08, daily loss limit on Order Bridge orders (A leave as is / B daily loss limit only / C loss and open-position limits): "what ever quant dev suggests". quant-dev: B, switched on only once `daily_pnl` is shown true (P-80/P-70 applied and data-quality verified); not C until the `positions` table follows IG (P-64/P-69). Replaces the 2026-07-11 exemption for the daily loss limit only; the open-position limit exemption stands. DECIDED, NOT BUILT: bridge orders are still gated by neither limit.**
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP, not pushed, not live)
 
 - `log_mask.py`, installed by `db_pool` in GitHub Actions only: masks email addresses, IG deal ids and the figures on trade lines in everything `logging` writes. The two working-order lines in `ig_shim.py` and the reconciler's mismatch lines no longer carry trade details.

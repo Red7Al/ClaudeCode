@@ -330,6 +330,11 @@ workflow file changes, put today's date in its `name:`.
   (5) Today (architect, from code): `markets_off` is the stored list and READY pre-orders skip it; nothing enforces (3) yet.
 - **Owner 2026-12-08:** "Crypto, FX and Government Bonds are not considered for trading currently - THIS MAY CHANGE in 2027".
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
+- **Daily loss limit on Order Bridge orders (owner 2026-12-08: "what ever quant dev suggests", asked A leave as is / B daily
+  loss limit only / C loss and open-position limits).** quant-dev: **B**, switched on only once `daily_pnl` is shown true
+  (P-80/P-70 applied and data-quality verified); not C until the `positions` table follows IG (P-64/P-69). Replaces the
+  2026-07-11 exemption for the daily loss limit only; the open-position limit exemption stands. **DECIDED, NOT BUILT:**
+  `ig_shim.place_working_order` still applies neither limit.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
   the only definition of "a trigger to act on". The Order Bridge, emails and every other consumer call it; none
