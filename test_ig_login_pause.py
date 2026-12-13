@@ -1,5 +1,5 @@
 """After IG refuses a login, every job stops logging in; one test login per 2 hours; the first accepted login lifts
-the pause (owner 2026-10-19). MEASURED 2026-10-19: IG refused the login from 05:00 to 18:25 while the Order Bridge
+the pause (owner 2026-10-19; IG's API-key request limit waits 5 minutes: test_ig_login_allowance). MEASURED 2026-10-19: IG refused the login from 05:00 to 18:25 while the Order Bridge
 (6 logins per run, every 2 h) and Closing Window (3 logins per run, every 10 min) kept trying. The REAL
 IGSession.authenticate runs; only the HTTP call, the clock, the email and the app_config store (conftest) are
 replaced. The assertions are the number of logins sent to IG and the emails."""

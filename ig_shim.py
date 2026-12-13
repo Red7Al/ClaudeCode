@@ -269,15 +269,26 @@ def get_db() -> pg8000.native.Connection:
 # (4xx on POST /session) every job stops logging in; one test login is allowed per LOGIN_PROBE_INTERVAL_S, by
 # whichever job runs first. The first accepted login lifts the pause. One email when it starts, one when it ends.
 # Held in app_config so all jobs share it, and in memory so a database outage cannot reopen it within a process.
+# One exception (P-86): while IG's latest refusal is its API-key request limit (HTTP 403 KEY_ALLOWANCE_CODE), the
+# wait is KEY_ALLOWANCE_PAUSE_S. How long IG's limit lasts is UNPROVEN.
 # ======================================================================================================================
 
 LOGIN_PROBE_INTERVAL_S = 115 * 60      # every 2 hours, the Order Bridge's cadence, with 5 minutes' slack
+KEY_ALLOWANCE_CODE = "error.public-api.exceeded-api-key-allowance"
+KEY_ALLOWANCE_PAUSE_S = 5 * 60
 _LOCAL_BLOCKS: dict = {}                # account id -> pause record, this process
 
 
 def _now() -> float:
     """The clock the pause runs on (tests set it)."""
     return time.time()
+
+
+def _pause_s(block) -> int:
+    """Seconds from the refusal recorded in `block` to the next test login."""
+    if block.get("status") == 403 and block.get("reason") == KEY_ALLOWANCE_CODE:
+        return KEY_ALLOWANCE_PAUSE_S
+    return LOGIN_PROBE_INTERVAL_S
 
 
 class _PausedResponse:
@@ -350,7 +361,7 @@ def _write_block(acct, block) -> None:
 
 
 def _probe_due(block) -> str:
-    t = float(block.get("last_try") or 0) + LOGIN_PROBE_INTERVAL_S
+    t = float(block.get("last_try") or 0) + _pause_s(block)
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
@@ -420,7 +431,7 @@ def _block_after_refusal(acct, block, resp) -> None:
             f"IG's answer: {answer}.\n"
             f"Job: {job}.\n\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
-            f"One test login is made every {LOGIN_PROBE_INTERVAL_S // 60} minutes; the next after "
+            f"One test login is made every {_pause_s(new) // 60} minutes; the next after "
             f"{_probe_due(new)}.\n"
             "When IG accepts it, the jobs resume by themselves and you get a second email.\n"
             "If the account is locked or the password or API key changed, contact IG.")
@@ -489,12 +500,12 @@ class IGSession:
 
     def authenticate(self):
         """Authenticate with IG and store session tokens. While IG is refusing this account's login, every job is
-        held to one test login per LOGIN_PROBE_INTERVAL_S (see "Login pause" above); any other call raises IGLoginBlocked
+        held to one test login per pause interval (see "Login pause" above); any other call raises IGLoginBlocked
         without contacting IG. A process that may not act on live data raises db_pool.LiveAccessRefused first."""
         _db_pool.live_access("IG login", write=False)
         acct = self._account_id
         block = _read_block(acct)
-        if block and _now() - float(block.get("last_try") or 0) < LOGIN_PROBE_INTERVAL_S:
+        if block and _now() - float(block.get("last_try") or 0) < _pause_s(block):
             raise IGLoginBlocked(block)
         log.info(f"Authenticating with IG API...{f' (login={self._login})' if self._login else ''}"
                  f"{' -- test login while paused' if block else ''}")

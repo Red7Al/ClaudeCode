@@ -7,6 +7,10 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0h. 2026-12-07 -- IG API-key request-limit login refusal (P-86): committed on a branch, awaiting test-specialist, not deployed
+
+- A login refused with HTTP 403 `exceeded-api-key-allowance` now pauses 5 minutes, not 115; every other refusal and the emails' timing are unchanged (`docs/OPS_RUNBOOK.md` §3). Scope as approved by ig-integration. The website keeps the old code until a deploy and a worker restart.
+
 **Owner 2026-12-08, answer "A": the SMEs may fix the carried items that are live-money bugs without waiting for that review; everything else stays held. Fixes only; limits in `CLAUDE.md` "Change control".**
 
 **Owner 2026-12-08: "Crypto, FX and Government Bonds are not considered for trading currently - THIS MAY CHANGE in 2027".**
@@ -214,7 +218,7 @@ deploy (static current); harmless -- the web tier never writes prices.
 |---|---|
 | **Audits log in once per run**, not once per instrument. The 10-17 23:01 price audit sent 1,140 refused logins. | `8aa295a`. Live 10-19: DQA 22:15 and Price History Audit 23:01, 1 login each, 0 refused. |
 | **Login retry only when the connection was never made**: up to 3 attempts, 30 s apart. A 4xx, a 5xx, a read timeout or a dropped answer is never resent. | `9665715` |
-| **IG login pause.** After IG refuses a login (4xx on POST /session), no job logs in. One test login is made per 115 min; the first accepted one lifts the pause. One email at the start, one at the end. Held in `app_config` key `ig_login_pause:<account>` and in memory. The start log and email also carry a whitelisted summary of IG's answer (errorCode, HTML title or body type and length, Retry-After); built 2026-11-29, deployed (84dd603), not yet seen on a real refusal. While paused it raises IG's own 401 without contacting IG. | `88a19b2`. Cause: IG refused every login from between 10-16 20:50 (last Closing Window success) and 10-17 23:01 (first refused audit) until 10-19 18:25 (owner had IG restore the account). 10-19: Order Bridge 36 refused logins, Closing Window 77 failed runs x 3. A replay of 10-19's timings gives 7. **Not yet exercised live** -- confirm on the next refusal. |
+| **IG login pause.** After IG refuses a login (4xx on POST /session), no job logs in. One test login is made per 115 min (5 min for IG's API-key request limit: see 0h); the first accepted one lifts the pause. One email at the start, one at the end. Held in `app_config` key `ig_login_pause:<account>` and in memory. The start log and email also carry a whitelisted summary of IG's answer (errorCode, HTML title or body type and length, Retry-After); built 2026-11-29, deployed (84dd603), not yet seen on a real refusal. While paused it raises IG's own 401 without contacting IG. | `88a19b2`. Cause: IG refused every login from between 10-16 20:50 (last Closing Window success) and 10-17 23:01 (first refused audit) until 10-19 18:25 (owner had IG restore the account). 10-19: Order Bridge 36 refused logins, Closing Window 77 failed runs x 3. A replay of 10-19's timings gives 7. **Not yet exercised live** -- confirm on the next refusal. |
 | **Removed-rows email**: a failed comparison is stated ("unknown"), not counted as 1 removed, and the baseline is kept. | `a167e48` |
 | **Test leaks closed** (conftest): IG, Resend and SMTP blocked in every test; the IG pause key and `scanner_report_sent` are in memory. | Live `scanner_report_sent` revision 4 before and after a test run. |
 

@@ -108,6 +108,13 @@ gh workflow run <file>.yml --ref main          # re-run by hand
 
 A green run is not proof the user-visible output is correct. Check where it actually lands.
 
+### IG logins paused (`app_config` key `ig_login_pause:<account>`)
+
+A refused login pauses every job's IG logins, with one email; the first accepted test login lifts it, with a second
+email. The wait before the next test login follows IG's latest refusal: 5 minutes for HTTP 403
+`error.public-api.exceeded-api-key-allowance` (IG's API-key request limit), 115 minutes for anything else. A change of
+refusal during a pause is logged, not emailed. How long IG's limit lasts is unproven (P-86).
+
 ---
 
 ## 4. Scanner snapshot / scan
