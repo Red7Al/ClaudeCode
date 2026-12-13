@@ -68,7 +68,7 @@ SESSION_POOLER_PORT = 5432   # session pooler — NEVER 6543 (pg8000 statement c
 # behavioural gain. get_db() returns a lease that proxies the real connection and, on close(), RETURNS it
 # instead of dropping it. Callers are unchanged and cannot tell the difference.
 #
-# THE FOUR THINGS THAT MAKE REUSE SAFE, each of which is a way this could silently corrupt reads:
+# THE FIVE THINGS THAT MAKE REUSE SAFE, each of which is a way this could silently corrupt or break reads:
 #
 #   1. Re-entrancy. If a caller obtains a second connection before closing the first, they must not be
 #      the same session -- interleaved statements on one backend is exactly the 6543 bug this module was
@@ -82,6 +82,9 @@ SESSION_POOLER_PORT = 5432   # session pooler — NEVER 6543 (pg8000 statement c
 #      replaced if it does not answer.
 #   4. Age. Long-lived sessions accumulate server-side state and hold a pooler slot. One is retired after
 #      _POOL_MAX_AGE regardless of health.
+#   5. Timeout. pg8000 sets the socket timeout once, at connect. A pooled connection is handed only to a borrower
+#      who asked for that same timeout, else it is closed and a new one opened. Without this get_db(timeout=120)
+#      was handed the 15 s connection the app_secrets bootstrap leaves in the pool on import.
 #
 # Set DB_POOL_DISABLED=1 to fall back to connect-per-call. That is the escape hatch if pooling is ever
 # suspected in an incident: it restores the previous behaviour exactly, without a deploy.
@@ -175,14 +178,14 @@ def _web_reap():
         _web_close(c)
 
 
-def _web_take_idle():
-    """An idle web connection that still answers, or None."""
+def _web_take_idle(timeout: int):
+    """An idle web connection that was opened with this timeout and still answers, or None."""
     while True:
         with _web_lock:
             conn = _web_idle.pop() if _web_idle else None
         if conn is None:
             return None
-        if _still_good(conn):
+        if conn._pool_timeout == timeout and _still_good(conn):
             return conn
         _POOL_STATS["discarded"] += 1
         _web_close(conn)
@@ -194,7 +197,7 @@ def _web_get(timeout: int, attempts: int):
     # A returned connection keeps its slot, so a borrower blocked on the semaphore alone would never see
     # it come free. Wait in short steps and look in the idle list between them.
     while True:
-        conn = _web_take_idle()
+        conn = _web_take_idle(timeout)
         if conn is not None:
             _POOL_STATS["reused"] += 1
             return _Leased(conn, pooled=True, web=True)
@@ -208,7 +211,7 @@ def _web_get(timeout: int, attempts: int):
     except Exception:
         _web_slots.release()
         raise
-    fresh._pool_born = time.time()
+    fresh._pool_born, fresh._pool_timeout = time.time(), timeout
     _POOL_STATS["opened"] += 1
     return _Leased(fresh, pooled=True, web=True)
 
@@ -275,6 +278,8 @@ def get_db(timeout: int = 15, attempts: int = 3):
     Returns a LEASE: it behaves exactly like the pg8000 connection, and close() returns it to this
     thread's slot rather than dropping it. Callers are unchanged -- keep using
     `db = get_db(); try: ... finally: db.close()`.
+
+    `timeout` is the socket timeout of the connect and of every read on the connection returned.
     """
     if _pool_enabled() and not _is_batch_job():
         return _web_get(timeout, attempts)
@@ -287,7 +292,8 @@ def get_db(timeout: int = 15, attempts: int = 3):
             return _Leased(_connect(timeout, attempts), pooled=False)
         conn = getattr(_pool_local, "conn", None)
         if conn is not None:
-            if _still_good(conn) and (time.time() - getattr(conn, "_pool_born", 0)) < _POOL_MAX_AGE:
+            if (conn._pool_timeout == timeout and _still_good(conn)
+                    and (time.time() - getattr(conn, "_pool_born", 0)) < _POOL_MAX_AGE):
                 _pool_local.conn = None
                 _pool_local.leased = True
                 _POOL_STATS["reused"] += 1
@@ -299,7 +305,7 @@ def get_db(timeout: int = 15, attempts: int = 3):
             except Exception:
                 pass
         fresh = _connect(timeout, attempts)
-        fresh._pool_born = time.time()
+        fresh._pool_born, fresh._pool_timeout = time.time(), timeout
         _pool_local.leased = True
         _POOL_STATS["opened"] += 1
         return _Leased(fresh, pooled=True)

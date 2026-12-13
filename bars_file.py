@@ -42,6 +42,9 @@ COLUMNS = ("ticker", "bar_date", "open", "high", "low", "close", "volume", "sour
 OVERLAP = dt.timedelta(hours=6)
 # Relative tolerance for comparing sums: Postgres and Python add the same floats in a different order.
 SUM_TOLERANCE = 1e-9
+# Socket timeout for this module's database connection, in seconds. get_db's default 15 is too short for reading
+# price_history: run 48131117799 (2026-12-08) timed out on the update read; it took 14.1 s and 13.8 s on earlier evenings.
+BARS_DB_TIMEOUT = 120
 
 
 def _f(v):
@@ -107,6 +110,16 @@ def _normalise(r):
     return _row_in(_row_out(r))
 
 
+def _read_history(db, what, sql, **params):
+    """One read of price_history. A failure says which read it was, how long it ran and what actually failed."""
+    t0 = time.time()
+    try:
+        return db.run(sql, **params) or []
+    except Exception as e:
+        raise RuntimeError(f"price bars file: the {what} of price_history failed after {time.time() - t0:.1f}s "
+                           f"(database socket timeout {BARS_DB_TIMEOUT}s): {type(e).__name__}: {e}") from e
+
+
 def build(out_dir, prev_dir=None, db=None):
     """Write the file to out_dir from the previous file in prev_dir (or from nothing) plus the rows stamped
     since. Returns the metadata written."""
@@ -114,7 +127,7 @@ def build(out_dir, prev_dir=None, db=None):
     from db_pool import get_db
     own = db is None
     if own:
-        db = get_db()
+        db = get_db(timeout=BARS_DB_TIMEOUT)
     try:
         started = db.run("select now()")[0][0]
         rows, prev = read(prev_dir) if prev_dir else ({}, None)
@@ -123,10 +136,11 @@ def build(out_dir, prev_dir=None, db=None):
         t0 = time.time()
         if prev:
             since = dt.datetime.fromisoformat(prev["build_started"]) - OVERLAP
-            fresh = db.run(sel + " and updated_at > :s", c=cutoff, s=since) or []
+            fresh = _read_history(db, f"update read (rows stamped after {since.isoformat()})",
+                                  sel + " and updated_at > :s", c=cutoff, s=since)
         else:
             since = None
-            fresh = db.run(sel, c=cutoff) or []
+            fresh = _read_history(db, "seed read (every row)", sel, c=cutoff)
         read_secs = time.time() - t0
     finally:
         if own:
@@ -171,11 +185,12 @@ def verify(dir_path, db=None):
         return ["no price bars file"]
     own = db is None
     if own:
-        db = get_db()
+        db = get_db(timeout=BARS_DB_TIMEOUT)
     try:
-        live = db.run("select ticker, count(*), sum(open), sum(high), sum(low), sum(close), sum(volume), "
-                      "max(updated_at) from price_history where bar_date >= :c group by ticker",
-                      c=meta["retention_cutoff"]) or []
+        live = _read_history(db, "verify read (totals per ticker)",
+                             "select ticker, count(*), sum(open), sum(high), sum(low), sum(close), sum(volume), "
+                             "max(updated_at) from price_history where bar_date >= :c group by ticker",
+                             c=meta["retention_cutoff"])
     finally:
         if own:
             db.close()

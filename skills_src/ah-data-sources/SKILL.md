@@ -98,6 +98,10 @@ answer in under 2s from these — they were 500-at-120s until they stopped compu
 `price_history`, read through `db_pool` directly — **not** through `price_store`, which imports pandas at
 module level. `server._price_bars` exists for exactly this reason.
 
+`bars_file.py` (build and verify) reads with a 120 s database socket timeout (`BARS_DB_TIMEOUT`; `get_db`'s default is
+15 s), and `db_pool` reuses a pooled connection only for the timeout it was opened with. A failed read names the step,
+the elapsed time, the timeout and the cause.
+
 ## 4. The IONOS constraint — numpy is FATAL, and it is not catchable
 
 `import numpy` on the web host dies with SIGSYS: the seccomp filter kills any process calling `mbind(2)`,
