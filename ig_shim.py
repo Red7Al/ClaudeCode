@@ -296,8 +296,16 @@ def _is_key_allowance(block) -> bool:
 
 
 def _allowance_count(block) -> int:
-    """API-key request-limit refusals in a row up to the one in `block` (a record with no count is 1)."""
-    return int(block.get("count") or 1)
+    """API-key request-limit refusals in a row up to the one in `block` (a record with no count is 1). A count that is
+    not a whole number of 1 or more is taken as 1, and the value is logged."""
+    count = block.get("count")
+    if count is None:
+        return 1
+    if type(count) is int and count >= 1:
+        return count
+    log.error(f"IG login pause: refusal count {count!r} in the pause record is not a whole number of 1 or more - "
+              "treated as 1")
+    return 1
 
 
 def _allowance_only(block) -> bool:
@@ -386,17 +394,22 @@ def _probe_due(block) -> str:
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _pause_email(subject: str, text: str, once_a_day: str = None) -> None:
-    """Email the pause's start or lift. once_a_day: the cause, given for an allowance-only pause (P-86) -- that email
-    goes at most once per UTC day, and one that does not go is logged with the cause."""
+def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False) -> None:
+    """Email about the pause. cause: IG's refusal, for the log. once_a_day: an allowance-only pause's start or lift
+    (P-86) -- that email goes at most once per UTC day, and one that does not go is logged with the cause. A send that
+    fails (send_simple_email returns False) is an error naming the subject and cause."""
+    def failed():
+        log.error(f"IG login pause email FAILED to send: {subject} -- cause of the pause: {cause} "
+                  "(why the send failed is logged above)")
     try:
-        if once_a_day is None:
-            from trade_email import send_simple_email
-            send_simple_email(subject=subject, text=text)
-        else:
+        if once_a_day:
             from notify import _email_alert
-            if not _email_alert(subject, text, bucket=ALLOWANCE_EMAIL_BUCKET):
-                log.warning(f"IG login pause email not sent: {subject} -- cause of the pause: {once_a_day}")
+            if not _email_alert(subject, text, bucket=ALLOWANCE_EMAIL_BUCKET, on_send_failure=failed):
+                log.warning(f"IG login pause email not sent: {subject} -- cause of the pause: {cause}")
+        else:
+            from trade_email import send_simple_email
+            if not send_simple_email(subject=subject, text=text):
+                failed()
     except Exception as e:
         log.error(f"IG login pause email failed: {e}")
 
@@ -481,7 +494,7 @@ def _block_after_refusal(acct, block, resp) -> None:
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"{when}"
             "If the account is locked or the password or API key changed, contact IG.",
-            once_a_day=f"HTTP {resp.status_code} {reason}" if allowance else None)
+            cause=f"HTTP {resp.status_code} {reason}", once_a_day=allowance)
     elif _allowance_only(block) and not _allowance_only(new):     # once per pause: other_refusal stays set
         _pause_email(
             f"IG login refusal changed ({reason}) - IG logins still paused",
@@ -491,7 +504,8 @@ def _block_after_refusal(acct, block, resp) -> None:
             f"Job: {job}.\n\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"The next test login is after {_probe_due(new)}.\n"
-            "If the account is locked or the password or API key changed, contact IG.")
+            "If the account is locked or the password or API key changed, contact IG.",
+            cause=f"HTTP {resp.status_code} {reason}")
     elif _allowance_only(new) and new["count"] == LONG_PAUSE_COUNT:
         _pause_email(
             "IG logins still paused after more than 2 hours",
@@ -500,7 +514,8 @@ def _block_after_refusal(acct, block, resp) -> None:
             f"Job: {job}.\n\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"One test login is now made every {_pause_s(new) // 60} minutes; the next after {_probe_due(new)}.\n"
-            "When IG accepts it, the jobs resume by themselves and you get another email.")
+            "When IG accepts it, the jobs resume by themselves and you get another email.",
+            cause=f"HTTP {resp.status_code} {reason}")
 
 
 def _lift_block(acct, block) -> None:
@@ -513,7 +528,7 @@ def _lift_block(acct, block) -> None:
         f"IG logins had been paused since {block.get('since')} ({block.get('reason')}).\n"
         f"Job: {os.environ.get('GITHUB_WORKFLOW') or 'not run from GitHub Actions'}.\n"
         "Every job logs in again from now.",
-        once_a_day=f"HTTP {block.get('status')} {block.get('reason')}" if short_allowance else None)
+        cause=f"HTTP {block.get('status')} {block.get('reason')}", once_a_day=short_allowance)
 
 
 # ======================================================================================================================

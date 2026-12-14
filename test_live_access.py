@@ -423,7 +423,7 @@ def test_read_mode_login_pause_and_login_fault_emails_send_nothing(gate):
     gate.setattr(ig_shim, "_block_store_set", lambda a, v: True)
     gate.setattr(ig_shim.requests, "post", lambda url, **k: _RefusedLogin())
     gate.setattr(ig_shim, "session", ig_shim.IGSession(api_key="k", username="u", password="p", account_id="DEMO"))
-    ig_shim._pause_email("pause subject", "text")
+    ig_shim._pause_email("pause subject", "text", cause="HTTP 401")
     note = ig_shim.login_for_job("demo")
     assert note.startswith("IG LOGIN REFUSED")
     assert sent == []
