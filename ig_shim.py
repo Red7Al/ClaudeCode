@@ -23,6 +23,7 @@
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
+# P-127   2026-12-14              (owner 2026-12-14) IG's block page refuses one runner, not every job: see "Login pause".
 # 1.23.0  2026-07-03  Alex Hind   (user 2026-07-03, #11) Per-user live routing for the LOCAL web server: acting_session
 #                                 (login) context manager swaps the module-global `session` to that login's own session
 #                                 under _IG_LOCK for one operation (owner = no-op; non-owner w/o creds RAISES). /api/place-
@@ -190,9 +191,12 @@
 #   SUPABASE_DB_PASSWORD  Supabase database password
 # ======================================================================================================================
 
+import atexit
 import os
 import hashlib
 import re
+import socket
+import sys
 from dotenv import load_dotenv; load_dotenv(override=True)
 import math
 import time
@@ -275,6 +279,10 @@ def get_db() -> pg8000.native.Connection:
 # refusals sends its start and lift emails at most once per UTC day each. Two emails about it are not limited: its first
 # different refusal, and its refusal LONG_PAUSE_COUNT in a row (then its lift email is not limited either).
 # How long IG's limit lasts is UNPROVEN.
+# The other exception (P-127, owner 2026-12-14): IG's block page (HTTP 403, no errorCode, HTML titled DENY_PAGE_TITLE)
+# refuses one runner, so it does not pause every job by itself. That runner sends no other login and its run shows as
+# failed; every job pauses when a second runner is refused with no accepted login in between, or on refusal
+# DENY_PAUSE_COUNT within DENY_WINDOW_S. Why IG refuses some runners is UNPROVEN.
 # ======================================================================================================================
 
 LOGIN_PROBE_INTERVAL_S = 115 * 60      # every 2 hours, the Order Bridge's cadence, with 5 minutes' slack
@@ -282,6 +290,12 @@ KEY_ALLOWANCE_CODE = "error.public-api.exceeded-api-key-allowance"
 KEY_ALLOWANCE_WAITS_S = tuple(minutes * 60 for minutes in (5, 10, 20, 30, 30, 30))   # after refusal 1 to 6 in a row
 LONG_PAUSE_COUNT = len(KEY_ALLOWANCE_WAITS_S) + 1     # this refusal in a row moves to 115 min: over 2 hours refused
 ALLOWANCE_EMAIL_BUCKET = "ig_allowance_emails"       # notify._email_alert's once-a-day record for these two emails
+DENY_PAGE_TITLE = "Custom Deny Page for IG Sites"    # IG's block page, as 13 refused logins named it (to 2026-12-14)
+DENY_WINDOW_S = 150 * 60               # block pages older than this no longer count towards a pause of every job
+DENY_PAUSE_COUNT = 3                   # this block page within DENY_WINDOW_S pauses every job, accepted logins or not
+DENY_EMAIL_BUCKET = "ig_deny_emails"   # notify._email_alert's once-a-day record for a single block page
+RUNNER_DENIED_ENV = "IG_RUNNER_DENIED"  # when the block page refused this runner; handed on to the job's later steps
+DENY_FAILS_RUN = True                  # price_audit.py sets False: the Morning Chain's report jobs need its success
 _LOCAL_BLOCKS: dict = {}                # account id -> pause record, this process
 
 
@@ -344,6 +358,32 @@ class IGLoginBlocked(requests.HTTPError):
         super().__init__(message, response=_PausedResponse(block, message))
 
 
+class IGRunnerDenied(IGLoginBlocked):
+    """No login was sent: IG's block page refused this runner less than a pause interval ago. A subclass, so every
+    handler of IGLoginBlocked still applies; a job that must not show as successful catches it first."""
+
+    def __init__(self, at):
+        message = (f"IG's block page refused this runner's login at {_utc(at)}: this runner sends no other login "
+                   f"for {LOGIN_PROBE_INTERVAL_S // 60} minutes")
+        requests.HTTPError.__init__(self, message, response=_PausedResponse({"status": 403}, message))
+
+
+def _utc(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _job_name() -> str:
+    return os.environ.get("GITHUB_WORKFLOW") or "not run from GitHub Actions"
+
+
+def _runner_id() -> str:
+    """This machine: on GitHub's hosted runners each job (and each re-run of it) gets its own; else the host name."""
+    run = os.environ.get("GITHUB_RUN_ID")
+    if run:
+        return f"{run}.{os.environ.get('GITHUB_RUN_ATTEMPT')}.{os.environ.get('GITHUB_JOB')}"
+    return socket.gethostname()
+
+
 def _block_key(acct) -> str:
     return f"ig_login_pause:{acct}"
 
@@ -390,13 +430,14 @@ def _write_block(acct, block) -> None:
 
 
 def _probe_due(block) -> str:
-    t = float(block.get("last_try") or 0) + _pause_s(block)
-    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return _utc(float(block.get("last_try") or 0) + _pause_s(block))
 
 
-def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False) -> None:
+def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False,
+                 bucket: str = ALLOWANCE_EMAIL_BUCKET) -> None:
     """Email about the pause. cause: IG's refusal, for the log. once_a_day: an allowance-only pause's start or lift
-    (P-86) -- that email goes at most once per UTC day, and one that does not go is logged with the cause. A send that
+    (P-86), or a single block page (P-127, its own bucket) -- that email goes at most once per UTC day per bucket, and
+    one that does not go is logged with the cause. A send that
     fails (send_simple_email returns False) is an error naming the subject and cause."""
     def failed():
         log.error(f"IG login pause email FAILED to send: {subject} -- cause of the pause: {cause} "
@@ -404,7 +445,7 @@ def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False) 
     try:
         if once_a_day:
             from notify import _email_alert
-            if not _email_alert(subject, text, bucket=ALLOWANCE_EMAIL_BUCKET, on_send_failure=failed):
+            if not _email_alert(subject, text, bucket=bucket, on_send_failure=failed):
                 log.warning(f"IG login pause email not sent: {subject} -- cause of the pause: {cause}")
         else:
             from trade_email import send_simple_email
@@ -412,6 +453,12 @@ def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False) 
                 failed()
     except Exception as e:
         log.error(f"IG login pause email failed: {e}")
+
+
+def _page_title(text) -> str:
+    """The <title> of an HTML answer, spaces collapsed; "" when it has none."""
+    title = re.search(r"<title[^>]*>(.*?)</title>", text[:4000], re.I | re.S)
+    return " ".join(title.group(1).split()) if title else ""
 
 
 def _refusal_answer(resp):
@@ -426,8 +473,7 @@ def _refusal_answer(resp):
         except ValueError:
             data = None
         raw = data.get("errorCode") if isinstance(data, dict) else None
-        title = re.search(r"<title[^>]*>(.*?)</title>", text[:4000], re.I | re.S)
-        title = " ".join(title.group(1).split()) if title else ""
+        title = _page_title(text)
         if isinstance(raw, str) and len(raw) <= 100 and re.fullmatch(r"[a-z-]+([.][a-z0-9_-]+)+", raw):
             code = raw
             parts.append(f"errorCode {code}")
@@ -454,14 +500,157 @@ def _refusal_answer(resp):
     return code, "; ".join(parts)
 
 
+def _is_deny_page(resp, code) -> bool:
+    """IG's block page: HTTP 403, no errorCode, and exactly its title. An unreadable body is not one."""
+    if resp.status_code != 403 or code is not None:
+        return False
+    try:
+        return _page_title(resp.text or "") == DENY_PAGE_TITLE
+    except Exception as e:
+        log.error(f"IG login refused: body unreadable ({type(e).__name__}), so not taken as IG's block page")
+        return False
+
+
+def _deny_key(acct) -> str:
+    return f"{_block_key(acct)}:deny"
+
+
+def _read_deny(acct, strict: bool = False) -> dict:
+    """The block pages of this account: {"denies": [{"t", "runner", "job"}], "accepted": time of the last accepted
+    login after one}. Unreadable or corrupt: raises when strict (a refusal must then pause every job), else logged and
+    answered empty."""
+    import config_store
+    try:
+        raw = config_store.get_value(_deny_key(acct), "", strict=strict)
+        rec = json.loads(raw) if raw else {}
+        denies = [{"t": float(d["t"]), "runner": str(d["runner"]), "job": str(d["job"])} for d in rec.get("denies", [])]
+        return {"denies": denies, "accepted": float(rec.get("accepted") or 0)}
+    except Exception as e:
+        if strict:
+            raise
+        log.warning(f"IG login block-page record unreadable ({type(e).__name__}: {e})")
+        return {"denies": [], "accepted": 0.0}
+
+
+def _write_deny(acct, rec) -> bool:
+    import config_store
+    try:
+        if config_store.set_value(_deny_key(acct), json.dumps(rec), updated_by="ig_shim"):
+            return True
+        log.error("IG login block-page record NOT written - other jobs will not see it")
+    except Exception as e:
+        log.error(f"IG login block-page record NOT written ({type(e).__name__}: {e})")
+    return False
+
+
+def _runner_refused(rec):
+    """When the block page refused THIS runner less than a pause interval ago (this process, an earlier step of the
+    job, or the shared record), else None."""
+    runner = _runner_id()
+    marks = [d["t"] for d in rec["denies"] if d["runner"] == runner]
+    marks.append(float(os.environ.get(RUNNER_DENIED_ENV) or 0))
+    at = max(marks)
+    return at if at and _now() - at < LOGIN_PROBE_INTERVAL_S else None
+
+
+def _mark_runner_refused(at: float) -> None:
+    """Hold this process, and through GITHUB_ENV the job's later steps, from logging in again."""
+    os.environ[RUNNER_DENIED_ENV] = str(at)
+    path = os.environ.get("GITHUB_ENV")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{RUNNER_DENIED_ENV}={at}\n")
+    except OSError as e:
+        log.error(f"IG block page: this job's later steps are NOT told ({type(e).__name__}: {e}); only the shared "
+                  "record holds this runner")
+
+
+def _record_deny(acct):
+    """Record this runner's block page. Returns why EVERY job must now pause, or None for a single refusal."""
+    now, runner, job = _now(), _runner_id(), _job_name()
+    mine = {"t": now, "runner": runner, "job": job}
+    try:
+        rec = _read_deny(acct, strict=True)
+    except Exception as e:
+        why = f"the record of earlier block pages could not be read ({type(e).__name__}: {e})"
+        log.error(f"IG block page: {why}")
+        _write_deny(acct, {"denies": [mine], "accepted": 0.0})       # replaces a corrupt record
+        return why
+    recent = [d for d in rec["denies"] if now - d["t"] <= DENY_WINDOW_S]
+    others = [d for d in recent if d["runner"] != runner and d["t"] > rec["accepted"]]
+    recent.append(mine)
+    if not _write_deny(acct, {"denies": recent, "accepted": rec["accepted"]}):
+        return "this block page could not be recorded for the other jobs"
+    if others:
+        first = others[-1]
+        return (f"a second runner was refused with no accepted login in between: {first['job']} (runner "
+                f"{first['runner']}, {_utc(first['t'])}) and {job} (runner {runner})")
+    if len(recent) >= DENY_PAUSE_COUNT:
+        return f"block page number {len(recent)} within {DENY_WINDOW_S // 60} minutes, the latest on {job}"
+    return None
+
+
+def _stamp_accepted(acct, rec) -> None:
+    """An accepted login answers the block pages before it (a second runner then no longer counts them)."""
+    if any(d["t"] > rec["accepted"] for d in rec["denies"]):
+        _write_deny(acct, {"denies": rec["denies"], "accepted": _now()})
+
+
+def _email_single_deny(answer: str, cause: str) -> None:
+    job = _job_name()
+    log.error(f"IG's block page refused this runner's login ({answer}): this runner sends no other login, other jobs "
+              "carry on")
+    _pause_email(
+        "IG's block page refused one job's login - that job did no IG work, other jobs carry on",
+        f"IG refused a login with its block page: HTTP 403, no errorCode.\n"
+        f"IG's answer: {answer}.\n"
+        f"Job: {job} ({os.environ.get('GITHUB_JOB') or 'no job name'}). Runner: {_runner_id()}. "
+        f"Time: {_utc(_now())}.\n\n"
+        "That job did no IG work from this refusal on and sends no other login. Its run shows as failed, except the "
+        "price audit's, which carries on without its IG check.\n"
+        f"Other jobs carry on. Every job pauses, with another email, if a second runner is refused before any login "
+        f"is accepted, or on refusal {DENY_PAUSE_COUNT} within {DENY_WINDOW_S // 60} minutes.\n"
+        "Later single refusals today are written to the job logs only.",
+        cause=cause, once_a_day=True, bucket=DENY_EMAIL_BUCKET)
+
+
+def _fail_a_refused_run() -> None:
+    """At exit (P-127): a GitHub job whose runner IG's block page refused shows as failed, even when the job's own
+    code carried on past the error."""
+    if not (DENY_FAILS_RUN and os.environ.get(RUNNER_DENIED_ENV) and os.environ.get("GITHUB_ACTIONS") == "true"):
+        return
+    log.error("IG's block page refused this runner's login, so this job's IG work was not done: exit code 1")
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
+
+
+atexit.register(_fail_a_refused_run)
+
+
 def _block_after_refusal(acct, block, resp) -> None:
-    """IG refused the login: start the pause (email) or, on a refused test login, push the next one out (no email)."""
+    """IG refused the login: start the pause (email) or, on a refused test login, push the next one out (no email).
+    A block page (P-127) starts a pause only as _record_deny says, and never lifts or shortens one."""
     code, answer = _refusal_answer(resp)
     reason = code or f"HTTP {resp.status_code}"
     now = _now()
-    job = os.environ.get("GITHUB_WORKFLOW") or "not run from GitHub Actions"
-    since = (block or {}).get("since") or datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    new = {"since": since, "last_try": now, "reason": reason, "status": resp.status_code, "job": (block or {}).get("job") or job}
+    job = _job_name()
+    deny, why = _is_deny_page(resp, code), None
+    if deny:
+        _mark_runner_refused(now)
+        why = _record_deny(acct)
+        if not block and not why:
+            _email_single_deny(answer, cause=f"HTTP {resp.status_code} {reason}")
+            return
+    since = (block or {}).get("since") or _utc(now)
+    if deny and block:      # the pause keeps its reason, status and history; only the next test login moves
+        new = dict(block, last_try=now)
+    else:
+        new = {"since": since, "last_try": now, "reason": reason, "status": resp.status_code,
+               "job": (block or {}).get("job") or job}
     in_a_row = ""
     if _is_key_allowance(new):
         new["count"] = _allowance_count(block) + 1 if block and _is_key_allowance(block) else 1
@@ -490,7 +679,8 @@ def _block_after_refusal(acct, block, resp) -> None:
             f"IG refused the login ({reason}) - IG logins paused",
             f"IG refused the login: HTTP {resp.status_code}, errorCode {code}.\n"
             f"IG's answer: {answer}.\n"
-            f"Job: {job}.\n\n"
+            f"Job: {job}.\n"
+            + (f"Why every job is paused: {why}.\n" if why else "") + "\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"{when}"
             "If the account is locked or the password or API key changed, contact IG.",
@@ -510,8 +700,9 @@ def _block_after_refusal(acct, block, resp) -> None:
         _pause_email(
             "IG logins still paused after more than 2 hours",
             f"IG has refused logins for more than 2 hours: {new['count']} request-limit refusals in a row, paused "
-            f"since {since} ({reason}).\n"
-            f"Job: {job}.\n\n"
+            f"since {since} ({new['reason']}).\n"
+            + (f"The latest refusal was IG's block page ('{DENY_PAGE_TITLE}'), not the request limit.\n" if deny else "")
+            + f"Job: {job}.\n\n"
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"One test login is now made every {_pause_s(new) // 60} minutes; the next after {_probe_due(new)}.\n"
             "When IG accepts it, the jobs resume by themselves and you get another email.",
@@ -584,9 +775,14 @@ class IGSession:
     def authenticate(self):
         """Authenticate with IG and store session tokens. While IG is refusing this account's login, every job is
         held to one test login per pause interval (see "Login pause" above); any other call raises IGLoginBlocked
-        without contacting IG. A process that may not act on live data raises db_pool.LiveAccessRefused first."""
+        without contacting IG, and IGRunnerDenied on a runner IG's block page refused. A process that may not
+        act on live data raises db_pool.LiveAccessRefused first."""
         _db_pool.live_access("IG login", write=False)
         acct = self._account_id
+        denies = _read_deny(acct)
+        refused = _runner_refused(denies)
+        if refused:
+            raise IGRunnerDenied(refused)
         block = _read_block(acct)
         if block and _now() - float(block.get("last_try") or 0) < _pause_s(block):
             raise IGLoginBlocked(block)
@@ -612,6 +808,7 @@ class IGSession:
         log.info("IG authentication successful")
         if block:
             _lift_block(acct, block)
+        _stamp_accepted(acct, denies)
 
     # ------------------------------------------------------------------------------------------------------------------
 
@@ -728,6 +925,7 @@ def _try_login() -> tuple:
     reached = logins that REACHED IG (a connection never made is not counted; a dropped answer is):
       "ok"          -- logged in;
       "refused"     -- IG answered 4xx (detail carries IG's errorCode); never retried;
+      "blocked" / "denied" -- nothing sent: logins paused, or IG's block page refused this runner;
       "unreachable" -- no usable answer: connection not made, IG 5xx, timeout, dropped answer;
                        retried only when the connection was never made;
       "error"       -- a code or configuration fault, incl. an HTTP error with no status attached; never retried.
@@ -743,6 +941,9 @@ def _try_login() -> tuple:
         try:
             session.ensure_authenticated()
             return "ok", "", reached + 1
+        except IGRunnerDenied as e:                       # this runner was refused: nothing was sent to IG
+            log.error(f"IG login not attempted: {e}")
+            return "denied", str(e), reached
         except IGLoginBlocked as e:                       # paused after a refusal: nothing was sent to IG
             log.error(f"IG login not attempted: {e}")
             return "blocked", str(e), reached
@@ -783,7 +984,7 @@ def _try_login() -> tuple:
 
 
 _LOGIN_NOTES = {"refused": "IG LOGIN REFUSED", "unreachable": "IG UNREACHABLE", "error": "IG LOGIN ERROR",
-                "blocked": "IG LOGINS PAUSED", "not_allowed": "IG ACCESS NOT ALLOWED"}
+                "blocked": "IG LOGINS PAUSED", "denied": "IG REFUSED THIS RUNNER", "not_allowed": "IG ACCESS NOT ALLOWED"}
 
 
 def login_for_job(job: str):

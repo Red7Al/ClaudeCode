@@ -364,7 +364,10 @@ def run(mode, window_days, source, tickers=None, slack=False, use_ig=None, max_s
     ig_login_note = None
     if use_ig and total:
         try:
+            import ig_shim
             from ig_shim import login_for_job
+            # P-127: the IG cross-check is optional here, and failing this step would stop the Morning Chain's report.
+            ig_shim.DENY_FAILS_RUN = False
             ig_login_note = login_for_job("price audit")
         except Exception as e:
             log.error(f"ig_shim unavailable ({type(e).__name__}: {e}) - no IG cross-check this run")

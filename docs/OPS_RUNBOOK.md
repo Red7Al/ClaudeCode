@@ -111,7 +111,8 @@ A green run is not proof the user-visible output is correct. Check where it actu
 ### IG logins paused (`app_config` key `ig_login_pause:<account>`)
 
 A refused login pauses every job's IG logins, with one email; the first accepted test login lifts it, with a second
-email. The wait before the next test login follows IG's latest refusal. For HTTP 403
+email. The exception is IG's block page (see "IG's block page" below), which by itself stops only the runner it
+refused. The wait before the next test login follows IG's latest refusal. For HTTP 403
 `error.public-api.exceeded-api-key-allowance` (IG's API-key request limit) it depends on how many such refusals there
 have been in a row (`count` in the pause record; a record without one is 1): 5, 10, 20, 30, 30, 30 minutes after
 refusals 1 to 6, then 115. A `count` that is not a whole number of 1 or more is taken as 1 and the value is logged.
@@ -132,6 +133,29 @@ the pause: ...`, with the sender's own failure above it; that email is not tried
 
 A pause with any other refusal in it sends its lift email without the daily limit. How long IG's limit lasts is unproven
 (P-86).
+
+#### IG's block page (P-127, owner 2026-12-14; `app_config` key `ig_login_pause:<account>:deny`)
+
+Applies only to HTTP 403 with no errorCode and an HTML page titled exactly `Custom Deny Page for IG Sites`. Any other
+refusal, including another title, a 401 or a 403 with an errorCode, pauses every job as above. Why IG refuses some
+runners is unproven.
+
+- **The refused runner** (run id, attempt and job in Actions; the host name elsewhere) sends no other login for 115
+  minutes, for any account. Its later steps are told through `IG_RUNNER_DENIED` (written to `GITHUB_ENV`).
+- **Its run fails**: a process that was refused, or blocked because its runner was, exits 1 even if its code carried
+  on, and `auto_close_failed_opens.py` reports it as an error. Exception: `price_audit.py` (the Morning Chain's report
+  jobs need that step), which carries on without the IG cross-check and notes `IG LOGIN REFUSED` or
+  `IG REFUSED THIS RUNNER` in its audit row.
+- **Other jobs carry on.** One email a day at most for single refusals (`ig_deny_emails:<day>`), naming the job that did
+  no IG work; later ones that day are in the job log as `IG login pause email not sent: ...`.
+- **Every job pauses** for 115 minutes, with the usual start email saying why, when a second runner is refused with no
+  accepted login in between (within 150 minutes), or on the third block page within 150 minutes, accepted logins or
+  not. It also pauses if the block-page record cannot be read or written; the email names the cause.
+- **A block page during a pause** never lifts or shortens it and keeps its reason: only the next test login moves (in
+  a request-limit pause it also counts as one more refusal in a row).
+- A refused run's own work is lost and not retried: an Order Bridge pass waits for the next one, and a same-day volume
+  judgement can be missed if it was that exchange's last closing window. Two jobs refused at the same instant can be
+  counted as one, so the pause of every job can come one refusal late.
 
 ---
 
@@ -418,7 +442,7 @@ yourself.
 1. Between 00:30 and 01:30 UTC, only on a Reliability GO, dispatch `trading-ig-listing-evidence.yml` by hand (it stops itself by 03:15; the bars file job runs
    first, so the IG part is shorter).
 2. Read the run log, and before 06:00 check there is no IG login pause (`app_config` key `ig_login_pause:<account>`
-   with a `last_try`).
+   with a `last_try`), and that the run log has no line `IG's block page refused` (a single block page pauses nothing).
 3. Confirm the 03:30 Morning Chain and the 06:00 Order Bridge logged in to IG.
 4. Only after a clean night, enable the schedule: Setup Cron Jobs, mode `repair`, title `IG Listing Evidence`.
 5. On any refusal, switch the cron-job.org job off again.

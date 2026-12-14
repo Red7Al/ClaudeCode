@@ -345,6 +345,10 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                                   r.get("ticker"), deal, detail or "IG did not confirm the close")
         finally:
             db.close()
+    except ig_shim.IGRunnerDenied as exc:
+        # IG's block page refused this runner (P-127): other jobs carry on and may send no email, so this run must go red.
+        log.error("auto-close pass NOT run, IG refused this runner: %s", exc)
+        summary["error"] = str(exc)[:300]
     except ig_shim.IGLoginBlocked as exc:
         # IG logins are paused after a refusal (ig_shim "Login pause"): no login was sent, nothing was asked of
         # the broker, and the pause already emails once at its start and once at its end. Exiting 1 here made
