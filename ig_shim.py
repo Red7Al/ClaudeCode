@@ -4265,8 +4265,9 @@ SIZING_ALERT_BELOW = 0.25    # alert when the risk used is under this share of b
 
 
 def sizing_sanity_check(ticker: str, sized: dict, profile: dict) -> bool:
-    """P-04 check 2 (owner 2026-11-11): log IG's available funds, the total balance and the risk this order is
-    sized on, and email when that risk is under SIZING_ALERT_BELOW of balance x the profile's risk_per_trade.
+    """P-04 check 2 (owner 2026-11-11): email IG's available funds, the total balance and the risk this order is
+    sized on when that risk is under SIZING_ALERT_BELOW of balance x the profile's risk_per_trade.
+    The log says only that the check ran (P-129: the Actions log is public); the figures go in the email.
     Measured trigger: 2026-11-09 risk 1.57 against a 2.00% setting, i.e. sized on about GBP 78 available.
     Returns True when an alert was raised. Never raises."""
     try:
@@ -4275,8 +4276,7 @@ def sizing_sanity_check(ticker: str, sized: dict, profile: dict) -> bool:
         if not (bal and risk is not None and rpt > 0):
             return False
         expected = float(bal) * rpt
-        log.info(f"{ticker}: sizing - balance {bal}, available {avail}, risk {risk:.2f} "
-                 f"(setting {rpt:.2%} of balance = {expected:.2f})")
+        log.info("sizing checked")
         if risk >= SIZING_ALERT_BELOW * expected:
             return False
         from notify import alert_system_error

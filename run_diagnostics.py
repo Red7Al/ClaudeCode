@@ -329,10 +329,8 @@ def test_ig_health() -> dict:
         from ig_shim import health_check
         r = health_check()
         if r["status"] == "OK":
-            bal   = r.get("balance", "?")
-            avail = r.get("available", "?")
-            pos   = r.get("open_positions", 0)
-            return ok("IG health", f"balance={bal} available={avail} positions={pos}")
+            # No figure here: this is print()ed into a PUBLIC Actions log, which log_mask does not cover (P-129).
+            return ok("IG health", "connected (account figures not logged: public repository)")
         else:
             return fail("IG health", r.get("error", "Unknown"))
     except Exception as e:

@@ -184,3 +184,57 @@ def test_gap_the_epic_on_a_trade_line_is_masked():
 def test_gap_a_reconciler_position_error_hides_the_instrument():
     out = log_mask.mask_line(f"could not write the positions row for AAA.AX {DEAL}: RuntimeError: x")
     assert "AAA.AX" not in out, out
+
+
+# ── P-129: account figures in the public log. Every figure below is an invented sentinel ─────────────────────────────
+
+@pytest.mark.parametrize("line", [
+    "balance=918273.55",
+    "available: 515151.25",
+    "available funds (515151.25) exceeded",
+    "Equity 777333.5",
+    "open positions=4242",
+    "deposit 636363",
+    "sizing - balance 918273.55, available 515151.25",
+])
+def test_an_account_figure_is_masked(line):
+    out = log_mask.mask(STAMP + line)
+
+    assert out.startswith(STAMP)
+    assert [s for s in ("918273", "515151", "777333", "4242", "636363") if s in out] == []
+
+
+def test_diagnostics_prints_no_account_figure(monkeypatch, capsys, caplog):
+    """print() is not masked, so the line must not hold the figures at all."""
+    import run_diagnostics
+    monkeypatch.setattr("ig_shim.health_check", lambda: {"status": "OK", "balance": 918273.55,
+                                                          "available": 515151.25, "open_positions": 4242})
+    monkeypatch.setattr("notify.slack_enabled", lambda channel: False)
+
+    with caplog.at_level("DEBUG"):
+        run_diagnostics.post_report([run_diagnostics.test_ig_health()], ["NVDA"])
+
+    out = capsys.readouterr().out
+    assert "IG health" in out and "account figures not logged" in out
+    assert [s for s in ("918273", "515151", "4242") if s in out + caplog.text] == []
+
+
+@pytest.mark.parametrize("risk, alerted", [(17.25, True), (20000.25, False)])
+def test_the_sizing_check_logs_no_figure_and_the_email_keeps_them(monkeypatch, capsys, caplog, risk, alerted):
+    import ig_shim
+    sent = []
+    monkeypatch.setattr("notify.alert_system_error", lambda *a, **k: sent.append(a))
+
+    with caplog.at_level("DEBUG"):
+        got = ig_shim.sizing_sanity_check(
+            "ZZSENT", {"balance": 918273.55, "available": 515151.25, "risk_amount": risk}, {"risk_per_trade": 0.0234})
+
+    shown = caplog.text + capsys.readouterr().out
+    assert got is alerted and "sizing checked" in shown
+    assert [s for s in ("ZZSENT", "918273", "515151", "17.25", "20000", "2.34", "21487", "%") if s in shown] == []
+    if alerted:
+        detail = sent[0][3]
+        for kept in ("ZZSENT", "0%", "17.25", "2.34%", "918273.55", "21487.60", "515151.25"):
+            assert kept in detail, kept
+    else:
+        assert sent == []

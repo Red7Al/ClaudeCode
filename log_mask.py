@@ -12,8 +12,9 @@
 # What it masks:
 #   * email addresses and IG deal ids (and WATCH- placeholders), and an instrument written before an order state
 #     (PENDING, FILLED ...), wherever they appear;
-#   * on a TRADE LINE (one with a deal id, BUY or SELL, an entry/stop/limit/level/size/pnl value, "@ number" or a
-#     pound sign): every number, and the instrument written beside BUY/SELL or at the start of the message.
+#   * on a TRADE LINE (one with a deal id, BUY or SELL, an entry/stop/limit/level/size/pnl value, "@ number", a
+#     pound sign, or a balance/available/equity/positions/deposit figure): every number, and the instrument written
+#     beside BUY/SELL or at the start of the message.
 # What it cannot do: recognise an instrument named elsewhere in a sentence, or anything written with print().
 # A line that carries those must not put them in the log in the first place.
 #
@@ -28,7 +29,9 @@ import sys
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 DEAL = re.compile(r"\bDIA[A-Z0-9]{9,}\b|\bWATCH-[\w.^=-]+")
-TRADE_LINE = re.compile(r"<deal>|\b(?:BUY|SELL)\b|\b(?:entry|stop|limit|level|size|pnl)\b\s*[=:]?\s*-?\d|@ ?\d|£", re.I)
+# The account-figure words are a backstop (P-129): the lines that logged them were changed at source.
+TRADE_LINE = re.compile(r"<deal>|\b(?:BUY|SELL)\b|\b(?:entry|stop|limit|level|size|pnl)\b\s*[=:]?\s*-?\d"
+                        r"|\b(?:balance|available(?:\s+funds)?|equity|positions|deposit)\b[\s=:(]*-?\d|@ ?\d|£", re.I)
 _TICKER = r"(?=[A-Z0-9.^=-]*[A-Z^=.])[A-Z0-9^][A-Z0-9.^=-]{0,11}"
 BEFORE_SIDE = re.compile(rf"(?<![\w.]){_TICKER}(?=\s+(?:BUY|SELL)\b)")
 AFTER_SIDE = re.compile(rf"(\b(?:BUY|SELL)\s+(?:(?:STOP|LIMIT)\s+)?(?:\d+(?:\.\d+)?\s+x\s+)?){_TICKER}(?![\w])")
