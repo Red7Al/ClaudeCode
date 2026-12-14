@@ -1,6 +1,6 @@
 """P-86: HTTP 403 exceeded-api-key-allowance on a login is IG's request limit, so the wait after refusal 1 to 6 in a row
 is 5, 10, 20, 30, 30, 30 minutes, then 115; every other refusal keeps 115. Its start and lift emails go at most once per
-UTC day each. The REAL IGSession, pause code and notify._email_alert run; the fakes are test_ig_login_pause's (HTTP,
+UTC day each, except the first different refusal and the 7th refusal in a row. The REAL IGSession, pause code and notify._email_alert run; the fakes are test_ig_login_pause's (HTTP,
 clock, email)."""
 import json
 import logging
@@ -104,6 +104,8 @@ def test_near_misses_of_the_allowance_refusal_keep_115_minutes(ig, monkeypatch, 
 WAITS_MIN = [5, 10, 20, 30, 30, 30, 115, 115]
 LIFTED = "IG accepting logins again - jobs resumed"
 STARTED = f"IG refused the login ({KEY_CODE}) - IG logins paused"
+LONG = "IG logins still paused after more than 2 hours"
+CHANGED = f"IG login refusal changed ({INVALID}) - IG logins still paused"
 
 
 def _record(ig):
@@ -132,7 +134,7 @@ def test_the_whole_sequence_of_waits(ig, monkeypatch):
     for n, minutes in enumerate(WAITS_MIN, start=1):
         assert _record(ig)["count"] == n
         _refused_after(ig, minutes)
-    assert len(ig["emails"]) == 1
+    assert [e["subject"] for e in ig["emails"]] == [STARTED, LONG]
 
 
 def test_an_accepted_login_starts_the_count_again(ig, monkeypatch):
@@ -243,3 +245,70 @@ def test_no_email_sender_is_logged_with_the_pause_cause(ig, monkeypatch, caplog)
     said = [r.getMessage() for r in caplog.records]
     assert any("no email sender configured" in m for m in said)
     assert any("email not sent" in m and KEY_CODE in m for m in said) and ig["emails"] == []
+
+
+def _subjects(ig):
+    return [e["subject"] for e in ig["emails"]]
+
+
+def test_a_different_refusal_is_emailed_once_with_the_daily_email_used_up(ig, monkeypatch):
+    _utc_day_follows_the_clock(ig, monkeypatch)
+    _pause_and_lift(ig, monkeypatch)                      # uses the day's start and lift emails
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    ig["now"] += 60
+    assert _login(_job()) == "refused" and len(ig["emails"]) == 2
+    _answers(ig, monkeypatch, 401, INVALID)
+    _refused_after(ig, 5)
+    assert _subjects(ig)[2:] == [CHANGED]
+    text = ig["emails"][2]["text"]
+    due = datetime.fromtimestamp(ig["now"] + 115 * 60, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    assert f"HTTP 401, errorCode {INVALID}" in text and f"next test login is after {due}" in text
+    _refused_after(ig, 115)                               # the same refusal again: nothing more
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    _refused_after(ig, 115)                               # back to the request limit: nothing
+    _answers(ig, monkeypatch, 401, INVALID)
+    _refused_after(ig, 5)                                 # and different again in the same pause: still nothing
+    assert len(ig["emails"]) == 3
+
+
+def test_the_seventh_refusal_is_emailed_and_so_is_that_pauses_lift(ig, monkeypatch):
+    _utc_day_follows_the_clock(ig, monkeypatch)
+    _pause_and_lift(ig, monkeypatch)
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    ig["now"] += 60
+    assert _login(_job()) == "refused"
+    started = ig["now"]
+    for minutes in WAITS_MIN[:5]:                         # refusals 2 to 6: nothing sent
+        _refused_after(ig, minutes)
+    assert len(ig["emails"]) == 2
+    _refused_after(ig, WAITS_MIN[5])                      # the 7th
+    assert _record(ig)["count"] == 7 and _subjects(ig)[2:] == [LONG]
+    assert ig["now"] - started > 2 * 3600
+    assert "7 request-limit refusals in a row" in ig["emails"][2]["text"]
+    _refused_after(ig, 115)                               # the 8th
+    assert len(ig["emails"]) == 3
+    _accepted_after(ig, monkeypatch, 115 * 60)
+    assert _subjects(ig)[2:] == [LONG, LIFTED]
+
+
+def test_a_pause_lifted_before_the_seventh_refusal_keeps_the_daily_limit(ig, monkeypatch):
+    _utc_day_follows_the_clock(ig, monkeypatch)
+    _pause_and_lift(ig, monkeypatch)
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    ig["now"] += 60
+    assert _login(_job()) == "refused"
+    for minutes in WAITS_MIN[:5]:
+        _refused_after(ig, minutes)
+    assert _record(ig)["count"] == 6
+    _accepted_after(ig, monkeypatch, 30 * 60)
+    assert _subjects(ig) == [STARTED, LIFTED]
+
+
+def test_a_mixed_pause_reaching_seven_sends_no_long_pause_email(ig, monkeypatch):
+    _answers(ig, monkeypatch, 401, INVALID)
+    assert _login(_job()) == "refused"
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    _refused_after(ig, 115)
+    for minutes in WAITS_MIN[:6]:
+        _refused_after(ig, minutes)
+    assert _record(ig)["count"] == 7 and len(ig["emails"]) == 1

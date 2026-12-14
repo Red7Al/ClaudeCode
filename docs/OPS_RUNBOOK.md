@@ -115,12 +115,19 @@ email. The wait before the next test login follows IG's latest refusal. For HTTP
 `error.public-api.exceeded-api-key-allowance` (IG's API-key request limit) it depends on how many such refusals there
 have been in a row (`count` in the pause record; a record without one is 1): 5, 10, 20, 30, 30, 30 minutes after
 refusals 1 to 6, then 115. For any other refusal it is 115 minutes. An accepted login, or any other refusal, starts the
-count again. A change of refusal during a pause is logged, not emailed.
+count again. A change of refusal during a pause is logged, not emailed, with one exception below.
 
 A pause made only of request-limit refusals sends its start email and its lift email at most once per UTC day each
 (`app_config` key `ig_allowance_emails:<day>`); the rest are in the job log as `IG login pause email not sent: ... --
-cause of the pause: ...`. So after the day's two emails, a later request-limit pause is not emailed, however long it
-lasts. A pause with any other refusal in it keeps its emails as before. How long IG's limit lasts is unproven (P-86).
+cause of the pause: ...`. Two emails about such a pause are not limited per day:
+
+- its first different refusal (for example a password refusal): one email naming the new cause and the next test login;
+  later changes in the same pause are not emailed;
+- its 7th refusal in a row (the move to 115 minutes, more than 2 hours refused): one "still paused" email, and that
+  pause's lift email is then sent whatever has been sent that day.
+
+A pause with any other refusal in it sends its lift email without the daily limit. How long IG's limit lasts is unproven
+(P-86).
 
 ---
 

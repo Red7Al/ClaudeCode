@@ -272,12 +272,15 @@ def get_db() -> pg8000.native.Connection:
 # One exception (P-86): while IG's latest refusal is its API-key request limit (HTTP 403 KEY_ALLOWANCE_CODE), the
 # wait follows how many such refusals there have been in a row (the record's "count"): KEY_ALLOWANCE_WAITS_S, then
 # LOGIN_PROBE_INTERVAL_S. An accepted login or any other refusal starts the count again. A pause made only of these
-# refusals sends its start and lift emails at most once per UTC day each. How long IG's limit lasts is UNPROVEN.
+# refusals sends its start and lift emails at most once per UTC day each. Two emails about it are not limited: its first
+# different refusal, and its refusal LONG_PAUSE_COUNT in a row (then its lift email is not limited either).
+# How long IG's limit lasts is UNPROVEN.
 # ======================================================================================================================
 
 LOGIN_PROBE_INTERVAL_S = 115 * 60      # every 2 hours, the Order Bridge's cadence, with 5 minutes' slack
 KEY_ALLOWANCE_CODE = "error.public-api.exceeded-api-key-allowance"
 KEY_ALLOWANCE_WAITS_S = tuple(minutes * 60 for minutes in (5, 10, 20, 30, 30, 30))   # after refusal 1 to 6 in a row
+LONG_PAUSE_COUNT = len(KEY_ALLOWANCE_WAITS_S) + 1     # this refusal in a row moves to 115 min: over 2 hours refused
 ALLOWANCE_EMAIL_BUCKET = "ig_allowance_emails"       # notify._email_alert's once-a-day record for these two emails
 _LOCAL_BLOCKS: dict = {}                # account id -> pause record, this process
 
@@ -464,7 +467,8 @@ def _block_after_refusal(acct, block, resp) -> None:
                     f"then {LOGIN_PROBE_INTERVAL_S // 60} minutes.\n"
                     "When IG accepts a login, the jobs resume by themselves.\n"
                     "This email and the 'accepting logins again' email are each sent at most once a day (UTC); later "
-                    "request-limit pauses the same day are written to the job logs only.\n")
+                    "request-limit pauses the same day are written to the job logs only, unless IG's refusal changes "
+                    "or the pause lasts more than 2 hours: then you are emailed.\n")
         else:
             when = (f"One test login is made every {_pause_s(new) // 60} minutes; the next after "
                     f"{_probe_due(new)}.\n"
@@ -478,18 +482,38 @@ def _block_after_refusal(acct, block, resp) -> None:
             f"{when}"
             "If the account is locked or the password or API key changed, contact IG.",
             once_a_day=f"HTTP {resp.status_code} {reason}" if allowance else None)
+    elif _allowance_only(block) and not _allowance_only(new):     # once per pause: other_refusal stays set
+        _pause_email(
+            f"IG login refusal changed ({reason}) - IG logins still paused",
+            f"IG logins have been paused since {since} for IG's request limit on the API key. IG's latest refusal is "
+            f"different: HTTP {resp.status_code}, errorCode {code}.\n"
+            f"IG's answer: {answer}.\n"
+            f"Job: {job}.\n\n"
+            "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
+            f"The next test login is after {_probe_due(new)}.\n"
+            "If the account is locked or the password or API key changed, contact IG.")
+    elif _allowance_only(new) and new["count"] == LONG_PAUSE_COUNT:
+        _pause_email(
+            "IG logins still paused after more than 2 hours",
+            f"IG has refused logins for more than 2 hours: {new['count']} request-limit refusals in a row, paused "
+            f"since {since} ({reason}).\n"
+            f"Job: {job}.\n\n"
+            "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
+            f"One test login is now made every {_pause_s(new) // 60} minutes; the next after {_probe_due(new)}.\n"
+            "When IG accepts it, the jobs resume by themselves and you get another email.")
 
 
 def _lift_block(acct, block) -> None:
     _write_block(acct, None)
     log.info(f"IG accepted the login - pause since {block.get('since')} lifted")
+    short_allowance = _allowance_only(block) and _allowance_count(block) < LONG_PAUSE_COUNT
     _pause_email(
         "IG accepting logins again - jobs resumed",
         f"IG accepted a login at {datetime.fromtimestamp(_now(), timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}.\n"
         f"IG logins had been paused since {block.get('since')} ({block.get('reason')}).\n"
         f"Job: {os.environ.get('GITHUB_WORKFLOW') or 'not run from GitHub Actions'}.\n"
         "Every job logs in again from now.",
-        once_a_day=f"HTTP {block.get('status')} {block.get('reason')}" if _allowance_only(block) else None)
+        once_a_day=f"HTTP {block.get('status')} {block.get('reason')}" if short_allowance else None)
 
 
 # ======================================================================================================================
