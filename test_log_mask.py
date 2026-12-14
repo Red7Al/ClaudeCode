@@ -196,6 +196,9 @@ def test_gap_a_reconciler_position_error_hides_the_instrument():
     "open positions=4242",
     "deposit 636363",
     "sizing - balance 918273.55, available 515151.25",
+    # A margin deficit makes the free balance negative (test-specialist, P-129: a mutant dropping "-?" survived).
+    "available: -515151.25",
+    "balance -918273.55",
 ])
 def test_an_account_figure_is_masked(line):
     out = log_mask.mask(STAMP + line)
