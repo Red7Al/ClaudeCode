@@ -469,3 +469,27 @@ def test_a_malformed_refusal_count_is_logged_and_taken_as_one(ig, monkeypatch, c
     _answers(ig, monkeypatch, 200, None)
     ig["now"] = T0 + 600
     assert _login(_job()) == "ok" and _subjects(ig)[-1] == LIFTED
+
+
+# ---- test-specialist additions on 9c96506 (kill mutants: no-count record logged as malformed; success reported as failed)
+
+def test_a_record_with_no_count_logs_no_error(ig, monkeypatch, caplog):
+    """A count-less record (8209aab's) is 1 by design, not malformed: no 'refusal count' error on any login."""
+    ig["store"]["ig_login_pause:ACC"] = json.dumps(
+        {"since": "2026-10-19 05:00 UTC", "last_try": T0, "reason": KEY_CODE, "status": 403, "job": "Closing Window"})
+    ig["posts"].append(T0)
+    _answers(ig, monkeypatch, 403, KEY_CODE)
+    with caplog.at_level(logging.INFO):
+        _refused_after(ig, 5)
+    assert _record(ig)["count"] == 2
+    assert not [r for r in caplog.records if "refusal count" in r.getMessage()]
+
+
+@pytest.mark.parametrize("status, code", [(403, KEY_CODE), (401, INVALID)])     # once-a-day path, unlimited path
+def test_a_start_and_lift_email_that_were_sent_are_not_reported_as_failed(ig, monkeypatch, caplog, status, code):
+    _answers(ig, monkeypatch, status, code)
+    with caplog.at_level(logging.INFO):
+        assert _login(_job()) == "refused"
+        _accepted_after(ig, monkeypatch, 115 * 60)
+    assert [e["subject"] for e in ig["emails"]] == [f"IG refused the login ({code}) - IG logins paused", LIFTED]
+    assert _send_failures(caplog) == []
