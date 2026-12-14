@@ -268,7 +268,8 @@ def empty_database(request):
 
 @pytest.fixture(autouse=True)
 def _ig_login_pause_in_memory(monkeypatch):
-    """ig_shim keeps its IG-login pause (owner 2026-10-19) in app_config under "ig_login_pause:<account>". No test
+    """ig_shim keeps its IG-login pause (owner 2026-10-19) in app_config under "ig_login_pause:<account>", and the
+    day's allowance-pause emails (P-86) under "ig_allowance_emails:<day>". No test
     may read or write those live rows: each test gets an empty in-memory store for those keys (every other key
     reaches config_store as before) and an empty process record. config_store is patched rather than ig_shim so
     this fixture never imports ig_shim, whose import loads .env."""
@@ -279,12 +280,13 @@ def _ig_login_pause_in_memory(monkeypatch):
         yield
         return
     store, real_get, real_set = {}, config_store.get_value, config_store.set_value
+    mine = ("ig_login_pause:", "ig_allowance_emails:")
 
     def get_value(key, default=""):
-        return store.get(key, default) if key.startswith("ig_login_pause:") else real_get(key, default)
+        return store.get(key, default) if key.startswith(mine) else real_get(key, default)
 
     def set_value(key, value, updated_by=""):
-        if key.startswith("ig_login_pause:"):
+        if key.startswith(mine):
             store[key] = value
             return True
         return real_set(key, value, updated_by)

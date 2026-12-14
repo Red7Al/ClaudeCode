@@ -111,9 +111,16 @@ A green run is not proof the user-visible output is correct. Check where it actu
 ### IG logins paused (`app_config` key `ig_login_pause:<account>`)
 
 A refused login pauses every job's IG logins, with one email; the first accepted test login lifts it, with a second
-email. The wait before the next test login follows IG's latest refusal: 5 minutes for HTTP 403
-`error.public-api.exceeded-api-key-allowance` (IG's API-key request limit), 115 minutes for anything else. A change of
-refusal during a pause is logged, not emailed. How long IG's limit lasts is unproven (P-86).
+email. The wait before the next test login follows IG's latest refusal. For HTTP 403
+`error.public-api.exceeded-api-key-allowance` (IG's API-key request limit) it depends on how many such refusals there
+have been in a row (`count` in the pause record; a record without one is 1): 5, 10, 20, 30, 30, 30 minutes after
+refusals 1 to 6, then 115. For any other refusal it is 115 minutes. An accepted login, or any other refusal, starts the
+count again. A change of refusal during a pause is logged, not emailed.
+
+A pause made only of request-limit refusals sends its start email and its lift email at most once per UTC day each
+(`app_config` key `ig_allowance_emails:<day>`); the rest are in the job log as `IG login pause email not sent: ... --
+cause of the pause: ...`. So after the day's two emails, a later request-limit pause is not emailed, however long it
+lasts. A pause with any other refusal in it keeps its emails as before. How long IG's limit lasts is unproven (P-86).
 
 ---
 

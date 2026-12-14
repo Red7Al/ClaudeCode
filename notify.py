@@ -1236,6 +1236,7 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     every job is a fresh process: at most one email per job run (specialist: ~45 identical emails an hour at peak without it)."""
     if not (os.environ.get("RESEND_API_KEY")
             or (os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"))):
+        log.warning(f"alert not emailed -- no email sender configured: {subject}")
         return False
     import trade_email
     if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection
