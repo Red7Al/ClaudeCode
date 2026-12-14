@@ -1,4 +1,4 @@
-name: Supabase database backup (2026-10-23)
+name: Supabase database backup (2026-12-14)
 
 # Self-managed logical backup of the Supabase Postgres DB (user 2026-08-02, P-25). Supabase's own scheduled
 # backups are a paid feature; this is the free alternative — a read-only pg_dump to a compressed
@@ -79,11 +79,17 @@ jobs:
         run: |
           set -euo pipefail
           f="supabase-$stamp.dump"
-          entries=$(/usr/lib/postgresql/17/bin/pg_restore --list "$f" | grep -vc '^;')
-          tables=$(/usr/lib/postgresql/17/bin/pg_restore --list "$f" | grep -c ' TABLE DATA ')
+          # The listing goes to a file first. Never pipe pg_restore into `grep -q`: it exits at its first match while
+          # pg_restore is still writing, and pipefail then fails a good dump (run 49179169722, P-132).
+          toc="$RUNNER_TEMP/dump-toc.txt"
+          /usr/lib/postgresql/17/bin/pg_restore --list "$f" > "$toc" \
+            || { echo "pg_restore --list could not read $f (its error is above)" >&2; exit 1; }
+          # `|| true`: grep -c exits 1 on a count of 0, which must reach the named check below, not end the step here.
+          entries=$(grep -vc '^;' "$toc" || true)
+          tables=$(grep -c ' TABLE DATA ' "$toc" || true)
           echo "$f: $(stat -c %s "$f") bytes, $entries entries, $tables tables with data"
           [ "$tables" -gt 0 ] || { echo "dump holds no table data" >&2; exit 1; }
-          /usr/lib/postgresql/17/bin/pg_restore --list "$f" | grep -q " TABLE public price_history " \
+          grep -q " TABLE public price_history " "$toc" \
             || { echo "dump lacks the price_history table definition" >&2; exit 1; }
           key="$RUNNER_TEMP/ionos_key"; printf '%s\n' "$IONOS_SSH_KEY" > "$key"; chmod 600 "$key"
           ssh="ssh -i $key -p $IONOS_PORT -o BatchMode=yes -o StrictHostKeyChecking=accept-new ${IONOS_USER}@${IONOS_HOST}"
