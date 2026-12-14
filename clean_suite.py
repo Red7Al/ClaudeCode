@@ -57,9 +57,14 @@ def build_tree(dest: Path) -> list:
 
 
 def remove_tree(dest: Path) -> None:
-    subprocess.run(["git", "worktree", "remove", "--force", str(dest)], cwd=ROOT, capture_output=True)
+    """Remove the worktree build_tree made, and no other record: never `git worktree prune`, which deletes every
+    record whose folder it cannot see (P-23). A failure is printed, not raised: this runs in a `finally`."""
+    done = subprocess.run(["git", "worktree", "remove", "--force", str(dest)], cwd=ROOT, capture_output=True,
+                          text=True)
     shutil.rmtree(dest, ignore_errors=True)
-    subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
+    if done.returncode:
+        print(f"clean_suite: git worktree remove {dest} failed (exit {done.returncode}): {done.stderr.strip()} -- "
+              f"any record of it stays in .git/worktrees", file=sys.stderr, flush=True)
 
 
 def main(args) -> int:
