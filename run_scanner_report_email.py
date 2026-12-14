@@ -36,6 +36,10 @@ import os
 import subprocess
 import sys
 
+import log_mask
+
+# This job logs before anything imports db_pool, which is where the public-log mask is otherwise installed (P-129).
+log_mask.install_if_actions()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("run_scanner_report_email")
 
@@ -340,8 +344,13 @@ def _removed_html(removed, last_sent, error=None):
             f'<ul style="margin:0;padding-left:18px;font-size:13px">{items}</ul>')
 
 
+# The workflow's default restriction. A token, because GitHub prints inputs and step env into the PUBLIC run log
+# (security R5, P-129); the address it stands for is config.EMAIL_RECIPIENTS.
+OWNER_TOKEN = "owner"
+
+
 def _only_recipients() -> set:
-    """Restrict the run to specific addresses (user 2026-08-23: "just for eahind@yahoo.co.uk for now").
+    """Restrict the run to specific addresses (user 2026-08-23: the owner's own, for now).
 
     This report has never actually run since it was written on 2026-08-07, so the first live send is also
     the first time anyone sees its output. Going straight to every enabled account holder would make that
@@ -350,9 +359,20 @@ def _only_recipients() -> set:
 
     A user who is skipped by this filter is NOT counted as failed and gets no log_event, because nothing
     went wrong for them -- they simply were not in scope for this run.
+
+    The entry `owner` stands for config.EMAIL_RECIPIENTS; if that names nobody the run stops, because an empty
+    restriction would deliver to everyone.
     """
     raw = os.environ.get("SCANNER_EMAIL_ONLY", "")
-    return {a.strip().lower() for a in raw.replace(";", ",").split(",") if a.strip()}
+    only = {a.strip().lower() for a in raw.replace(";", ",").split(",") if a.strip()}
+    if OWNER_TOKEN in only:
+        from config import EMAIL_RECIPIENTS
+        owner = {a.strip().lower() for a in EMAIL_RECIPIENTS if a.strip()}
+        if not owner:
+            raise SystemExit("Scanner report email NOT sent: the run is restricted to 'owner' but "
+                             "config.EMAIL_RECIPIENTS names no address.")
+        only = (only - {OWNER_TOKEN}) | owner
+    return only
 
 
 def main():
@@ -361,8 +381,9 @@ def main():
 
     only = _only_recipients()
     if only:
-        log.warning("RESTRICTED RUN: delivering only to %s; every other account holder is skipped.",
-                    ", ".join(sorted(only)))
+        # A count, never the addresses: this log is public.
+        log.warning("RESTRICTED RUN: delivering only to %d address(es); every other account holder is skipped.",
+                    len(only))
 
     snap = _load_snapshot()
     if not snap.get("records"):
@@ -414,9 +435,9 @@ def main():
                 pass
         else:
             failed += 1
-            log.warning(f"scanner report email NOT sent to {name} <{email}>")
+            log.warning(f"scanner report email NOT sent to {name} (the send's own error is logged above)")
 
-    scope = f" [restricted to {', '.join(sorted(only))}]" if only else ""
+    scope = f" [restricted to {len(only)} address(es)]" if only else ""
     log.info(f"Scanner report email run complete: {sent} sent, {skipped} skipped "
              f"(disabled/no email/out of scope), {failed} failed{scope}")
     try:

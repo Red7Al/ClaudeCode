@@ -1,8 +1,17 @@
 """Tests for run_scanner_report_email.py (ChangeRequest P-07, 2026-08-07: daily Scanner Report email)."""
 
-import pytest
+import os
+import subprocess
+import sys
+from pathlib import Path
 
+import pytest
+import yaml
+
+import log_mask
 import run_scanner_report_email as rse
+
+ROOT = Path(__file__).resolve().parent
 
 
 @pytest.fixture(autouse=True)
@@ -156,10 +165,97 @@ def test_the_workflow_defaults_to_the_restricted_address():
     wf = yaml.safe_load((Path(__file__).parent / ".github" / "workflows"
                          / "trading-scanner-report-email.yml").read_text(encoding="utf-8"))
 
-    assert wf[True]["workflow_dispatch"]["inputs"]["only"]["default"] == "eahind@yahoo.co.uk"
+    # A token, not an address: Actions prints inputs and step env into the PUBLIC log (P-129).
+    assert wf[True]["workflow_dispatch"]["inputs"]["only"]["default"] == "owner"
+    assert wf[True]["workflow_call"]["inputs"]["only"]["default"] == "owner"
     steps = wf["jobs"]["email"]["steps"]
     assert any("snapshot" in (s.get("name") or "").lower() for s in steps), (
         "a runner has no snapshot and Storage is 402; without seeding it the run silently sends nothing")
+
+
+# -- P-129 (security R5): the run log is public ------------------------------------------------------------
+
+def test_the_owner_token_is_the_owners_address(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "EMAIL_RECIPIENTS", ["Owner@Example.com"])
+    monkeypatch.setenv("SCANNER_EMAIL_ONLY", "owner")
+    assert _sre._only_recipients() == {"owner@example.com"}
+
+    monkeypatch.setenv("SCANNER_EMAIL_ONLY", "Owner; second@example.com")
+    assert _sre._only_recipients() == {"owner@example.com", "second@example.com"}
+
+
+@pytest.mark.parametrize("configured", [[], ["  "]])
+def test_the_owner_token_with_no_address_stops_the_run(monkeypatch, configured):
+    """An empty restriction means EVERYONE, so an owner token that resolves to nothing must stop, with its cause."""
+    import config
+    monkeypatch.setattr(config, "EMAIL_RECIPIENTS", configured)
+    monkeypatch.setenv("SCANNER_EMAIL_ONLY", "owner")
+    with pytest.raises(SystemExit, match="EMAIL_RECIPIENTS"):
+        _sre._only_recipients()
+
+
+def test_a_restricted_run_with_a_failed_send_logs_no_address(monkeypatch, caplog):
+    """The restriction warning, the NOT-sent line and the closing summary each printed the address."""
+    import web_store
+    from hvf_web import server, web_users as wu
+    import trade_email
+    batches = []
+    monkeypatch.setattr(wu, "list_users",
+                        lambda: [{"name": "Alex", "email": "eahind@yahoo.co.uk", "enabled": True}])
+    monkeypatch.setattr(wu, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(web_store, "append_batch", lambda source, text, **k: batches.append(text))
+    monkeypatch.setattr(server, "_load_snapshot", lambda: {"records": [{"ticker": "X"}], "generated_utc": "g"})
+    monkeypatch.setattr(_sre, "screen_rows", lambda name: ([], False))
+    monkeypatch.setattr(_sre, "_load_sent", lambda name: None)
+    monkeypatch.setattr(_sre, "email_body", lambda *a, **k: ("s", "t", "<p>h</p>"))
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda *a, **k: False)
+    monkeypatch.setenv("SCANNER_EMAIL_ONLY", "owner")
+
+    with caplog.at_level("INFO", logger="run_scanner_report_email"):
+        assert _sre.main() == 1
+
+    assert "NOT sent to Alex" in caplog.text
+    assert "restricted to 1 address" in caplog.text
+    assert "@" not in caplog.text, caplog.text
+    assert batches and "@" not in batches[0]
+
+
+def test_an_address_logged_by_this_job_is_masked_in_actions_before_the_database_is_loaded():
+    """db_pool installs the mask when first imported, which in this job was after the first log line."""
+    env = dict(os.environ, GITHUB_ACTIONS="true", PYTHONIOENCODING="utf-8")
+    code = ("import sys, run_scanner_report_email as s; assert 'db_pool' not in sys.modules; "
+            "s.log.error('could not reach someone@example.com')")
+    run = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "<email>" in run.stderr and "someone@" not in run.stderr, run.stderr
+
+
+def test_no_workflow_value_carries_an_address_or_switches_on_smtp_debug():
+    """Every value in a workflow can be echoed into the public log. smtplib's debug output print()s the recipients,
+    the message and the base64 login to stderr, past log_mask and past GitHub's secret masking."""
+    def values(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                yield str(k)
+                yield from values(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from values(v)
+        else:
+            yield str(node)
+
+    files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    assert len(files) > 40
+    carrying, debugging = [], []
+    for f in files:
+        found = list(values(yaml.safe_load(f.read_text(encoding="utf-8"))))
+        if any(log_mask.EMAIL.search(v) for v in found):
+            carrying.append(f.name)
+        if any("EMAIL_DEBUG" in v for v in found):
+            debugging.append(f.name)
+    assert not carrying, f"an email address is in a workflow value: {carrying}"
+    assert not debugging, f"EMAIL_DEBUG prints SMTP traffic into a public log: {debugging}"
 
 
 def test_resend_failure_falls_back_to_yahoo(monkeypatch):

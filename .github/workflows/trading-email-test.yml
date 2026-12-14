@@ -1,4 +1,4 @@
-name: Trade Email Test (2026-06-09)
+name: Trade Email Test (2026-12-14)
 
 # One-shot: send a sample trade-open email (IBM, with price/volume/HVF charts) via
 # Yahoo SMTP to config.EMAIL_RECIPIENTS, to verify end-to-end delivery. Dispatch
@@ -20,7 +20,8 @@ jobs:
       YAHOO_USER:           ${{ secrets.YAHOO_USER }}
       YAHOO_APP_PASSWORD:   ${{ secrets.YAHOO_APP_PASSWORD }}
       RESEND_API_KEY:       ${{ secrets.RESEND_API_KEY }}
-      EMAIL_DEBUG:          "1"
+      # No SMTP debug output here: it print()s the recipients, the message and the base64 login into this PUBLIC
+      # log (P-129).
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

@@ -495,10 +495,13 @@ account-owner address**.
 
 ```bash
 gh workflow run trading-email-test.yml --ref main
-gh workflow run trading-scanner-report-email.yml --ref main -f only="you@example.com"
+gh workflow run trading-scanner-report-email.yml --ref main        # only=owner, the default
 ```
 
-The Scanner Report is restricted to one address by default and is **not yet scheduled**.
+The Scanner Report is restricted by default (`only` = `owner`, meaning `config.EMAIL_RECIPIENTS`) and is sent by
+the Morning Chain (job 3). The repository is public and GitHub prints every workflow input and step env value into the
+run log, so never put an address in a workflow; one typed into `only` on a hand dispatch is printed there. Never set
+`EMAIL_DEBUG` in a workflow: SMTP debug output prints the recipients, the message and the login (P-129).
 
 ---
 

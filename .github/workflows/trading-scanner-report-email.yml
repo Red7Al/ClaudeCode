@@ -1,4 +1,4 @@
-name: Scanner Report Email (daily — 2026-10-11)
+name: Scanner Report Email (daily — 2026-12-14)
 
 # Emails each enabled web user their own Scanner Report. Triggered by cron-job.org via workflow_dispatch —
 # NEVER add a schedule: block (GitHub-native cron is banned, user directive 2026-06-07).
@@ -7,10 +7,11 @@ name: Scanner Report Email (daily — 2026-10-11)
 # ("Email the scanner report each day to the account holder"), complete with its own regression suite --
 # and nothing ever invoked it, so it had never executed once and no account holder had ever received one.
 #
-# RESTRICTED BY DEFAULT. `only` defaults to the requester's own address (user 2026-08-23: "just for
-# eahind@yahoo.co.uk for now"), because the first live send is also the first time anyone sees this
-# report's output. Clear the input to deliver to every enabled account holder, once the content has been
-# reviewed. Users outside the restriction are skipped, not failed.
+# RESTRICTED BY DEFAULT. `only` defaults to `owner`, the address in config.EMAIL_RECIPIENTS (user 2026-08-23:
+# the requester's own address for now), because the first live send is also the first time anyone sees this
+# report's output. Never make an address the default, or type one here: the repository is public, and GitHub
+# prints every input and step env value into the run log (P-129). Clear the input to deliver to every
+# enabled account holder, once the content has been reviewed. Users outside the restriction are skipped, not failed.
 on:
   # Callable so trading-morning-chain.yml can run it in sequence (2026-09-05). The chain
   # exists because these jobs were separately scheduled with GUESSED gaps between them, and
@@ -22,13 +23,13 @@ on:
       only:
         required: false
         type: string
-        default: 'eahind@yahoo.co.uk'
+        default: 'owner'
   workflow_dispatch:
     inputs:
       only:
-        description: 'Comma-separated addresses to deliver to. EMPTY = every enabled account holder.'
+        description: 'owner (default), or comma-separated addresses (printed in the PUBLIC log). EMPTY = everyone.'
         required: false
-        default: 'eahind@yahoo.co.uk'
+        default: 'owner'
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
