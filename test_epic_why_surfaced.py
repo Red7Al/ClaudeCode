@@ -28,9 +28,12 @@ def _alerts(monkeypatch):
 
 
 def _open(monkeypatch, get_epic):
+    import config_store
+    # P-118: the market gate fails closed, so these tests give it a readable (empty) deny-list and a UNIVERSE ticker.
+    monkeypatch.setattr(config_store, "get_disabled_markets", lambda strict=False: [])
     monkeypatch.setattr(ig_shim, "get_epic", get_epic)
     monkeypatch.setattr(ig_shim, "check_circuit_breakers", lambda *a, **k: (True, ""))
-    return ig_shim.open_trade(user_id="u1", ticker="TST", direction="BUY", size=1.0, stop_distance=1.0,
+    return ig_shim.open_trade(user_id="u1", ticker="AAPL", direction="BUY", size=1.0, stop_distance=1.0,
                               limit_distance=2.0, session_name="WEB_BRIDGE", signal_summary="s")
 
 

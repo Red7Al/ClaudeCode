@@ -881,6 +881,14 @@ _MISSED_TRADE_CLASSES = [
     # (class, substring matched in reason, corrective action)
     # Order request failed AFTER it may have reached IG (owner 2026-11-14): three distinct classes, listed FIRST so a word
     # in the quoted cause can never reclassify them, and so one state's alert never dedupes away another's escalation.
+    # The market gate could not be read (owner 2026-12-11, P-118): FIRST, so a word in the quoted cause (cap, reject)
+    # can never reclassify it. config_store.GATE_FAIL_CLOSED is the prefix.
+    ("MARKET_GATE", "market gate failed closed",
+     "No order was sent to IG: the Markets Admin deny-list (or the gate itself) could not be read, so the system "
+     "refused the order rather than risk ordering a disabled market. The cause is quoted above. Check IG working "
+     "orders and positions for this instrument first; an earlier run may already have placed it. Then place the order "
+     "by hand from the details below if you want it; a later Order Bridge pass will try again once the database "
+     "answers."),
     ("ORDER_LIVE_AT_IG", "live at ig (deal",
      "IG holds the order and it has been recorded; nothing to do unless the details look wrong."),
     ("ORDER_NOT_PLACED", "not placed -- the request failed",
@@ -1001,7 +1009,8 @@ def format_order_details(o: dict) -> str:
 
 
 def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary: str = "",
-                       silent: bool = False, recipients=None, email: bool = False, order: dict = None):
+                       silent: bool = False, recipients=None, email: bool = False, order: dict = None,
+                       capped: bool = False):
     """
     A TRADEABLE signal fired but the trade was NOT placed — surface it to #alerts
     so a missed opportunity is never silent. (User directive 2026-06-09.)
@@ -1018,6 +1027,11 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
     repeats bump the occurrence counter silently. The day's full picture is posted
     once by summarize_missed_trades() at session close. If the DB is unavailable
     the alert posts anyway (fail-open — never silent).
+
+    capped=True (owner 2026-12-11, P-118): the email goes through _email_alert (once a day per subject, at most
+    ALERT_EMAILS_PER_DAY, bucket "order_not_placed_emails") instead of straight to send_simple_email. A repeat
+    occurrence still reaches _email_alert, so an email that failed to send is tried again on the next bridge pass;
+    _email_alert alone stops a second copy. Nothing else is repeated.
     """
     reason_class, corrective = _classify_missed_trade(reason)
     # Owner 2026-06-24: the account-size / funds skips stay in the daily digest, never mailed one by one.
@@ -1060,7 +1074,7 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         else:
             _EMAILED_NO_DB.add(_k)
 
-    if occurrences > 1:
+    if occurrences > 1 and not (capped and (email or reason_class == "RISK_CAP")):
         log.info(f"Missed trade {ticker} {direction} {reason_class} — "
                  f"occurrence #{occurrences} today, alert suppressed (deduped)")
         return
@@ -1072,17 +1086,24 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         # Owner 2026-11-11: a trigger that passed every limit but was not ordered because IG's smallest size
         # breaks the risk cap is EMAILED AT THE TIME ("I would like to see the MISS at the time - not at end of a
         # working day"), to the email held in that user's configuration ("the email account used should be the one
-        # for the user order"). Once per ticker/direction/day: `occurrences > 1` returned above.
+        # for the user order"). Once per ticker/direction/day: `occurrences > 1` returned above, except capped=True,
+        # where _email_alert dedupes (and retries a send that failed).
         try:
-            from trade_email import send_simple_email
-            send_simple_email(
-                f"Order NOT placed: {ticker} {direction} ({'risk cap' if reason_class == 'RISK_CAP' else reason_class})",
-                f"{ticker} {direction} triggered and passed your limits, but no order was placed."
-                f"\n\n{reason}\n\nWhat to do: {corrective}\n"
-                + (f"\n{format_order_details(order)}\n" if order else ""),
-                recipients=recipients)
+            subject = f"Order NOT placed: {ticker} {direction} ({'risk cap' if reason_class == 'RISK_CAP' else reason_class})"
+            body = (f"{ticker} {direction} triggered and passed your limits, but no order was placed."
+                    f"\n\n{reason}\n\nWhat to do: {corrective}\n"
+                    + (f"\n{format_order_details(order)}\n" if order else ""))
+            if capped:
+                _email_alert(subject, body, bucket="order_not_placed_emails", recipients=recipients)
+            else:
+                from trade_email import send_simple_email
+                send_simple_email(subject, body, recipients=recipients)
         except Exception as e:
             log.warning(f"risk-cap miss email failed for {ticker}: {e}")
+    if occurrences > 1:
+        log.info(f"Missed trade {ticker} {direction} {reason_class} — occurrence #{occurrences} today, "
+                 f"no second alert (the capped email sends once, or retries a failed send)")
+        return
     if silent:
         log.info(f"Missed trade (silent, logged not alerted) {ticker} {direction} "
                  f"{reason_class}: {reason}")
@@ -1236,7 +1257,9 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     must tell the two apart.
     No sender configured: nothing is sent. The count cannot be recorded (database down): sent anyway, but only ONE email per
     running process in total (_ALERTED_NO_DB; owner 2026-11-15, option B). The shared daily ceiling cannot hold then, because
-    every job is a fresh process: at most one email per job run (specialist: ~45 identical emails an hour at peak without it)."""
+    every job is a fresh process: at most one email per job run (specialist: ~45 identical emails an hour at peak without it).
+    The claim is recorded BEFORE the send; a send that returns False releases it (the daily count and the one outage-time
+    email), so a later call tries again. Returns True only when a sender accepted the email."""
     if not (os.environ.get("RESEND_API_KEY")
             or (os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"))):
         log.warning(f"alert not emailed -- no email sender configured: {subject}")
@@ -1260,7 +1283,8 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     if len(sent) >= cap:
         log.warning(f"{cap} {bucket} emails already sent today -- not emailed: {subject}")
         return False
-    if not config_store.set_value(key, json.dumps({"sent": sent + [sig]}), updated_by="notify"):
+    claimed = config_store.set_value(key, json.dumps({"sent": sent + [sig]}), updated_by="notify")
+    if not claimed:
         # The database refused: send anyway (owner 2026-11-15: an outage is exactly when the alert is wanted), but ONE
         # email per running process in total (owner 2026-11-15, option B: "too many emails and I will ignore them"), since
         # the shared count cannot be kept. Later alerts of this run are logged, not mailed.
@@ -1271,8 +1295,16 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
         log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {subject}")
     from trade_email import send_simple_email
     sent_ok = send_simple_email(subject=subject, text=text, **({"recipients": recipients} if recipients else {}))
-    if not sent_ok and on_send_failure:
-        on_send_failure()
+    if not sent_ok:
+        _ALERTED_NO_DB.discard((key, sig))
+        # `sent` as read above, not read again: a second read that failed would come back empty and wipe the day's count.
+        released = config_store.set_value(key, json.dumps({"sent": sent}), updated_by="notify")
+        if claimed and not released:
+            log.error(f"alert email was not sent and its claim could not be released -- it will NOT be tried again today: {subject}")
+        else:
+            log.warning(f"alert email was not sent -- it will be tried again: {subject}")
+        if on_send_failure:
+            on_send_failure()
     return sent_ok
 
 

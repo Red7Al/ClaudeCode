@@ -282,8 +282,8 @@ def _ig_login_pause_in_memory(monkeypatch):
     store, real_get, real_set = {}, config_store.get_value, config_store.set_value
     mine = ("ig_login_pause:", "ig_allowance_emails:")
 
-    def get_value(key, default=""):
-        return store.get(key, default) if key.startswith(mine) else real_get(key, default)
+    def get_value(key, default="", **kw):
+        return store.get(key, default) if key.startswith(mine) else real_get(key, default, **kw)
 
     def set_value(key, value, updated_by=""):
         if key.startswith(mine):

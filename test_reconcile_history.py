@@ -19,6 +19,7 @@ import ig_shim
 import reconcile_fills as rf
 import run_cron_watch as cw
 import working_order_state as wos
+from trade_email import send_simple_email as _REAL_SEND   # before the world fixture fakes it
 
 UTC = dt.timezone.utc
 CUTOFF = "2026-08-01T00:00:00"
@@ -887,3 +888,47 @@ def test_the_repair_leaves_a_close_whose_account_owner_is_unclear():
                           now=NOW, owners=[])
 
     assert rep["inserts"] == [] and any("CLOSE1" in u and "NOT recorded" in u for u in rep["unresolved"])
+
+
+def test_a_mismatch_email_that_fails_to_send_is_sent_on_the_next_pass_and_only_then_marked_told(world, monkeypatch):
+    import trade_email
+    outcomes, tried = [False], []
+    monkeypatch.setattr(trade_email, "send_simple_email",
+                        lambda **kw: tried.append(kw) or (outcomes.pop(0) if outcomes else True))
+    told = []
+    for _pass in range(4):
+        rf.run(user="Alex", apply=True)
+        told.append((len(tried), len(world["store"][rf.HEARTBEAT_KEY]["told"])))
+
+    assert told == [(0, 0), (1, 0), (2, 1), (2, 1)]
+
+
+def test_a_mismatch_email_refused_by_resend_is_resent_next_pass_and_once_it_is_accepted(world, monkeypatch, caplog):
+    """The REAL send_simple_email and Resend sender run (no stub of the send); only the HTTP answer is fed. Resend
+    answers HTTP 500 on pass 2, so the email is not marked told and its day-claim is released; pass 3 sends it (HTTP 200);
+    pass 4 sends nothing more."""
+    import requests
+    import trade_email
+    monkeypatch.setattr(trade_email, "send_simple_email", _REAL_SEND)
+    for name in ("YAHOO_USER", "YAHOO_APP_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    answers, posted = [500, 200], []
+
+    class _Resend:
+        def __init__(self, status): self.status_code, self.text = status, "resend answered"
+
+    def post(url, **kw):
+        assert "resend" in url, url                      # nothing else may be called
+        posted.append(kw["json"]["subject"])
+        return _Resend(answers.pop(0) if answers else 200)
+    monkeypatch.setattr(requests, "post", post)
+
+    told = []
+    for _pass in range(4):
+        rf.run(user="Alex", apply=True)
+        told.append((len(posted), len(world["store"][rf.HEARTBEAT_KEY]["told"])))
+
+    assert told == [(0, 0), (1, 0), (2, 1), (2, 1)]
+    assert len(set(posted)) == 1 and "IG reconcile" in posted[0]
+    assert "Resend API 500" in caplog.text and "it will be tried again" in caplog.text

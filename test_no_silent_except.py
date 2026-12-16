@@ -41,7 +41,7 @@ BASELINE = {
     "hvf_web/scheduled_jobs.py": 1,
     "hvf_web/server.py": 35,
     "hvf_web/web_users.py": 1,
-    "ig_shim.py": 34,
+    "ig_shim.py": 26,
     "instrument_dossier.py": 6,
     "instrument_metrics.py": 2,
     "instrument_name.py": 5,

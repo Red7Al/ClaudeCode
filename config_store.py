@@ -11,8 +11,9 @@
 # Primary use: per-source trade-execution toggles ("exec_AUS_MONITOR" = 'false' stops that monitor placing trades —
 # scanning/reporting continue). Enforced at the two order entry points in ig_shim (open_trade and
 # place_hvf_order_from_sig), so every source — session monitors, the web bridge — passes through the same gate.
-# Missing key = enabled (default true); the gate FAILS OPEN on a DB error so a Supabase blip cannot silently stop
-# trading, and the web Config tab records who flipped what.
+# Missing key = enabled (default true); the direction/location filters and the exec switch FAIL OPEN on a DB error so a
+# Supabase blip cannot silently stop trading. The MARKET gate (Markets Admin deny-list) FAILS CLOSED (owner 2026-12-11,
+# P-118: new orders must not go in when it cannot be read), and the web Config tab records who flipped what.
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
@@ -42,6 +43,16 @@ EXEC_DESCRIPTIONS = {
     "UK_MONITOR":  "Automatic trading in the UK session (FTSE 100/250 equities)",
     "US_MONITOR":  "Automatic trading in the US session (NASDAQ / S&P 500 equities, every 5 minutes)",
 }
+
+
+class ConfigUnreadable(RuntimeError):
+    """get_value(strict=True) could not read app_config (database unreachable, pool full, bad query). Distinct from an
+    empty or missing key, which is a normal read."""
+
+
+# Prefix of every refusal made because the market gate could not be read or decided (owner 2026-12-11, P-118).
+# notify classifies on it (MARKET_GATE) and ig_shim logs at ERROR when a reason starts with it.
+GATE_FAIL_CLOSED = "market gate failed closed"
 
 
 def _ensure(db):
@@ -80,12 +91,17 @@ def _request_settings():
     return cached
 
 
-def get_value(key: str, default: str = "") -> str:
+def get_value(key: str, default: str = "", strict: bool = False) -> str:
+    """Read one app_config value. A read error returns `default` (logged), unless strict=True (owner 2026-12-11, P-118:
+    a caller that must not act on a guess): then it raises ConfigUnreadable naming the real cause. A missing key is a
+    normal read in both modes."""
     try:
         settings = _request_settings()
         if settings is not None:
             return settings.get(key, default)
     except Exception as e:
+        if strict:
+            raise ConfigUnreadable(f"app_config '{key}' unreadable: {type(e).__name__}: {e}") from e
         log.warning(f"config read failed for {key} (default '{default}'): {e}")
         return default
     try:
@@ -98,6 +114,8 @@ def get_value(key: str, default: str = "") -> str:
         finally:
             db.close()
     except Exception as e:
+        if strict:
+            raise ConfigUnreadable(f"app_config '{key}' unreadable: {type(e).__name__}: {e}") from e
         log.warning(f"config read failed for {key} (default '{default}'): {e}")
         return default
 
@@ -203,24 +221,34 @@ def get_trade_filters() -> dict:
     return out
 
 
-def get_disabled_markets() -> list:
+def get_disabled_markets(strict: bool = False) -> list:
     """Admin deny-list from the Markets (Admin) switch (user 2026-07-11): markets switched OFF for
     everyone. Unlike trade_markets (an owner allow-list), this is enforced in the order path so a
-    disabled market is kept out of PROCESSING — not just hidden in the UI (user 2026-07-13)."""
-    v = get_value("markets_disabled", "")
+    disabled market is kept out of PROCESSING — not just hidden in the UI (user 2026-07-13).
+    strict=True raises ConfigUnreadable when the list cannot be read (trade_allowed uses it)."""
+    v = get_value("markets_disabled", "", strict=strict)
     return [x.strip() for x in v.split(",") if x.strip()]
 
 
 def trade_allowed(direction: str = None, market: str = None, location: str = None) -> tuple:
     """Trade-filter gate (user 2026-07-03, Config tab): direction is BULL/BEAR; market/location as in
-    the scanner. A missing/empty stored filter = allow all; unknown attribute values pass (fail OPEN).
+    the scanner. A missing/empty stored filter = allow all; unknown attribute values pass.
     A market in the admin deny-list (markets_disabled) is always blocked (user 2026-07-13).
+    The MARKET check FAILS CLOSED (owner 2026-12-11, P-118): when `market` is given and the deny-list cannot be read,
+    the order is refused with a reason starting GATE_FAIL_CLOSED that names the cause. The direction/location filters
+    still fail OPEN on a read error. market=None skips the market check.
     Returns (allowed, reason)."""
-    try:
+    if market:
         # Admin market kill-switch first: a disabled market never reaches IG, regardless of the
         # owner allow-list below (user 2026-07-13 — keep filtered-out markets out of the order path).
-        if market and market in get_disabled_markets():
+        try:
+            denied = get_disabled_markets(strict=True)
+        except Exception as e:
+            return False, (f"{GATE_FAIL_CLOSED}: market {market} not checked, the Markets Admin deny-list is "
+                           f"unreadable ({type(e).__name__}: {e})")
+        if market in denied:
             return False, f"market {market} is disabled (Markets Admin)"
+    try:
         f = get_trade_filters()
         if direction and f["directions"] and direction not in f["directions"]:
             return False, f"direction {direction} not in allowed {f['directions']}"
@@ -266,6 +294,16 @@ def location_of_ticker(ticker: str) -> str:
     if t.endswith((".PA", ".AS", ".MI", ".BR", ".OL", ".LS", ".IR")):
         return "Europe"
     return "US"
+
+
+def market_of_ticker(ticker: str):
+    """The market of a ticker: the first market in run_hvf_report.UNIVERSE order that lists it (first wins, as in
+    hvf_web/build_snapshot.py's record loop, so a share in two indices has one market). None if no market lists it."""
+    from run_hvf_report import UNIVERSE
+    for market, tickers in UNIVERSE.items():
+        if ticker in tickers:
+            return market
+    return None
 
 
 def monitor_enabled(session_name: str) -> bool:

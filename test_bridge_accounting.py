@@ -223,7 +223,8 @@ def test_only_the_post_limit_caller_mails_and_never_the_manual_button():
     # ig_shim mails: the post-limit miss (P-04, not for the manual button) and, owner 2026-11-14, every failed order
     # request in place_working_order (IG 4xx refusal, a rejection, the unconfirmed-outcome check, a failed record write): money may be live at IG, and
     # the email carries the order so the user can place it. 2026-11-30: the WATCHING-refusal email (_promote_watching_order, order hold)
-    # (once a day, deduped). 1 + 4 + 1 = 6. Nothing else mails per occurrence.
-    assert counts == {"ig_shim.py": 6}, counts
+    # (once a day, deduped); P-118 (owner 2026-12-11): the market-gate fail-closed refusal (_refuse_on_gate, capped).
+    # 1 + 4 + 1 + 1 = 7. Nothing else mails per occurrence.
+    assert counts == {"ig_shim.py": 7}, counts
     # WEB_MANUAL ("Create an order") is shown the reason on the page: it is not also mailed.
     assert 'email=(session_name != "WEB_MANUAL")' in pathlib.Path("ig_shim.py").read_text(encoding="utf8")

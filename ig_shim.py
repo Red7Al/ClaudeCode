@@ -1033,6 +1033,55 @@ def _profile_recipients(profile):
         return None
 
 
+def _order_gate(ticker, session_name, bull, market=None, location=None):
+    """THE pre-order gate (Config switches + trade filters), shared by open_trade and place_hvf_order_from_sig.
+    Returns None when the order may go on, else the refusal reason (owner 2026-12-11, P-118). The execution switch and the
+    direction/location filters fail OPEN on a config error (config_store); the MARKET gate fails CLOSED: a market that
+    cannot be named, a deny-list that cannot be read, or anything in this function raising refuses the order, with a
+    reason starting config_store.GATE_FAIL_CLOSED that names the cause."""
+    try:
+        from config_store import (GATE_FAIL_CLOSED, monitor_enabled, trade_allowed, location_of_ticker,
+                                  market_of_ticker)
+        if not monitor_enabled(session_name):
+            return f"trade execution for {session_name} is switched OFF (Config) — no order placed"
+        market = market or market_of_ticker(ticker)
+        if not market:
+            return f"{GATE_FAIL_CLOSED}: market of {ticker} unknown (not in run_hvf_report.UNIVERSE)"
+        _ok, _why = trade_allowed(direction=("BULL" if bull else "BEAR"), market=market,
+                                  location=location or location_of_ticker(ticker))
+        if not _ok:
+            return _why if _why.startswith(GATE_FAIL_CLOSED) else f"blocked by trade filters (Config) — {_why}"
+        return None
+    except Exception as e:
+        return f"market gate failed closed: the trade gate raised {type(e).__name__}: {e}"
+
+
+def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True):
+    """Refuse an order on the gate: record why for the order page, log it (ERROR when it failed closed, INFO otherwise)
+    and, only for a fail-closed refusal and email=True, email the account holder the order details (CLAUDE.md
+    failed-order alert rule; capped). No IG call, no get_epic. The ERROR line is public (Actions logs): it names no
+    instrument and no raw exception text; the page (LAST_ORDER_SKIP) and the email carry the full cause.
+    With no known account holder (recipients empty) the owner alone is told, with no order details (security SME)."""
+    LAST_ORDER_SKIP[ticker] = why
+    failed_closed = why.startswith("market gate failed closed")
+    if failed_closed:
+        _kind = re.search(r"\b\w*(?:Error|Exception)\b", why)
+        log.error(f"<instrument>: order refused, market gate failed closed"
+                  f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
+    else:
+        log.info(f"{ticker}: {why}.")
+    if failed_closed and email:
+        try:
+            from notify import alert_missed_trade
+            if not recipients:
+                from config import EMAIL_RECIPIENTS
+                recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
+            alert_missed_trade(ticker, direction, why, signal_summary, recipients=recipients, email=True,
+                               capped=True, order=order)
+        except Exception as e:
+            log.error(f"<instrument>: market-gate refusal email failed ({type(e).__name__}) -- the reason is on the order page")
+
+
 def calculate_position_size(epic: str, stop_distance: float,
                             risk_amount: float,
                             available_funds: float = None) -> tuple[float, float]:
@@ -2634,20 +2683,14 @@ def open_trade(
     """
 
     # Step 0 — Per-source execution toggle + trade filters (user 2026-07-03, Config tab). CHECKED
-    # LIVE on every trade (fresh DB read — the config can change while a user is online). Fails OPEN
-    # on any config error.
-    try:
-        from config_store import monitor_enabled, trade_allowed, location_of_ticker
-        if not monitor_enabled(session_name):
-            log.info(f"{ticker}: trade execution for {session_name} is switched OFF (Config) — trade not placed.")
-            return None
-        _ok, _why = trade_allowed(direction=("BULL" if direction == "BUY" else "BEAR"),
-                                  location=location_of_ticker(ticker))
-        if not _ok:
-            log.info(f"{ticker}: blocked by trade filters (Config) — {_why}.")
-            return None
-    except Exception:
-        pass
+    # LIVE on every trade (fresh DB read — the config can change while a user is online). The market gate FAILS
+    # CLOSED (owner 2026-12-11, P-118): see _order_gate.
+    _why = _order_gate(ticker, session_name, bull=(direction == "BUY"))
+    if _why:
+        _refuse_on_gate(ticker, direction, _why, signal_summary, _profile_recipients({"user_id": user_id}),
+                        {"ticker": ticker, "epic": None, "direction": direction, "otype": "MARKET", "size": size,
+                         "entry": None, "stop": None, "limit": None})
+        return None
 
     # Step 1 — Circuit breakers (session_name enables per-session + per-instrument caps)
     ok, reason = check_circuit_breakers(user_id, ticker, session_name)
@@ -4467,20 +4510,16 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         return None
 
     # Per-source execution toggle + trade filters (user 2026-07-03, Config tab): a source switched
-    # off, or a direction/market/location outside the configured allow-lists, places NO orders.
-    try:
-        from config_store import monitor_enabled, trade_allowed, location_of_ticker
-        if not monitor_enabled(session_name):
-            log.info(f"{ticker}: trade execution for {session_name} is switched OFF (Config) — no working order.")
-            return None
-        _dir = "BULL" if sig.get("hvf_type") == "BULLISH" else "BEAR"
-        _ok, _why = trade_allowed(direction=_dir, market=sig.get("index"),
-                                  location=sig.get("location") or location_of_ticker(ticker))
-        if not _ok:
-            log.info(f"{ticker}: blocked by trade filters (Config) — {_why}.")
-            return None
-    except Exception:
-        pass   # gate fails OPEN — a config error must never stop trading
+    # off, or a direction/market/location outside the configured lists, places NO orders. The market gate
+    # FAILS CLOSED (owner 2026-12-11, P-118): an unreadable deny-list or a raising gate refuses the order.
+    _why = _order_gate(ticker, session_name, bull=(sig.get("hvf_type") == "BULLISH"), market=sig.get("index"),
+                       location=sig.get("location"))
+    if _why:
+        _refuse_on_gate(ticker, direction, _why, str(sig.get("primaries_fired") or ""), _profile_recipients(profile),
+                        {"ticker": ticker, "epic": None, "direction": direction, "otype": "STOP/LIMIT", "size": None,
+                         "entry": entry, "stop": stop, "limit": None, "target": target},
+                        email=(session_name != "WEB_MANUAL"))
+        return None
 
     # Quality floor (user 2026-06-29): only route a setup to a LIVE IG working order when its pattern
     # Quality is over WO_MIN_QUALITY (50). Below that it stays report-only — never becomes an order.

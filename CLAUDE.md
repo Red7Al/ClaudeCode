@@ -279,6 +279,11 @@ workflow file changes, put today's date in its `name:`.
     (`ig_shim.IDENTITY_AUTO_HOLD`).
   - Once tested, only proven IG mappings can be ordered. **Not built.** Enforcement would block 2,041 of 2,097 today.
   - The priority is then to make about 2,000 instruments tradeable (proven), then get it tested and live.
+  - **The market gate fails closed (owner 2026-12-11: "yes, during database hiccup new orders should not go in"; P-118).** If
+    `markets_disabled` or the gate cannot be read or raises, a new order is refused, the cause is logged and the account holder is
+    emailed the order details (`config_store.trade_allowed`, `GATE_FAIL_CLOSED`). Only the market deny-list does this: the direction/
+    location filters and the exec switch (`monitor_enabled`) still fail open on a read error. Built and test-specialist SHIP'd
+    2026-12-16; NOT pushed, NOT deployed (`docs/STATUS.md` 0i).
   - **The removed-row block is enforced (owner 2026-12-01: "B - enforce the block - i want to trust trades 100%").** A
     ticker with an uncleared `epic_lookup_removed` row and no cached or pinned epic is not searched on IG and not ordered
     until instrument-master clears the row (`ig_shim.EPIC_REMOVED_ENFORCE`). The evidence search

@@ -407,7 +407,7 @@ def _resend_is_down(ig, monkeypatch, login_status, login_code):
         if "resend" in url:
             ig["emails"].append(k["json"])
             down = _Resp(login_status, login_code)
-            down.status_code = 500
+            down.status_code = ig.get("resend_status", 500)       # tests set ig["resend_status"] = 200 when Resend recovers
             return down
         ig["posts"].append(ig["now"])
         return _Resp(*answer)
@@ -439,17 +439,53 @@ def test_a_start_or_lift_email_that_fails_to_send_is_an_error_naming_subject_and
 
 
 def test_an_email_withheld_by_the_daily_limit_is_not_reported_as_a_failed_send(ig, monkeypatch, caplog):
+    """A genuine withhold: Resend accepts the start and the lift email; the day's second start email is withheld
+    (already emailed today), so nothing is sent for it and no send failure is logged."""
+    _utc_day_follows_the_clock(ig, monkeypatch)
+    ig["resend_status"] = 200
     answer = _resend_is_down(ig, monkeypatch, 403, KEY_CODE)
     _login(_job())
     answer[:] = [200, None]
     ig["now"] = T0 + 300
     _login(_job())
+    assert _subjects(ig) == [STARTED, LIFTED]
     caplog.clear()
     answer[:] = [403, KEY_CODE]
     ig["now"] = T0 + 600
     with caplog.at_level(logging.INFO):
         assert _login(_job()) == "refused"
-    assert len(ig["emails"]) == 2 and _send_failures(caplog) == []
+    assert _subjects(ig) == [STARTED, LIFTED] and _send_failures(caplog) == []
+    assert any(r.getMessage().startswith("IG login pause email not sent: " + STARTED) for r in caplog.records)
+
+
+def test_resend_down_every_pause_retries_its_email_and_a_recovered_resend_sends_exactly_once(ig, monkeypatch, caplog):
+    """The claim is released when a send fails, so each pause of the day tries again and logs FAILED to send (subject and
+    cause); once Resend answers, the next pause's start email goes once and a further pause that day is withheld."""
+    _utc_day_follows_the_clock(ig, monkeypatch)
+    answer = _resend_is_down(ig, monkeypatch, 403, KEY_CODE)
+    with caplog.at_level(logging.INFO):
+        for _ in range(3):                                # three pauses the same day, Resend down all the time
+            answer[:] = [403, KEY_CODE]
+            ig["now"] += 60
+            assert _login(_job()) == "refused"
+            answer[:] = [200, None]
+            ig["now"] += 115 * 60
+            assert _login(_job()) == "ok"
+    started = [s for s in _subjects(ig) if s == STARTED]
+    failed = [m for m in _send_failures(caplog) if STARTED in m]
+    assert len(started) == 3 and len(failed) == 3
+    assert all(f"cause of the pause: HTTP 403 {KEY_CODE}" in m for m in failed)
+    ig["resend_status"] = 200                             # Resend recovers
+    before = len(ig["emails"])
+    for _ in range(2):
+        answer[:] = [403, KEY_CODE]
+        ig["now"] += 60
+        assert _login(_job()) == "refused"
+        answer[:] = [200, None]
+        ig["now"] += 115 * 60
+        assert _login(_job()) == "ok"
+    sent_now = _subjects(ig)[before:]
+    assert sent_now.count(STARTED) == 1, sent_now
 
 
 @pytest.mark.parametrize("bad", ["abc", "3", "", [3], 2.5, float("inf"), 0, -1])

@@ -60,6 +60,8 @@ def test_a_database_error_raises(db):
 @pytest.mark.parametrize("tag", ["", "[working order] "])
 def test_the_missed_order_alert_is_the_hold_alone(db, monkeypatch, tag):
     got = []
+    import config_store
+    monkeypatch.setattr(config_store, "get_disabled_markets", lambda strict=False: [])   # P-118: gate fails closed
     monkeypatch.setattr(notify, "alert_missed_trade", lambda t, d, reason, *a, **k: got.append(reason))
     monkeypatch.setattr(ig_shim, "check_circuit_breakers", lambda *a, **k: (True, ""))
     monkeypatch.setattr(ig_shim, "_get_pending_working_order", lambda t, u: None)
