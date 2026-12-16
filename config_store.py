@@ -53,6 +53,14 @@ class ConfigUnreadable(RuntimeError):
 # Prefix of every refusal made because the market gate could not be read or decided (owner 2026-12-11, P-118).
 # notify classifies on it (MARKET_GATE) and ig_shim logs at ERROR when a reason starts with it.
 GATE_FAIL_CLOSED = "market gate failed closed"
+# A ticker that is in no scanned market is a FIXED state, not a failed read (owner 2026-12-14, answer "a", P-140): it is
+# refused for orders, with this wording, which notify classifies as NO_MARKET. Markets Admin cannot switch it, so
+# nothing is retried. Build the reason with no_market_reason().
+NO_MARKET_NEEDLE = "not in any scanned market"
+
+
+def no_market_reason(ticker: str) -> str:
+    return f"market of {ticker} unknown: {NO_MARKET_NEEDLE}, Markets Admin cannot switch it"
 
 
 def _ensure(db):
@@ -235,8 +243,9 @@ def trade_allowed(direction: str = None, market: str = None, location: str = Non
     the scanner. A missing/empty stored filter = allow all; unknown attribute values pass.
     A market in the admin deny-list (markets_disabled) is always blocked (user 2026-07-13).
     The MARKET check FAILS CLOSED (owner 2026-12-11, P-118): when `market` is given and the deny-list cannot be read,
-    the order is refused with a reason starting GATE_FAIL_CLOSED that names the cause. The direction/location filters
-    still fail OPEN on a read error. market=None skips the market check.
+    the order is refused with a reason starting GATE_FAIL_CLOSED that names the error's type (the reason reaches the page
+    and an email, and a database error's text can carry the host or user; the full error is logged). The direction/location
+    filters still fail OPEN on a read error. market=None skips the market check.
     Returns (allowed, reason)."""
     if market:
         # Admin market kill-switch first: a disabled market never reaches IG, regardless of the
@@ -244,8 +253,11 @@ def trade_allowed(direction: str = None, market: str = None, location: str = Non
         try:
             denied = get_disabled_markets(strict=True)
         except Exception as e:
+            from log_mask import hide_in
+            log.error(f"markets_disabled could not be read: {type(e).__name__}: {hide_in(e)}")
+            # ConfigUnreadable wraps the driver's error: name that one.
             return False, (f"{GATE_FAIL_CLOSED}: market {market} not checked, the Markets Admin deny-list is "
-                           f"unreadable ({type(e).__name__}: {e})")
+                           f"unreadable ({type(e.__cause__ or e).__name__})")
         if market in denied:
             return False, f"market {market} is disabled (Markets Admin)"
     try:

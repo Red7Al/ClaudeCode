@@ -1,5 +1,6 @@
 """notify._email_alert claims the day's slot before it sends. A send that returns False releases the claim, so it is
-tried again (reliability SME, 2026-12-12); and a capped "order NOT placed" email is retried on the bridge's next pass."""
+tried again (reliability SME, 2026-12-12); and a refusal ("order NOT placed") email is sent once per ticker, direction
+and day, however many bridge passes repeat it (owner 2026-12-15, P-141)."""
 import json
 
 import pytest
@@ -96,7 +97,7 @@ def test_guard_releasing_one_claim_keeps_the_others(wired):
     assert _claims(wired) == kept and len(kept) == 1
 
 
-# ---- the capped "order NOT placed" email on the bridge's later passes ----------------------------------------------
+# ---- the "order NOT placed" email on the bridge's later passes ----------------------------------------------------
 GATE = "market gate failed closed: the deny-list could not be read"
 
 
@@ -106,17 +107,13 @@ def _passes(monkeypatch, occurrences):
     monkeypatch.setattr(notify, "_send", lambda *a, **k: posted.append(a))
     for occ in occurrences:
         monkeypatch.setattr("db_pool.get_db", lambda occ=occ: _FakeDB(occ))
-        notify.alert_missed_trade("ZZQX", "BUY", GATE, email=True, capped=True)
+        notify.alert_missed_trade("ZZQX", "BUY", GATE, email=True)
     return posted
 
 
-def test_a_capped_email_that_failed_is_tried_on_the_next_pass(wired, monkeypatch):
-    wired["outcomes"] = [False]
-    posted = _passes(monkeypatch, (1, 2))
-    assert len(wired["tried"]) == 2 and len(_claims(wired)) == 1
-    assert len(posted) == 1, "the repeat retries the email only"
-
-
-def test_guard_a_capped_repeat_after_a_sent_email_sends_nothing(wired, monkeypatch):
+def test_a_refusal_repeat_after_a_sent_email_sends_nothing(wired, monkeypatch):
+    import trade_email
+    monkeypatch.setattr(trade_email, "send_simple_email",
+                        lambda subject, text, recipients=None: wired["tried"].append(subject) or True)
     posted = _passes(monkeypatch, (1, 2, 3))
     assert len(wired["tried"]) == 1 and len(posted) == 1

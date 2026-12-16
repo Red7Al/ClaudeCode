@@ -13,6 +13,14 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 - Push held until the P-102 evidence run (2026-12-17 00:45 UTC) has completed or stopped (owner choice C, 2026-12-16, on reliability and ig-integration recommendations). F2 xfail open.
 - Open: P-146 (open_trade holder lookup for non-owner users), P-147 (notify subject lines may print ticker/direction in public logs), P-148 (`LAST_ORDER_SKIP` can show the raw DB host/port on the order page). P-137 finding 7 (`_promote_watching_order` never calls `_order_gate`) is NOT closed.
 
+## 0i-2. 2026-12-16 -- single market gate (branch gate-single-20261216): BUILT, awaiting test-specialist, not pushed, not deployed
+
+- A WATCHING promotion now asks the same gate (`_order_gate`); a refused row stays WATCHING, nothing is cancelled (closes P-137 finding 7). A switched-off market is logged only (owner 2026-12-15, P-142, answer "b"; the switch-off email that lists them is P-21, not built).
+- A ticker in no scanned market is refused with its own wording (NO_MARKET) and mailed (owner 2026-12-14, answer "a", P-140).
+- Every refused order is mailed, once per ticker/direction/day, with no daily cap (owner 2026-12-15, answer "b", P-141). A gate email whose send fails is no longer retried on the next pass.
+- A gate refusal names the error's type only on the page and in the email; the log has it in full. The gate email no longer says the trading limits were passed (the P-118 F2 xfail is closed).
+- Not in this build: the Order Bridge abort email (P-143 to P-145).
+
 ## 0j. 2026-12-14 -- IG's block page stops one runner, not every job (P-127): committed on a branch, awaiting test-specialist, not pushed, not deployed
 
 - Owner 2026-12-14 ("Go with SME recommendation"). HTTP 403, no errorCode, page titled `Custom Deny Page for IG Sites`: that runner sends no other login and its run fails; other jobs carry on, one email a day at most. Every job pauses on a second runner refused with no accepted login in between, or the third such refusal within 150 minutes. Every other refusal pauses as before. Rules: `docs/OPS_RUNBOOK.md` §3 "IG's block page".

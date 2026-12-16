@@ -3,7 +3,8 @@ raises config_store.ConfigUnreadable instead of re-raising the raw error (P-127'
 with a really failing database step (db_pool.get_db raising), not a stub of get_value, through each strict caller:
   * P-127: an unreadable block-page record pauses every job, the email naming ConfigUnreadable and the real cause;
   * P-127: the pre-login read is NOT strict: a database that is down does not stop a login on its own;
-  * P-118: the market gate refuses with GATE_FAIL_CLOSED naming the cause, and a missing key is still a normal read.
+  * P-118: the market gate refuses with GATE_FAIL_CLOSED naming the error's type (the log has the cause in full), and a
+    missing key is still a normal read.
 No test reaches IG (requests.post is faked by test_ig_login_pause's fixture) or the database (get_db raises)."""
 import logging
 
@@ -51,13 +52,15 @@ def test_the_pre_login_read_is_not_strict_so_a_down_database_alone_does_not_stop
     assert _pause(block) is None and block["emails"] == []
 
 
-def test_the_market_gate_on_a_down_database_refuses_naming_configunreadable_and_the_cause(monkeypatch):
+def test_the_market_gate_on_a_down_database_names_the_type_and_logs_the_cause(monkeypatch, caplog):
     monkeypatch.setattr(config_store, "get_value", _REAL_GET)
     _db_down(monkeypatch)
     ok, why = config_store.trade_allowed(direction="BULL", market="FTSE 100", location="UK")
     assert not ok
     assert why.startswith(config_store.GATE_FAIL_CLOSED)
-    assert "ConfigUnreadable" in why and "markets_disabled" in why and "ConnectionError: database gone" in why
+    assert "(ConnectionError)" in why and "database gone" not in why
+    log = [r.getMessage() for r in caplog.records if r.name == "config_store" and r.levelno == logging.ERROR]
+    assert len(log) == 1 and "ConfigUnreadable" in log[0] and "ConnectionError: database gone" in log[0]
 
 
 def test_strict_missing_key_is_a_normal_read_and_unreadable_is_an_exception_subclass(monkeypatch):

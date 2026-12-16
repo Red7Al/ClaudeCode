@@ -70,7 +70,7 @@ def test_open_trade_refuses_when_the_deny_list_read_fails(monkeypatch, caplog):
     assert ig_shim.order_skip_reason("AAPL").startswith("market gate failed closed: market NASDAQ 100 not checked")
     (a, k), = alerts
     assert a[:2] == ("AAPL", "BUY") and a[2].startswith(config_store.GATE_FAIL_CLOSED)
-    assert k["email"] is True and k["capped"] is True
+    assert k["email"] is True and "capped" not in k
     assert k["order"]["ticker"] == "AAPL" and k["order"]["direction"] == "BUY" and k["order"]["size"] == 2.5
 
 
@@ -180,7 +180,7 @@ def test_a_failing_refusal_email_is_logged_and_the_order_still_refused(monkeypat
     assert "mail relay" not in errs[1] and "ZC=F" not in errs[1]
 
 
-# ---- the capped email, unstubbed down to the send, during a real database failure -----------------------------------
+# ---- the refusal email, unstubbed down to the send, during a real database failure -----------------------------------
 
 @pytest.fixture
 def outage_mail(monkeypatch):
@@ -204,26 +204,24 @@ def test_the_refusal_email_reaches_the_account_holder_with_the_order(outage_mail
     (subject, text, recipients), = outage_mail
     assert subject == "Order NOT placed: ZC=F SELL (MARKET_GATE)"
     assert recipients == ["holder@example.invalid"]
-    assert POOL_FULL in text and "No order was sent to IG" in text
+    assert "(ConnectionError)" in text and POOL_FULL not in text and "No order was sent to IG" in text
     for line in ("Instrument: ZC=F", "Direction: SELL", "Order type: STOP/LIMIT", "Entry (order level): 430.25",
                  "Stop level: 468.936", "(target 327.125)"):
         assert line in text, line
 
 
-def test_during_an_outage_one_process_mails_one_refusal_and_logs_the_rest(outage_mail, caplog):
-    """Owner 2026-11-15 option B: while the shared count cannot be kept, ONE alert email per process. A second
-    refused order in the same bridge pass is not mailed; it is logged at ERROR naming its subject."""
-    caplog.set_level(logging.INFO)
-    ig_shim.place_hvf_order_from_sig(dict(SIG, index="Commodities"), {"name": "Owner"}, "WEB_BRIDGE")
-    ig_shim.place_hvf_order_from_sig(dict(SIG, ticker="ZS=F", direction="BUY", hvf_type="BULLISH", index="Commodities"),
-                                     {"name": "Owner"}, "WEB_BRIDGE")
-    assert [s for s, _, _ in outage_mail] == ["Order NOT placed: ZC=F SELL (MARKET_GATE)"]
-    assert any(r.levelno == logging.ERROR and "not mailed: Order NOT placed: ZS=F BUY (MARKET_GATE)" in r.getMessage()
-               for r in caplog.records)
+def test_during_an_outage_every_refused_order_is_mailed_once(outage_mail):
+    """Owner 2026-12-15 (P-141, answer b): one email for every refused order, also while the database is down. Two
+    different orders are both mailed; the same order again in the same process is not mailed twice."""
+    zs = dict(SIG, ticker="ZS=F", direction="BUY", hvf_type="BULLISH", index="Commodities")
+    for sig in (dict(SIG, index="Commodities"), zs, dict(SIG, index="Commodities")):
+        ig_shim.place_hvf_order_from_sig(sig, {"name": "Owner"}, "WEB_BRIDGE")
+    assert [s for s, _, _ in outage_mail] == ["Order NOT placed: ZC=F SELL (MARKET_GATE)",
+                                              "Order NOT placed: ZS=F BUY (MARKET_GATE)"]
 
 
-def test_capped_false_still_sends_directly(monkeypatch):
-    """The other callers of alert_missed_trade (capped defaults False) keep the direct send."""
+def test_the_other_callers_send_directly_too(monkeypatch):
+    """The other callers of alert_missed_trade keep the direct send."""
     sent, capped = [], []
     monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, recipients=None: sent.append(s))
     monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: capped.append(a))
@@ -234,7 +232,7 @@ def test_capped_false_still_sends_directly(monkeypatch):
     assert sent == ["Order NOT placed: AAPL BUY (risk cap)"] and capped == []
 
 
-# ---- review findings: F1 fixed (marker removed); F2 still open (strict xfail: turns red the day it is fixed) ----------
+# ---- review findings: F1 fixed (marker removed); F2 fixed (the gate email no longer claims the limits were passed) ----------
 
 def test_create_an_order_page_names_the_cause_during_a_gate_failure(monkeypatch, empty_database):
     """Real route (/api/place-order) and real place_hvf_order_from_sig; only the database fails (real failing step)."""
@@ -261,7 +259,7 @@ def test_a_web_manual_gate_refusal_sends_no_email_but_still_logs_and_names_the_c
     assert ig_shim.place_hvf_order_from_sig(dict(SIG, index="Commodities"), {"name": "Owner"}, "WEB_MANUAL") is None
     assert outage_mail == []
     assert sum(r.levelno == logging.ERROR for r in caplog.records if r.name == "ig_shim") == 1
-    assert POOL_FULL in ig_shim.order_skip_reason("ZC=F")
+    assert "(ConnectionError)" in ig_shim.order_skip_reason("ZC=F")
 
 
 def test_open_trade_mails_the_holder_resolved_from_user_id(outage_mail, monkeypatch):
@@ -285,7 +283,7 @@ def test_no_known_holder_means_the_owner_only_and_no_order_details(outage_mail, 
     (_, text, recipients), = outage_mail
     import config
     assert recipients == list(config.EMAIL_RECIPIENTS)
-    assert POOL_FULL in text                                                           # the owner still gets the cause
+    assert "(ConnectionError)" in text                                                 # the owner still gets the cause
     for detail in ("Entry (order level)", "Stop level", "Order type", "430.25", "468.936", "Size"):
         assert detail not in text, detail
 
@@ -297,7 +295,7 @@ def test_the_fail_closed_log_line_is_clean_in_a_public_log(caplog, monkeypatch):
     _nothing_after_the_gate(monkeypatch)
     caplog.set_level(logging.INFO)
     ig_shim.place_hvf_order_from_sig(dict(SIG, index="Commodities"), {"name": "Owner"}, "WEB_BRIDGE")
-    err = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][0]
+    err = [r.getMessage() for r in caplog.records if r.name == "ig_shim" and r.levelno == logging.ERROR][0]
     for line in (err,
                  "alert email was not sent -- it will be tried again: Order NOT placed: ZC=F SELL (MARKET_GATE)",
                  "alert email count could not be recorded -- sending anyway (database unreachable): "
@@ -332,8 +330,6 @@ def _wire_create_order(monkeypatch, tco):
     monkeypatch.setattr(run_session, "get_user_profile", lambda: {})
 
 
-@pytest.mark.xfail(strict=True, reason="P-118 review F2: the refusal email says the trigger 'passed your limits' for a "
-                   "setup the quality floor (checked after the gate) would have refused anyway")
 def test_the_refusal_email_does_not_claim_limits_that_were_never_checked(outage_mail):
     low = dict(SIG, index="Commodities", hvf_quality=5)     # below WO_MIN_QUALITY: never an order, gate or no gate
     assert ig_shim.place_hvf_order_from_sig(low, {"name": "Owner"}, "WEB_BRIDGE") is None

@@ -1222,15 +1222,30 @@ RISK_CAP_MULT = 2.0
 
 def _profile_recipients(profile):
     """[the email held in the user's configuration] for the login that owns this engine profile, or None (the
-    global EMAIL_RECIPIENTS). Owner 2026-11-11: an order's emails go to the user of the order."""
+    global EMAIL_RECIPIENTS). Owner 2026-11-11: an order's emails go to the user of the order.
+    A profile with no name is a bare user_id: a bound profile id resolves to its login through account_scope. An
+    id that resolves to no login is NOT guessed to be one (Security 2026-12-15) -- None, the global list -- except
+    when the caller marks "uid_may_be_login" (a working_orders.user_id, which holds login names too)."""
     try:
         em = (profile or {}).get("email")
         if not em:
-            import trading_limits
             from hvf_web import web_users
-            em = web_users.email_for(trading_limits.login_for_profile(profile))
+            if (profile or {}).get("name"):
+                import trading_limits
+                login = trading_limits.login_for_profile(profile)
+            else:
+                uid = str((profile or {}).get("user_id") or "")
+                login = _account_scope.login_for_profile(uid)
+                if login is None and (profile or {}).get("uid_may_be_login"):
+                    login = uid          # a working_orders.user_id carries both namespaces (account_scope.identities)
+                if login is None:
+                    log.warning(f"no login is bound to user id {uid[:8]!r}; using the global recipient list")
+                    return None
+            em = web_users.email_for(login)
         return [em] if em else None
-    except Exception:
+    except Exception as e:
+        log.warning(f"the account holder's email could not be read ({type(e).__name__}); "
+                    f"using the global recipient list")
         return None
 
 
@@ -1242,26 +1257,31 @@ def _order_gate(ticker, session_name, bull, market=None, location=None):
     reason starting config_store.GATE_FAIL_CLOSED that names the cause."""
     try:
         from config_store import (GATE_FAIL_CLOSED, monitor_enabled, trade_allowed, location_of_ticker,
-                                  market_of_ticker)
+                                  market_of_ticker, no_market_reason)
         if not monitor_enabled(session_name):
             return f"trade execution for {session_name} is switched OFF (Config) — no order placed"
         market = market or market_of_ticker(ticker)
         if not market:
-            return f"{GATE_FAIL_CLOSED}: market of {ticker} unknown (not in run_hvf_report.UNIVERSE)"
+            return no_market_reason(ticker)
         _ok, _why = trade_allowed(direction=("BULL" if bull else "BEAR"), market=market,
                                   location=location or location_of_ticker(ticker))
         if not _ok:
             return _why if _why.startswith(GATE_FAIL_CLOSED) else f"blocked by trade filters (Config) — {_why}"
         return None
     except Exception as e:
-        return f"market gate failed closed: the trade gate raised {type(e).__name__}: {e}"
+        # Only the type goes into the reason: it reaches the page and an email, and an error's text can carry the
+        # database host or user. The full error is in the log.
+        from log_mask import hide, hide_in
+        log.error(f"{hide(ticker)}: the trade gate raised {type(e).__name__}: {hide_in(e, ticker)}")
+        return f"market gate failed closed: the trade gate raised {type(e).__name__}"
 
 
 def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True):
     """Refuse an order on the gate: record why for the order page, log it (ERROR when it failed closed, INFO otherwise)
-    and, only for a fail-closed refusal and email=True, email the account holder the order details (CLAUDE.md
-    failed-order alert rule; capped). No IG call, no get_epic. The ERROR line is public (Actions logs): it names no
-    instrument and no raw exception text; the page (LAST_ORDER_SKIP) and the email carry the full cause.
+    and, only for a fail-closed or no-market refusal and email=True, email the account holder the order details
+    (CLAUDE.md failed-order alert rule; one email per ticker/direction/day, owner 2026-12-15, P-141). No IG call, no
+    get_epic. The ERROR line is public (Actions logs): it names no instrument and no raw exception text; the page
+    (LAST_ORDER_SKIP) and the email carry the cause.
     With no known account holder (recipients empty) the owner alone is told, with no order details (security SME)."""
     LAST_ORDER_SKIP[ticker] = why
     failed_closed = why.startswith("market gate failed closed")
@@ -1271,14 +1291,15 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
                   f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
     else:
         log.info(f"{ticker}: {why}.")
-    if failed_closed and email:
+    from config_store import NO_MARKET_NEEDLE
+    if (failed_closed or NO_MARKET_NEEDLE in why) and email:
         try:
             from notify import alert_missed_trade
             if not recipients:
                 from config import EMAIL_RECIPIENTS
                 recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
             alert_missed_trade(ticker, direction, why, signal_summary, recipients=recipients, email=True,
-                               capped=True, order=order)
+                               order=order)
         except Exception as e:
             log.error(f"<instrument>: market-gate refusal email failed ({type(e).__name__}) -- the reason is on the order page")
 
@@ -4276,6 +4297,16 @@ def _promote_watching_order(row) -> bool:
                   f"afterwards, which would risk a duplicate order)")
         return False
 
+    # The same gate as every other order (P-137). working_orders has no market column, so _order_gate takes the market
+    # from the report UNIVERSE. The row stays WATCHING; nothing is cancelled. A switched-off market is only logged (P-142).
+    holder = {"user_id": user_id, "uid_may_be_login": True}
+    why = _order_gate(ticker, sess, bull=(direction == "BUY"))
+    if why:
+        _refuse_on_gate(ticker, direction, why, str(sig_sum or ""), _profile_recipients(holder),
+                        {"ticker": ticker, "epic": None, "direction": direction, "otype": otype, "size": size,
+                         "entry": entry, "stop": stop, "limit": limit, "good_till": good_till, "setup": "WATCHING"})
+        return False
+
     # This path places from the epic STORED on the row, without get_epic, so it asks the same hold check. Fails closed.
     try:
         why = _epic_row(ticker)[1]
@@ -4285,11 +4316,9 @@ def _promote_watching_order(row) -> bool:
     if why:
         log.error(f"{ticker}: WATCHING row not promoted -- {why}")
         try:
-            from account_scope import bindings
             from notify import alert_missed_trade
-            login = next((k for k, ids in bindings().items() if str(user_id) in ids), str(user_id))
             alert_missed_trade(ticker, direction, f"[watching order] {why}", str(sig_sum or ""),
-                               recipients=_profile_recipients({"name": login}), email=True,
+                               recipients=_profile_recipients(holder), email=True,
                                order={"ticker": ticker, "epic": epic, "direction": direction, "otype": otype,
                                       "size": size, "entry": entry, "stop": stop, "limit": limit,
                                       "good_till": good_till})

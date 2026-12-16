@@ -158,7 +158,7 @@ def test_a_failed_deny_list_read_does_not_allow_a_disabled_market(monkeypatch):
     monkeypatch.setattr("db_pool.get_db", _refused)
     ok, why = config_store.trade_allowed(direction="BULL", market="Commodities", location="US")
     assert ok is False and "Commodities" in why
-    assert why.startswith(config_store.GATE_FAIL_CLOSED) and "ConnectionError" in why and "pool full" in why
+    assert why.startswith(config_store.GATE_FAIL_CLOSED) and "(ConnectionError)" in why and "pool full" not in why
 
 
 def test_a_raising_market_gate_does_not_place_a_disabled_market(monkeypatch, caplog):
@@ -179,9 +179,9 @@ def test_a_raising_market_gate_does_not_place_a_disabled_market(monkeypatch, cap
     assert len(errs) == 1 and "(RuntimeError)" in errs[0].getMessage() and "simulated" not in errs[0].getMessage()
     assert len(emailed) == 1
     (ticker, direction, reason), kw = emailed[0][0][:3], emailed[0][1]
-    assert ticker == "ZC=F" and "RuntimeError: simulated: trade filter read raised" in reason
+    assert ticker == "ZC=F" and reason.endswith("the trade gate raised RuntimeError")
     assert ig_shim.order_skip_reason("ZC=F") == reason
-    assert kw["capped"] is True and kw["email"] is True
+    assert kw["email"] is True and "capped" not in kw
     assert kw["order"]["ticker"] == "ZC=F" and kw["order"]["entry"] == READY_ZC["entry"]
     assert kw["order"]["stop"] == READY_ZC["stop"] and kw["order"]["target"] == READY_ZC["target"]
 
@@ -205,7 +205,7 @@ def test_an_unreadable_deny_list_refuses_every_order_not_only_commodities(monkey
 def test_a_ticker_in_no_market_is_refused_naming_the_ticker(monkeypatch):
     monkeypatch.setattr(config_store, "get_value", lambda key, default="", **k: default)
     why = ig_shim._order_gate("NOSUCH.XX", "WEB_BRIDGE", True)
-    assert why == "market gate failed closed: market of NOSUCH.XX unknown (not in run_hvf_report.UNIVERSE)"
+    assert why == "market of NOSUCH.XX unknown: not in any scanned market, Markets Admin cannot switch it"
 
 
 def test_the_gate_constant_is_the_one_ig_shim_and_notify_match_on():

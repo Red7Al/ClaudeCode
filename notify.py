@@ -881,6 +881,12 @@ _MISSED_TRADE_CLASSES = [
     # (class, substring matched in reason, corrective action)
     # Order request failed AFTER it may have reached IG (owner 2026-11-14): three distinct classes, listed FIRST so a word
     # in the quoted cause can never reclassify them, and so one state's alert never dedupes away another's escalation.
+    # A ticker in no scanned market (owner 2026-12-14, P-140): a fixed state, so no "later pass will retry".
+    ("NO_MARKET", "not in any scanned market",
+     "No order was sent to IG: this ticker is in none of the scanned markets, so Markets Admin cannot switch it "
+     "and the system will not order it. Check IG working orders and positions for this instrument first; then "
+     "place the order by hand from the details below if you want it, or ask for the ticker to be added to a "
+     "market."),
     # The market gate could not be read (owner 2026-12-11, P-118): FIRST, so a word in the quoted cause (cap, reject)
     # can never reclassify it. config_store.GATE_FAIL_CLOSED is the prefix.
     ("MARKET_GATE", "market gate failed closed",
@@ -1009,8 +1015,7 @@ def format_order_details(o: dict) -> str:
 
 
 def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary: str = "",
-                       silent: bool = False, recipients=None, email: bool = False, order: dict = None,
-                       capped: bool = False):
+                       silent: bool = False, recipients=None, email: bool = False, order: dict = None):
     """
     A TRADEABLE signal fired but the trade was NOT placed — surface it to #alerts
     so a missed opportunity is never silent. (User directive 2026-06-09.)
@@ -1028,10 +1033,8 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
     once by summarize_missed_trades() at session close. If the DB is unavailable
     the alert posts anyway (fail-open — never silent).
 
-    capped=True (owner 2026-12-11, P-118): the email goes through _email_alert (once a day per subject, at most
-    ALERT_EMAILS_PER_DAY, bucket "order_not_placed_emails") instead of straight to send_simple_email. A repeat
-    occurrence still reaches _email_alert, so an email that failed to send is tried again on the next bridge pass;
-    _email_alert alone stops a second copy. Nothing else is repeated.
+    Every refused order is mailed (owner 2026-12-15, P-141): a market-gate refusal (MARKET_GATE or NO_MARKET) uses this
+    same per-ticker/direction/day path, with no daily cap on the count.
     """
     reason_class, corrective = _classify_missed_trade(reason)
     # Owner 2026-06-24: the account-size / funds skips stay in the daily digest, never mailed one by one.
@@ -1074,7 +1077,7 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         else:
             _EMAILED_NO_DB.add(_k)
 
-    if occurrences > 1 and not (capped and (email or reason_class == "RISK_CAP")):
+    if occurrences > 1:
         log.info(f"Missed trade {ticker} {direction} {reason_class} — "
                  f"occurrence #{occurrences} today, alert suppressed (deduped)")
         return
@@ -1086,24 +1089,23 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         # Owner 2026-11-11: a trigger that passed every limit but was not ordered because IG's smallest size
         # breaks the risk cap is EMAILED AT THE TIME ("I would like to see the MISS at the time - not at end of a
         # working day"), to the email held in that user's configuration ("the email account used should be the one
-        # for the user order"). Once per ticker/direction/day: `occurrences > 1` returned above, except capped=True,
-        # where _email_alert dedupes (and retries a send that failed).
+        # for the user order"). Once per ticker/direction/day: `occurrences > 1` returned above.
         try:
             subject = f"Order NOT placed: {ticker} {direction} ({'risk cap' if reason_class == 'RISK_CAP' else reason_class})"
-            body = (f"{ticker} {direction} triggered and passed your limits, but no order was placed."
-                    f"\n\n{reason}\n\nWhat to do: {corrective}\n"
+            lead = f"{ticker} {direction} triggered and passed your limits, but no order was placed."
+            if reason_class in ("MARKET_GATE", "NO_MARKET"):
+                # The gate runs BEFORE the trading limits (P-118), so nothing may say they were passed.
+                lead = f"{ticker} {direction} was due to be ordered. Your trading limits were not checked. No order was placed."
+                if (order or {}).get("setup") == "WATCHING":
+                    lead = (f"{ticker} {direction} is a WATCHING order that was due to be sent to IG; it stays WATCHING and "
+                            f"is tried again each time working orders are checked. No order was placed.")
+            body = (lead
+                    + f"\n\n{reason}\n\nWhat to do: {corrective}\n"
                     + (f"\n{format_order_details(order)}\n" if order else ""))
-            if capped:
-                _email_alert(subject, body, bucket="order_not_placed_emails", recipients=recipients)
-            else:
-                from trade_email import send_simple_email
-                send_simple_email(subject, body, recipients=recipients)
+            from trade_email import send_simple_email
+            send_simple_email(subject, body, recipients=recipients)
         except Exception as e:
             log.warning(f"risk-cap miss email failed for {ticker}: {e}")
-    if occurrences > 1:
-        log.info(f"Missed trade {ticker} {direction} {reason_class} — occurrence #{occurrences} today, "
-                 f"no second alert (the capped email sends once, or retries a failed send)")
-        return
     if silent:
         log.info(f"Missed trade (silent, logged not alerted) {ticker} {direction} "
                  f"{reason_class}: {reason}")

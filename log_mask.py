@@ -55,6 +55,23 @@ def mask_line(line: str) -> str:
     return (stamp or "") + text
 
 
+def _in_actions() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+
+
+def hide(value):
+    """An instrument, epic or deal id on its way to a log: "<instrument>" in a GitHub Actions run, else itself."""
+    return "<instrument>" if _in_actions() else value
+
+
+def hide_in(text, *values) -> str:
+    """str(text) with each of `values` hidden -- for an error's own words, which can quote the instrument or deal id."""
+    out = str(text)
+    for value in sorted({str(v) for v in values if v}, key=len, reverse=True):
+        out = re.sub(rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])", lambda _m: hide(value), out)
+    return out
+
+
 def mask(text: str) -> str:
     return "\n".join(mask_line(line) for line in text.split("\n"))
 
@@ -73,5 +90,5 @@ def install() -> None:
 
 
 def install_if_actions() -> None:
-    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true" and "pytest" not in sys.modules:
+    if _in_actions() and "pytest" not in sys.modules:
         install()

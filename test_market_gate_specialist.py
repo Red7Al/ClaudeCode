@@ -2,7 +2,7 @@
   * the Order Bridge end to end with the REAL config read and a real failing step (db_pool.get_db raises):
     nothing reaches IG, no get_epic, every refusal is a MARKET_GATE alert carrying the order;
   * a ticker in no market through place_hvf_order_from_sig (the bridge entry point), and an empty 'index';
-  * the occurrences>1 change in alert_missed_trade does not repeat any other class (capped or not);
+  * a repeat occurrence in alert_missed_trade sends and posts nothing, for every class;
   * where the refusal email goes when the account holder's email cannot be read (the database is down too).
 Real failing step everywhere: db_pool.get_db raises ConnectionError. Stubs: network edges and post-gate steps only."""
 import logging
@@ -55,8 +55,8 @@ def test_bridge_with_the_database_down_places_nothing_and_alerts_each_order(monk
     assert placed == [], "an order reached the IG placement call with the deny-list unreadable"
     assert sorted(a[0] for a, _ in alerts) == ["ICG.L", "ZC=F"]
     for a, k in alerts:
-        assert a[2].startswith(config_store.GATE_FAIL_CLOSED) and "ConnectionError" in a[2] and POOL_FULL in a[2]
-        assert k["capped"] is True and k["email"] is True and k["order"]["ticker"] == a[0]
+        assert a[2].startswith(config_store.GATE_FAIL_CLOSED) and "(ConnectionError)" in a[2] and POOL_FULL not in a[2]
+        assert "capped" not in k and k["email"] is True and k["order"]["ticker"] == a[0]
 
 
 def test_bridge_control_same_wiring_database_up_places_the_ftse_order(monkeypatch):
@@ -83,9 +83,9 @@ def test_a_signal_for_a_ticker_in_no_market_is_refused_and_mailed(monkeypatch, c
     caplog.set_level(logging.INFO)
     assert ig_shim.place_hvf_order_from_sig(dict(SIG, ticker="NOSUCH.XX"), {"name": "Owner"}, "WEB_BRIDGE") is None
     (a, k), = alerts
-    assert a[2] == "market gate failed closed: market of NOSUCH.XX unknown (not in run_hvf_report.UNIVERSE)"
+    assert a[2] == "market of NOSUCH.XX unknown: not in any scanned market, Markets Admin cannot switch it"
     assert k["recipients"] == ["holder@example.invalid"] and k["order"]["entry"] == 10.0
-    assert notify._classify_missed_trade(a[2])[0] == "MARKET_GATE"
+    assert notify._classify_missed_trade(a[2])[0] == "NO_MARKET"
 
 
 @pytest.mark.parametrize("index", ["", None])
@@ -109,31 +109,22 @@ class _Occ:
     def close(self): pass
 
 
-@pytest.mark.parametrize("reason,email,capped", [
-    ("over the risk cap", False, False),                          # RISK_CAP, the original once-a-day email
-    ("over the risk cap", True, False),
-    ("size <= 0 at IG minimum", True, False),                     # the P-04 post-limit email
-    ("market gate failed closed: x", False, True),                # capped but not emailed: no repeat either
-    ("some other failure", False, False),
-], ids=["riskcap", "riskcap-email", "p04-email", "capped-no-email", "plain"])
-def test_a_repeat_occurrence_sends_and_posts_nothing_unless_capped_and_emailed(monkeypatch, reason, email, capped):
+@pytest.mark.parametrize("reason,email", [
+    ("over the risk cap", False),                                 # RISK_CAP, the original once-a-day email
+    ("over the risk cap", True),
+    ("size <= 0 at IG minimum", True),                            # the P-04 post-limit email
+    ("market gate failed closed: x", True),                       # P-141: once a day per ticker and direction
+    ("market of X unknown: not in any scanned market", True),
+    ("some other failure", False),
+], ids=["riskcap", "riskcap-email", "p04-email", "gate", "no-market", "plain"])
+def test_a_repeat_occurrence_sends_and_posts_nothing(monkeypatch, reason, email):
     sent, mailed, posted = [], [], []
     monkeypatch.setattr("trade_email.send_simple_email", lambda *a, **k: sent.append(a) or True)
     monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: mailed.append(a) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: posted.append(a))
     monkeypatch.setattr("db_pool.get_db", lambda: _Occ(2))
-    notify.alert_missed_trade("AAPL", "BUY", reason, "s", email=email, capped=capped)
+    notify.alert_missed_trade("AAPL", "BUY", reason, "s", email=email)
     assert (sent, mailed, posted) == ([], [], [])
-
-
-def test_a_capped_emailed_repeat_reaches_only_the_deduping_email_alert(monkeypatch):
-    sent, mailed, posted = [], [], []
-    monkeypatch.setattr("trade_email.send_simple_email", lambda *a, **k: sent.append(a) or True)
-    monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: mailed.append(a) or True)
-    monkeypatch.setattr(notify, "_send", lambda *a, **k: posted.append(a))
-    monkeypatch.setattr("db_pool.get_db", lambda: _Occ(2))
-    notify.alert_missed_trade("AAPL", "BUY", "market gate failed closed: x", "s", email=True, capped=True)
-    assert sent == [] and len(mailed) == 1 and posted == []
 
 
 # ---- G2: the release writes the list as read, never a re-read ------------------------------------------------------

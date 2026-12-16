@@ -1,6 +1,6 @@
 """P-118 (owner 2026-12-11): new orders must NOT go in when the market gate cannot be read.
 
-Units for the pieces: config_store.get_value(strict=True), the MARKET_GATE missed-trade class, and the capped email.
+Units for the pieces: config_store.get_value(strict=True), the MARKET_GATE missed-trade class, and the refusal email.
 The end-to-end refusals through the Order Bridge are in test_bridge_disabled_market.py."""
 import flask
 import pytest
@@ -84,20 +84,20 @@ def test_market_gate_class_wins_against_a_cause_containing_cap():
     assert notify._classify_missed_trade("over the risk cap")[0] == "RISK_CAP"       # others unchanged
 
 
-def test_capped_email_goes_through_the_alert_email_bucket(monkeypatch):
-    sent, direct = [], []
-    monkeypatch.setattr(notify, "_email_alert", lambda subject, text, bucket="alert_emails", cap=None, recipients=None:
-                        sent.append((subject, text, bucket, recipients)))
-    monkeypatch.setattr("trade_email.send_simple_email", lambda *a, **k: direct.append(a))
+def test_the_refusal_email_is_sent_direct_not_through_the_capped_alert_bucket(monkeypatch):
+    """Owner 2026-12-15 (P-141, answer b): every refused order is mailed; no daily cap."""
+    direct, capped = [], []
+    monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: capped.append(a))
+    monkeypatch.setattr("trade_email.send_simple_email",
+                        lambda subject, text, recipients=None: direct.append((subject, text, recipients)))
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("db_pool.get_db", lambda: _Db())      # reads/writes nothing real; upsert result is ignored below
     monkeypatch.setattr(notify, "_EMAILED_NO_DB", set())
     reason = "market gate failed closed: the trade gate raised RuntimeError: x"
     order = {"ticker": "ZC=F", "epic": None, "direction": "SELL", "otype": "STOP/LIMIT", "size": None, "entry": 430.25,
              "stop": 468.936, "limit": None, "target": 327.125}
-    notify.alert_missed_trade("ZC=F", "SELL", reason, "s", recipients=["h@example.invalid"], email=True, capped=True,
-                              order=order)
-    assert direct == [] and len(sent) == 1
-    subject, text, bucket, recipients = sent[0]
-    assert bucket == "order_not_placed_emails" and recipients == ["h@example.invalid"]
+    notify.alert_missed_trade("ZC=F", "SELL", reason, "s", recipients=["h@example.invalid"], email=True, order=order)
+    assert capped == [] and len(direct) == 1
+    subject, text, recipients = direct[0]
+    assert recipients == ["h@example.invalid"]
     assert "MARKET_GATE" in subject and reason in text and "468.936" in text

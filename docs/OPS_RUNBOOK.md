@@ -303,7 +303,8 @@ the 52-week map is cached against the snapshot timestamp.
 
 A non-null `order_hold` stops `get_epic` returning that ticker's epic: no new order, and no IG price read by anything
 that asks `get_epic`. It also stops a WATCHING row being promoted to an IG order (`_promote_watching_order`, which
-places from the row's stored epic): the row stays WATCHING and the account holder is emailed. It is keyed on the ticker (3407.T shares 2502.T's epic and stays tradable). A pinned or
+places from the row's stored epic): the row stays WATCHING and the account holder is emailed. Promotion also asks the
+market gate first: a fail-closed or no-market refusal is emailed, a switched-off market is only logged (P-142). It is keyed on the ticker (3407.T shares 2502.T's epic and stays tradable). A pinned or
 heuristic ticker returns before the hold is read, and amending an already-pending order is not blocked by it.
 
 Order matters: run `trading-run-schema.yml` (adds the column) **before** deploying code that reads it -- without the

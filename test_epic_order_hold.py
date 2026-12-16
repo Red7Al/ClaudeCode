@@ -91,6 +91,7 @@ def test_the_migration_adds_a_nullable_column():
 # The WATCHING promotion places from the epic stored on the row, without get_epic.
 def _promote(monkeypatch):
     got, posts = [], []
+    monkeypatch.setattr("config_store.get_disabled_markets", lambda strict=False: [])   # P-137: promotion is gated
     monkeypatch.setattr(notify, "alert_missed_trade", lambda t, d, reason, *a, **k: got.append((reason, k)))
     monkeypatch.setattr(ig_shim, "_profile_recipients", lambda p: ["holder@example.invalid"])
     monkeypatch.setattr(ig_shim.session, "get", lambda *a, **k: {"snapshot": {"bid": 99.0, "offer": 99.0}})
@@ -117,6 +118,7 @@ def test_promotion_fails_closed_when_the_hold_cannot_be_read(db, monkeypatch):
 
 def test_an_unheld_watching_row_still_reaches_ig(db, monkeypatch):
     """Test specialist 2026-11-30: kills 'always refuse' -- 3407.T shares the held epic and must still be placed."""
+    monkeypatch.setattr("config_store.get_disabled_markets", lambda strict=False: [])   # P-137: promotion is gated
     got, posts = [], []
     monkeypatch.setattr(notify, "alert_missed_trade", lambda *a, **k: got.append(a))
     monkeypatch.setattr(ig_shim.session, "get", lambda *a, **k: {"snapshot": {"bid": 99.0, "offer": 99.0}})
