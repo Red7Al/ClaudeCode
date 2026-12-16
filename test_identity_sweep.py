@@ -154,7 +154,7 @@ def test_the_sweep_prints_the_counts_and_returns_wrong_and_unmatched_rows(sweep,
               names={**{r[0]: r[3] for r in (PYPL, PLTR, ASAHI, ANSS, SLB, HELD_2502)}, MEITUAN[0]: ""})
     with caplog.at_level(logging.INFO, logger=dqa.log.name):
         found = dqa._identity_sweep_all_cached()
-    line = "checked 7 of 7: WRONG 3, NAME_REVIEW 2, UNVERIFIED 1, OK 1; canaries 2/2"
+    line = "checked 7 of 7: WRONG 3, NAME_REVIEW 2, UNVERIFIED 1, OK 1; could not check (Yahoo unreachable) 0; canaries 2/2"
     assert f"Identity sweep: {line}" in caplog.text
     assert sorted(f["ticker"] for f in found) == ["2502.T", "ANSS", "PYPL", "SLB"]        # PLTR: review, loose match
     assert {f["verdict"] for f in found} == {"IDENTITY_MISMATCH"}
@@ -193,7 +193,7 @@ def test_a_cleared_removed_row_and_an_empty_hold_are_no_canaries(sweep, caplog):
     db.con.execute("update epic_lookup_removed set cleared_at = '2026-12-01'")
     with caplog.at_level(logging.INFO, logger=dqa.log.name):
         assert dqa._identity_sweep_all_cached() == []
-    assert "checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; canaries 0/0" in caplog.text
+    assert "checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; could not check (Yahoo unreachable) 0; canaries 0/0" in caplog.text
 
 
 def test_a_row_that_cannot_be_checked_fails_the_sweep_and_names_the_cause(sweep, caplog):
@@ -210,7 +210,7 @@ def test_unverified_rising_above_the_previous_run_fails_and_equal_does_not(sweep
     assert dqa._identity_sweep_all_cached() == []              # first run: nothing to compare with
     assert dqa._identity_sweep_all_cached() == []              # the same count again
     wire([MEITUAN, BTC], names=names)
-    _failed(r"UNVERIFIED rose from 1 to 2 \(Yahoo was unreachable for 0 rows\)")
+    _failed(r"UNVERIFIED or could not check rose from 1 to 2 \(Yahoo was unreachable for 0 rows\)")
 
 
 @pytest.mark.parametrize("key,words", [("available", "could not be read"), ("saved", "could not be saved")])
@@ -267,6 +267,73 @@ def test_a_different_code_hit_alerts_when_the_names_share_nothing(monkeypatch, d
     assert ig_shim.get_epic("FOO") is None
     assert says in ig_shim.epic_missing_why("FOO") and db.writes() == []
     assert alerts == ([True] if says == "wrong instrument" else [])
+
+
+# ---- a name lookup that did not happen is no verdict (P-95) ---------------------------------------------------------------
+# M&M.NS and AMOX: rows as the run logs of 2026-12-07..15 print them; the rate-limit error is that of those logs.
+MM = ("M&M.NS", "PK.D.MHID.DAILY.IP", "Mahindra & Mahindra Ltd - GDR", "")
+AMOX = ("AMOX", "EC.D.ALMIBFP.DAILY.IP", "Amoeba SA", "")
+
+
+def _rate_limited(monkeypatch, *tickers):
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY",
+                        {t: f"{ig_shim._WHY_UNREACHABLE}: YFRateLimitError" for t in tickers})
+
+
+@pytest.mark.parametrize("held", [None, "held 2026-11-30"], ids=["plain", "canary"])
+def test_a_rate_limited_row_is_could_not_check_never_wrong(sweep, monkeypatch, caplog, held):
+    wire, state = sweep
+    db = wire([(*MM, held), ASAHI])
+    _rate_limited(monkeypatch, "M&M.NS")
+    monkeypatch.setattr(ig_shim, "IDENTITY_AUTO_HOLD", True)
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        assert dqa._identity_sweep_all_cached() == []
+    canaries = "0/1" if held else "0/0"
+    line = f"checked 1 of 2: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; could not check (Yahoo unreachable) 1; canaries {canaries}"
+    assert f"Identity sweep: {line}" in caplog.text
+    assert state["store"]["identity_sweep"] == {"unverified": 1, "summary": line}     # still in the rise total
+    assert db.writes() == []
+
+
+def test_more_rate_limited_rows_than_last_run_still_fails_the_sweep(sweep, monkeypatch):
+    wire, state = sweep
+    state["store"]["identity_sweep"] = {"unverified": 0}
+    wire([MM, ASAHI])
+    _rate_limited(monkeypatch, "M&M.NS")
+    e = _failed(r"UNVERIFIED or could not check rose from 0 to 1 \(Yahoo was unreachable for 1 rows\)")
+    assert e.findings == []
+
+
+def test_an_epic_the_code_alone_condemns_stays_wrong_and_says_the_name_was_not_checked(sweep, monkeypatch):
+    wire, _ = sweep
+    wire([AMOX])
+    _rate_limited(monkeypatch, "AMOX")
+    found = dqa._identity_sweep_all_cached()
+    assert [(f["ticker"], f["verdict"]) for f in found] == [("AMOX", "IDENTITY_MISMATCH")]
+    assert "the Yahoo name could not be checked" in found[0]["detail"] and "Yahoo says" not in found[0]["detail"]
+
+
+def test_a_ticker_whose_price_check_raises_is_counted_and_gets_no_row(monkeypatch, caplog):
+    saved, batches = [], []
+
+    class YFRateLimitError(Exception):
+        pass
+
+    def audit(ticker):
+        raise YFRateLimitError("Too Many Requests")
+    monkeypatch.setattr(dqa.sys, "argv", ["run_data_quality_audit.py", "RR.L"])
+    monkeypatch.setattr(ig_shim, "login_for_job", lambda job: None)
+    monkeypatch.setattr(dqa, "_audit_ticker", audit)
+    monkeypatch.setattr(dqa, "_identity_sweep_all_cached", lambda: [])
+    monkeypatch.setattr(dqa, "_pin_sweep", lambda: [])
+    monkeypatch.setattr(dqa, "_save", saved.extend)
+    monkeypatch.setattr(dqa, "_absurd_outcomes", lambda *a, **k: [])
+    monkeypatch.setattr(web_store, "append_batch", lambda *a, **k: batches.append(a))
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        dqa.main()
+    assert saved == [] and "could not check 1: RR.L" in batches[0][1]
+    assert "RR.L: could not check — YFRateLimitError: Too Many Requests" in caplog.text
+    assert "0 tickers, 1 could not be checked" in caplog.text
 
 
 # ---- get_epic: the purge is now a hold ----------------------------------------------------------------------------------

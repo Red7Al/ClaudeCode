@@ -394,9 +394,11 @@ this way (correct the stored row instead).
 
 ### Nightly identity sweep (Data Quality Audit)
 
-Run log line: `Identity sweep: checked N of M: WRONG a, NAME_REVIEW b, UNVERIFIED c, OK d; canaries x/y` (canaries are
-the held rows in both tables; x = those not judged OK). The run still saves and emails its findings, then **fails** when
-a canary is OK, N < M, UNVERIFIED rose above the previous run (`web_json_store` key `identity_sweep`; usually Yahoo
+Run log line: `Identity sweep: checked N of M: WRONG a, NAME_REVIEW b, UNVERIFIED c, OK d; could not check (Yahoo
+unreachable) e; canaries x/y` (canaries are the held rows in both tables; x = those checked and not judged OK). A
+"could not check" row is one whose Yahoo name lookup did not happen (unreachable or rate limited) and that the epic
+code rules alone do not condemn: never a finding. The run still saves and emails its findings, then **fails** when
+a canary is OK, N + e < M, UNVERIFIED plus could-not-check rose above the previous run (`web_json_store` key `identity_sweep`; usually Yahoo
 unreachable), a hold could not be written, or those counts could not be read or saved.
 
 Automatic holds: `ig_shim.IDENTITY_AUTO_HOLD`, **off** until the test specialist and the owner have seen the list it
