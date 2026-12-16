@@ -221,30 +221,47 @@ function renderPostCard(){
   // A card with no lead tweet is not a publishable setup -- say so rather than render a bare chart that
   // looks like the card simply lost its text.
   if(!CARD_LEAD){box.innerHTML='<div class="muted" style="font-size:12px">(no X post card — not a publishable setup)</div>';return;}
-  const head=esc(CARD_LEAD).replace(/\n/g,"<br>");
-  const chart=CARD_BARS?priceChartSvg(CARD_BARS,!document.documentElement.classList.contains("light")):"";
-  box.innerHTML='<div style="border:1px solid var(--line);border-radius:6px;overflow:hidden">'+
-    '<div style="padding:10px 12px;font-size:12px;line-height:1.45;border-bottom:1px solid var(--line)">'+head+'</div>'+
-    (chart?'<div style="padding:6px 8px">'+chart+'</div>':'')+'</div>';
+  // The card catches its OWN failure: it is drawn from both the chart and the thread handlers, and a fault
+  // here once showed as "The price chart could not be loaded" (owner 2026-12-07).
+  try{
+    const head=_esc(CARD_LEAD).replace(/\n/g,"<br>");
+    const chart=CARD_BARS?priceChartSvg(CARD_BARS,!document.documentElement.classList.contains("light")):"";
+    box.innerHTML='<div style="border:1px solid var(--line);border-radius:6px;overflow:hidden">'+
+      '<div style="padding:10px 12px;font-size:12px;line-height:1.45;border-bottom:1px solid var(--line)">'+head+'</div>'+
+      (chart?'<div style="padding:6px 8px">'+chart+'</div>':'')+'</div>';
+  }catch(e){
+    const why=`the page failed while drawing: ${(e&&e.message)||e}`;
+    console.error(`X post card ${CARD_TICKER}: ${why}`,e);
+    box.innerHTML='<div class="muted" style="font-size:12px"><b style="color:var(--bear)">⚠ The X post card could not be loaded:</b> '+_esc(why)+'</div>';
+  }
 }
-// Fetch and draw. Any failure SAYS SO -- same rule as detailImgFailed: a chart that cannot be drawn must
-// never look like a panel that simply has no chart.
+// Fetch and draw. Any failure SAYS SO, and says which: a chart that cannot be drawn must never look like a
+// panel that simply has no chart. `stage` is how far it got when it failed.
 async function loadPriceChart(ticker,days){
   const box=document.getElementById("pw"); if(!box)return;
   CARD_TICKER=ticker; CARD_BARS=null; CARD_LEAD=null;
+  let stage="no response from the server";
   try{
     const r=await fetch(`/api/pricebars/${encodeURIComponent(ticker)}?days=${days}`);
-    if(!r.ok)throw new Error("HTTP "+r.status);
+    if(!r.ok){stage=`the server answered HTTP ${r.status}`;throw new Error("");}
+    stage="the server's reply could not be read";
     const j=await r.json();
-    box.classList.remove("sqh-loading");
-    CARD_BARS=j; renderPostCard();
+    if(CARD_TICKER!==ticker)return;   // a late reply for an instrument no longer open must not reach this card
+    stage="the page failed while drawing";
     box.innerHTML=priceChartSvg(j,!document.documentElement.classList.contains("light"));
+    box.classList.remove("sqh-loading");
+    CARD_BARS=j;
   }catch(e){
+    const detail=e&&e.message!==undefined?e.message:String(e);
+    const why=detail?`${stage}: ${detail}`:stage;
+    console.error(`price chart ${ticker}: ${why}`,e);
     box.classList.remove("sqh-loading");
     box.innerHTML='<div class="muted" style="padding:10px 0;font-size:12px">'+
-      '<b style="color:var(--bear)">⚠ The price chart could not be loaded.</b> '+
+      '<b style="color:var(--bear)">⚠ The price chart could not be loaded:</b> '+_esc(why)+'. '+
       'Every figure on this panel is unaffected.</div>';
+    return;
   }
+  renderPostCard();   // outside the try: a card fault is never a chart fault
 }
 // WHOLE CALENDAR DAYS (2026-10-08). It rounded elapsed TIME, so every count jumped by one at midday UTC:
 // a 21 Sep trigger read 18 days on the evening of 8 Oct, when 17 had passed. Dates are YYYY-MM-DD,

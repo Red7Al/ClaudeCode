@@ -78,7 +78,10 @@ say "Checking the packaged client JavaScript parses"
 if command -v node >/dev/null 2>&1; then
   JSTMP="$(mktemp -d)"
   trap 'rm -rf "$JSTMP"' EXIT
-  unzip -q -o "$ZIP" 'hvf_web/*.js' -d "$JSTMP" 2>/dev/null || true
+  # Extracted with Python's zipfile, not unzip: a shell without unzip made this step find no JS at all (2026-12-04).
+  "$PY" -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+z.extractall(sys.argv[2], [n for n in z.namelist() if n.startswith("hvf_web/") and n.endswith(".js")])' "$ZIP" "$JSTMP"     || die "could not extract client JavaScript from $ZIP with $PY (see the error above) - NOT deploying"
   jsn=0
   for f in "$JSTMP"/hvf_web/*.js; do
     [ -e "$f" ] || continue
