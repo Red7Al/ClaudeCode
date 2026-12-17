@@ -366,6 +366,23 @@ workflow file changes, put today's date in its `name:`.
   (P-80/P-70 applied and data-quality verified); not C until the `positions` table follows IG (P-64/P-69). Replaces the
   2026-07-11 exemption for the daily loss limit only; the open-position limit exemption stands. **DECIDED, NOT BUILT:**
   `ig_shim.place_working_order` still applies neither limit.
+- **Moving stops before target (owner 2026-12-08, answer "B", asked A leave stops / B test first then decide / C switch a
+  trailing stop on now).** No stop is moved at IG before target until the measured test is run and the owner decides on
+  its figures; not C now. quant-dev recommended B; project-manager A now while measuring B. **Not tested, not built.**
+- **A new position that cannot be tested on the volume tests is emailed, not closed (owner 2026-12-12, answer "B", asked
+  A leave as is / B email you with the position details and you decide / C test it the next trading day and close it if it
+  failed).** Today such a position stays open and nobody is told. project-manager and quant-dev recommended B: one email
+  per position, with the position details and the missing break-bar measure; C is not to be built until a next-day-close
+  replay has been run. **DECIDED, NOT BUILT.**
+  **Late figures (owner 2026-12-12, answer "B"):** the figures can arrive after the day the position opened, and the system
+  looks only at today's positions, so nothing happens. Asked what should happen if the late figures show the position failed
+  the volume tests (A nothing / B email you once with the details, nothing is closed / C close it automatically): one email,
+  nothing closed. project-manager and quant-dev recommended B (Medium). **DECIDED, NOT BUILT.**
+  **Second email (owner 2026-12-12, answer "A", asked A send the second email / B one email per position):** a position
+  already emailed as "could not test" that late figures then show failed gets the "failed" email too: at most two emails
+  per position, nothing closed. project-manager and quant-dev recommended A (Medium). **DECIDED, NOT BUILT.**
+  **Auto-close switched off (owner 2026-12-12, answer "B", asked A no emails / B still email, nothing closed):** neither
+  email depends on the auto-close switch. quant-dev recommended B (Medium). **DECIDED, NOT BUILT.**
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
   the only definition of "a trigger to act on". The Order Bridge, emails and every other consumer call it; none
