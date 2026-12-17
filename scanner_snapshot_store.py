@@ -586,12 +586,25 @@ def _matches_digest(path: Path, expected: str | None) -> bool:
         return False
 
 
+REPLACE_TRIES = 6
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, path)
+        # Windows refuses a replace (WinError 5) while another handle has the destination open.
+        for attempt in range(1, REPLACE_TRIES + 1):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError as exc:
+                if attempt == REPLACE_TRIES:
+                    raise
+                log.warning("replacing %s was refused, attempt %d of %d: %s", path.name, attempt,
+                            REPLACE_TRIES, exc)
+                time.sleep(0.05 * attempt)
     finally:
         try:
             tmp.unlink(missing_ok=True)

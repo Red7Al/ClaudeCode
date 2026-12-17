@@ -614,3 +614,42 @@ def test_the_gate_that_actually_fails_the_run_is_untouched():
 
     assert 'if [ "$PUBLISH_OUTCOME" = "failure" ] && [ "$IONOS_OUTCOME" != "success" ]' in gate["run"]
     assert "exit 1" in gate["run"]
+
+
+def _refusing_replace(monkeypatch, times):
+    """os.replace as Windows answers it while another handle has the destination open (WinError 5)."""
+    real, calls = store.os.replace, []
+
+    def replace(src, dst):
+        calls.append(dst)
+        if len(calls) <= times:
+            raise PermissionError(13, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(store.os, "replace", replace)
+    monkeypatch.setattr(store.time, "sleep", lambda _s: None)
+    return calls
+
+
+def test_a_briefly_refused_replace_is_retried_and_logged(monkeypatch, tmp_path, caplog):
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b"old")
+    calls = _refusing_replace(monkeypatch, times=2)
+
+    store._write_atomic(path, b"new")
+
+    assert path.read_bytes() == b"new" and len(calls) == 3
+    assert "replacing snapshot.json was refused, attempt 2 of 6" in caplog.text
+    assert list(tmp_path.iterdir()) == [path], "the temporary file was left behind"
+
+
+def test_a_replace_refused_every_time_raises_its_cause(monkeypatch, tmp_path):
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b"old")
+    calls = _refusing_replace(monkeypatch, times=99)
+
+    with pytest.raises(PermissionError, match="Access is denied"):
+        store._write_atomic(path, b"new")
+
+    assert path.read_bytes() == b"old" and len(calls) == 6
+    assert list(tmp_path.iterdir()) == [path], "the temporary file was left behind"
