@@ -170,12 +170,12 @@ def _note_source(sources: Optional[dict], found: set, label: str) -> None:
             sources.setdefault(t, []).append(label)
 
 
-def _already_working(owner: str = None, strict: bool = False, sources: Optional[dict] = None) -> set:
+def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
     """Tickers we must not place another order on: a live working order, OR an open position.
 
-    strict=True (remove_instruments, 2026-12-02): the open-position half, which fails open below, raises
-    IdentityUnresolved too, so "no position" is only ever reported when IG was actually read. The default is
-    unchanged. sources, when a dict, is filled {ticker: [which half named it]}; the return value is unchanged.
+    Every half fails CLOSED (the open-position half too since 2026-12-17: it failed open, so a second order could be
+    placed on a position already held): any unreadable source raises IdentityUnresolved, naming the cause.
+    sources, when a dict, is filled {ticker: [which half named it]}; the return value is unchanged.
 
     THE POSITION HALF WAS MISSING UNTIL 2026-09-04, and was being covered by accident. This read only
     working_orders in PENDING/WATCHING. Nothing had reconciled that table since the session monitors were
@@ -225,8 +225,7 @@ def _already_working(owner: str = None, strict: bool = False, sources: Optional[
         # NO LONGER FAILS OPEN (2026-09-13). This used to log and continue with an empty skip set, which is
         # the same hazard as an empty identity set above: the bridge places on an instrument the account
         # already has a working order for. Not placing is the safe failure for a duplicate guard; the pass
-        # is skipped and the next one picks the setups up. The open-position half below still fails open by
-        # design, because it is a SECOND, independent line of defence rather than the primary one.
+        # is skipped and the next one picks the setups up.
         raise IdentityUnresolved(f"working_orders lookup failed ({e}); refusing to place this pass")
     # IG's own working orders (owner 2026-11-14: never send an order again without checking it is not already there).
     # Our table misses an order IG accepted but whose row was never written (IG 5xx after accepting, no deal
@@ -256,12 +255,9 @@ def _already_working(owner: str = None, strict: bool = False, sources: Optional[
         _note_source(sources, held, "IG open position")
         skip |= held
     except Exception as e:
-        if strict:
-            raise IdentityUnresolved(f"IG open positions could not be read ({type(e).__name__}: {e}); "
-                                     f"\"no position\" is not proven")
-        # Fail open, as the working_orders half always has: an IG hiccup must not halt every placement.
-        # It is logged at WARNING because for this pass the duplicate guard is weaker than intended.
-        log.warning(f"bridge: open-position lookup failed, duplicate guard is weaker this pass: {e}")
+        # Owner 2026-11-14: check working orders AND positions before placing; not provably absent, do not place.
+        raise IdentityUnresolved(f"IG open positions could not be read ({type(e).__name__}: {e}); refusing to place "
+                                 f"this pass -- the account may already hold a position")
     return skip
 
 

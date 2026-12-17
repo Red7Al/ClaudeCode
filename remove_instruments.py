@@ -104,7 +104,7 @@ def db_facts(tickers: list) -> dict:
 
 # ---------------------------------------------------------------------------------------------------- (d) IG, read-only
 def ig_checks() -> dict:
-    """{login: {ticker: [sources]}} or {login: "UNKNOWN text"}. One order_bridge._already_working(strict=True) per login."""
+    """{login: {ticker: [sources]}} or {login: "UNKNOWN text"}. One order_bridge._already_working per login."""
     import account_scope
     import ig_shim
     from hvf_web import order_bridge
@@ -120,7 +120,7 @@ def ig_checks() -> dict:
         sources = {}
         try:
             with ig_shim.acting_session(login):
-                order_bridge._already_working(login, strict=True, sources=sources)
+                order_bridge._already_working(login, sources=sources)
             out[login] = sources
         except Exception as e:
             out[login] = f"UNKNOWN: {cause(e)}"

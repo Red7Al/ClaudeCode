@@ -461,7 +461,7 @@ process and restores it if `UNIVERSE` lost anything but the list. It refuses unl
 ticker still in another market is BLOCKED ("also in ..."). No database write, no IG order, no `get_epic` or search;
 stored rows are kept. It does log in to IG (POST /session per trading login; a refused login writes the shared
 `ig_login_pause` record) and a live run needs `HVF_LIVE=1`. IG is read through
-`order_bridge._already_working(login, strict=True)`, so an unreadable position list is UNKNOWN, not "none".
+`order_bridge._already_working(login)`, so an unreadable position list is UNKNOWN, not "none".
 Fix every pinned-count line it prints in the same change, then rule 6 confirmation of the exact list comes first.
 
 ## Per-user markets migration (`migrate_markets_on.py`, P-21 step 1; manual, never scheduled)

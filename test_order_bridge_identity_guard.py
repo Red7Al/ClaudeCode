@@ -75,3 +75,33 @@ def test_an_aborted_pass_exits_1_so_the_run_shows_red(monkeypatch):
     assert order_bridge.main() == 1
     monkeypatch.setattr(order_bridge, "run_bridge", lambda: {"candidates": 3, "attempted": 0, "placed": 0})
     assert order_bridge.main() == 0
+
+
+def test_unreadable_open_positions_place_nothing_and_exit_1_naming_the_cause(monkeypatch, caplog):
+    """2026-12-17: the real run_bridge over the real MET report trigger (test_bridge_report_triggers) with the real
+    duplicate guard. Only IG's open-positions read fails; the account may hold the position, so nothing is placed."""
+    import ig_shim
+    import test_bridge_report_triggers as trg
+    real_working = order_bridge._already_working
+    placed = trg._wire(monkeypatch, [trg.MET_SCAN], {"MET": [trg.MET_SETUP]})
+    monkeypatch.setattr(order_bridge, "_already_working", real_working)
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda owner=None: ["u1"])
+    monkeypatch.setattr(account_scope, "row_identities", lambda owner=None: ["Alex", "u1"])
+
+    class _Db:   # working_orders reads fine and holds nothing
+        def run(self, sql, **k):
+            assert "from working_orders" in sql, sql
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Db())
+    monkeypatch.setattr(ig_shim, "get_working_orders", lambda: [])
+    monkeypatch.setattr(ig_shim, "get_open_positions",
+                        lambda: (_ for _ in ()).throw(ConnectionError("IG 503")))
+
+    assert order_bridge.main() == 1
+    assert placed == [], "an order went to the engine although the open positions were never read"
+    assert "ABORTED before placing any order - IG open positions could not be read (ConnectionError: IG 503)" \
+        in caplog.text

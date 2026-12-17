@@ -178,7 +178,7 @@ def test_edit_refuses_a_ticker_that_is_not_exactly_once(tmp_path):
                        "FTSE 250", ["AML.L"], {"AML.L": "x"})
 
 
-def test_strict_raises_on_unreadable_positions_and_default_still_fails_open(monkeypatch):
+def test_unreadable_positions_raise_naming_the_cause(monkeypatch):
     monkeypatch.setattr(account_scope, "row_profile_ids", lambda owner=None: ["p1"])
     monkeypatch.setattr(account_scope, "row_identities", lambda owner=None: ["Alex", "p1"])
     monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Db(), raising=False)
@@ -187,9 +187,8 @@ def test_strict_raises_on_unreadable_positions_and_default_still_fails_open(monk
     def down():
         raise ConnectionError("IG 503")
     monkeypatch.setattr(ig_shim, "get_open_positions", down)
-    assert order_bridge._already_working("Alex") == set()
     with pytest.raises(order_bridge.IdentityUnresolved, match="ConnectionError: IG 503"):
-        order_bridge._already_working("Alex", strict=True)
+        order_bridge._already_working("Alex")
 
 
 def test_nothing_removed_is_still_in_the_universe_with_or_without_its_suffix():

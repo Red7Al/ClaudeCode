@@ -60,9 +60,8 @@ def test_an_instrument_already_held_is_not_ordered_again(monkeypatch):
     assert "PENDING.L" in skip, "the working-order half must still apply"
 
 
-def test_an_unreadable_ig_does_not_halt_placement(monkeypatch):
-    """Fails open, as the working_orders half always has: an IG hiccup must not stop every order. The
-    weaker guard is logged at WARNING rather than passing silently."""
+def test_unreadable_ig_open_positions_refuse_the_pass_naming_the_cause(monkeypatch):
+    """2026-12-17: this half failed open, so a second order could be placed on a position already held."""
     from hvf_web import order_bridge
     import ig_shim
 
@@ -70,7 +69,10 @@ def test_an_unreadable_ig_does_not_halt_placement(monkeypatch):
     monkeypatch.setattr(ig_shim, "get_open_positions",
                         lambda: (_ for _ in ()).throw(RuntimeError("IG unavailable")))
 
-    assert order_bridge._already_working() == {"PENDING.L"}
+    with pytest.raises(order_bridge.IdentityUnresolved) as ei:
+        order_bridge._already_working()
+    assert "IG open positions could not be read (RuntimeError: IG unavailable)" in str(ei.value)
+    assert "refusing to place" in str(ei.value)
 
 
 def test_a_position_whose_epic_is_unknown_is_not_silently_dropped_from_the_db_half(monkeypatch):
