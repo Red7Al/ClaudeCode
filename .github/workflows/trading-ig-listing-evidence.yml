@@ -41,7 +41,7 @@ jobs:
       SUPABASE_USER:         ${{ secrets.SUPABASE_USER }}
       SUPABASE_DB_PASSWORD:  ${{ secrets.SUPABASE_DB_PASSWORD }}
       APP_SECRET_KEY:        ${{ secrets.APP_SECRET_KEY }}
-      # For ig_shim's own IG-login pause/fault emails; the job sends none of its own.
+      # For ig_shim's IG-login pause/fault emails, and the job's one email of wrong-looking promotion refusals.
       RESEND_API_KEY:        ${{ secrets.RESEND_API_KEY }}
       YAHOO_USER:            ${{ secrets.YAHOO_USER }}
       YAHOO_APP_PASSWORD:    ${{ secrets.YAHOO_APP_PASSWORD }}

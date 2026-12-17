@@ -25,6 +25,8 @@ class _Db:
 
     def run(self, sql, **kw):
         self.sql.append(sql)
+        if sql.startswith("insert into epic_lookup"):
+            return [(kw["v_ticker"],)]                 # cache_epic: one row written
         if sql.startswith("select removed_at"):
             self.params.append(kw)
             if self.raises:

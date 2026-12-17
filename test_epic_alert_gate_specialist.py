@@ -21,6 +21,8 @@ class _FakeDb:
 
     def run(self, sql, **kw):
         self.sql.append(sql)
+        if sql.startswith("insert into epic_lookup"):
+            return [(kw["v_ticker"],)]                 # cache_epic: one row written
         if self.raise_on_run:
             raise RuntimeError("boom")
         if sql.startswith("select removed_at"):

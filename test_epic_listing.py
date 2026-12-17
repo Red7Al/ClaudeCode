@@ -13,6 +13,8 @@ class _Db:
 
     def run(self, sql, **kw):
         self.sql.append(sql)
+        if sql.startswith("insert into epic_lookup"):
+            return [(kw["v_ticker"],)]                 # cache_epic: one row written
         if sql.startswith("select epic, description, order_hold from epic_lookup"):
             return [(*self.cached, None)] if self.cached else []
         if "from price_history" in sql:

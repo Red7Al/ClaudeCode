@@ -73,7 +73,8 @@ NOTES = {
         "Carries NO RVOL, VolumeScore, Quality or R:R columns. Those are resolved at read time from the "
         "squeeze_history trigger that caused the order (server._attach_setup_metrics)."),
     "epic_lookup": ("Ticker -> IG epic, with the IG instrument description.",
-                    "ig_shim on demand; verified nightly by the data-quality audit.",
+                    "ig_shim.cache_epic: on demand, and the evidence job's promotion (write switch off); verified "
+                    "nightly by the data-quality audit.",
                     "The identity check here is what catches an epic mapped to the WRONG COMPANY."),
     "ig_listing_evidence": (
         "What IG said about each scanned (ticker, epic) pair, the four rule results and the verdict.",
@@ -81,7 +82,8 @@ NOTES = {
         "`verdict` 'proven' counts only while `checked_at` is at most 8 days old; anything else needs a person. "
         "`error` says nothing about whether IG lists it; `not_found` means only that the terms in `terms` returned no "
         "market. `last_error` is a later failed attempt. `ig_status` is IG's marketStatus read overnight, when markets "
-        "are shut: not proof either way that it can be traded. Nothing blocks an order on this table yet."),
+        "are shut: not proof either way that it can be traded. Nothing blocks an order on this table yet. A current proven "
+        "'found' row is what promotion would copy into epic_lookup."),
     "web_users": ("Logins, roles, per-user settings and encrypted per-user secrets.",
                   "hvf_web/web_users.py.",
                   "Supabase-primary with a local compatibility copy. Writes FAIL CLOSED when Supabase is "

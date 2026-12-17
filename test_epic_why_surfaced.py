@@ -51,7 +51,8 @@ def test_the_failed_order_alert_carries_the_cause_and_keeps_its_prefix(monkeypat
     assert driver(monkeypatch, _refuse) is None
     assert len(got) == 1 and got[0].startswith(f"{tag}No IG epic found -- ")
     assert CAUSE in got[0]
-    assert notify._classify_missed_trade(got[0])[0] == "OTHER"          # the class it had before: not newly silenced or paged
+    assert notify._classify_missed_trade(got[0])[0] == "NO_EPIC"        # P-151: its own class, still not silenced
+    assert "NO_EPIC" not in notify._SILENT_MISSED_TRADE_CLASSES
 
 
 @pytest.mark.parametrize("driver", [_open, _place])
@@ -68,7 +69,7 @@ def test_every_literal_reason_get_epic_gives_keeps_the_alert_in_the_same_class()
     reasons = re.findall(r'_no_epic\(ticker,\s*(?:f)?"([^"]+)"', src)
     assert len(reasons) >= 8
     for r in reasons:
-        assert notify._classify_missed_trade(f"No IG epic found -- {r}. Check epic_lookup")[0] == "OTHER", r
+        assert notify._classify_missed_trade(f"No IG epic found -- {r}. Check epic_lookup")[0] == "NO_EPIC", r
 
 
 def test_the_size_path_still_classes_size_zero_with_the_cause():

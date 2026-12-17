@@ -2173,10 +2173,12 @@ EPIC_REMOVED_ENFORCE = True
 EPIC_REMOVED_WOULD_REFUSE = 0
 
 
-def _removed_epic_refusal(ticker: str) -> Optional[str]:
+def _removed_epic_refusal(ticker: str, enforce: bool = None) -> Optional[str]:
     """The text to refuse `ticker` with because an uncleared epic_lookup_removed row exists, else None. A read error
-    never passes silently: log-only mode logs its TYPE and carries on; ENFORCE mode refuses and names the type."""
+    never passes silently: log-only mode logs its TYPE and carries on; ENFORCE mode refuses and names the type.
+    enforce=True (the promotion step, which writes the cache): refuse on a read error whatever the switch says."""
     global EPIC_REMOVED_WOULD_REFUSE
+    enforce = EPIC_REMOVED_ENFORCE if enforce is None else enforce
     try:
         db = get_db()
         try:
@@ -2186,7 +2188,7 @@ def _removed_epic_refusal(ticker: str) -> Optional[str]:
             db.close()
     except Exception as e:
         kind = type(e).__name__
-        if not EPIC_REMOVED_ENFORCE:
+        if not enforce:
             log.warning(f"get_epic {ticker}: epic_lookup_removed could not be read ({kind}); log-only mode, continuing")
             return None
         # Type only in the message (it reaches the browser); the full error is in the traceback, which getMessage never sees.
@@ -2198,7 +2200,7 @@ def _removed_epic_refusal(ticker: str) -> Optional[str]:
     removed_at, reason, epic = rows[0][0], rows[0][1], rows[0][2]
     text = (f"this ticker's epic {epic} was removed from the cache as the wrong instrument on {removed_at} ({reason}); "
             f"instrument-master has not cleared it, so IG was not searched")
-    if not EPIC_REMOVED_ENFORCE:
+    if not enforce:
         EPIC_REMOVED_WOULD_REFUSE += 1
         log.warning(f"get_epic {ticker}: LOG-ONLY, would refuse: {text}")
     return text
@@ -2257,6 +2259,39 @@ def stored_epic(ticker: str, cached: dict) -> Optional[str]:
             if table.get(key):
                 return table[key]
     return cached.get(ticker)
+
+
+def cache_epic(ticker: str, epic: str, description: str, market_type: str) -> bool:
+    """THE writer of a new epic_lookup row (get_epic's Step 3 and the evidence job's promotion). Insert only: an
+    existing row is never changed. True when exactly this one row was written, False when the ticker already had a row.
+    A database error raises."""
+    db = get_db()
+    try:
+        rows = db.run(
+            """insert into epic_lookup (ticker, epic, description, market_type)
+               values (:v_ticker, :v_epic, :v_desc, :v_mtype)
+               on conflict (ticker) do nothing returning ticker""",
+            v_ticker=ticker, v_epic=epic, v_desc=description, v_mtype=market_type   # key = ORIGINAL ticker (.L kept)
+        )
+    finally:
+        db.close()
+    if len(rows or []) != 1:
+        return False
+    log.info(f"Epic cached: {ticker} → {epic}")
+    return True
+
+
+def epic_body_match(ticker: str, epic: str) -> Optional[str]:
+    """Whether IG's code carries the ticker's own code: 'exact' (KA.D.LAND. for LAND.L), 'us' (UC.D.AAPLUS. for AAPL),
+    else None. One definition: get_epic's scoring and the promotion step."""
+    normalized = _lse_normalized(ticker)
+    body = normalized.replace(".", "").replace("-", "")
+    hk = re.fullmatch(r"0*(\d+)\.HK", normalized)
+    if hk:
+        body = f"{int(hk.group(1))}HK"  # IG writes Hong Kong codes without the leading zeros: 0836.HK is AC.D.836HK
+    parts = str(epic or "").split(".")
+    mid = parts[2] if len(parts) > 2 else ""
+    return "exact" if mid == body else "us" if mid == body + "US" else None
 
 
 def get_epic(ticker: str, store: bool = True) -> Optional[str]:
@@ -2422,19 +2457,14 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # match in the epic body, DFB (no expiry) preferred; .L tickers strongly
     # prefer KA.D. and penalise US epics.
     is_uk = ticker.endswith(".L")
-    body = normalized.replace(".", "").replace("-", "")
-    hk = re.fullmatch(r"0*(\d+)\.HK", normalized)
-    if hk:
-        body = f"{int(hk.group(1))}HK"  # IG writes Hong Kong codes without the leading zeros: 0836.HK is AC.D.836HK
 
     def _epic_score(m):
         epic_str = m.get("epic", "")
-        parts    = epic_str.split(".")
-        mid      = parts[2] if len(parts) > 2 else ""
+        match = epic_body_match(ticker, epic_str)
         s = 0
-        if mid == body:
+        if match == "exact":
             s += 4                      # exact ticker in epic body
-        elif mid == body + "US":
+        elif match == "us":
             s += 2 if not is_uk else -8 # US listing of the same ticker
         if m.get("expiry") == "DFB":
             s += 2                      # rolling daily bet, what we trade
@@ -2554,19 +2584,13 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     if not store:
         return epic
 
-    # Step 3 — Write back to Supabase cache keyed on the normalized ticker
-    db = get_db()
-    try:
-        db.run(
-            """insert into epic_lookup (ticker, epic, description, market_type)
-               values (:v_ticker, :v_epic, :v_desc, :v_mtype)
-               on conflict (ticker) do update
-               set epic=excluded.epic, last_seen=now()""",
-            v_ticker=ticker, v_epic=epic, v_desc=description, v_mtype=market_type   # key = ORIGINAL ticker (.L kept)
-        )
-        log.info(f"Epic cached: {ticker} → {epic}")
-    finally:
-        db.close()
+    # Step 3 — Write back to Supabase cache. A row that appeared while IG was being searched wins, and this call is
+    # refused: two different answers for one ticker are not ordered on.
+    if not cache_epic(ticker, epic, description, market_type):
+        why = (f"epic_lookup already has a row for this ticker (cached by another process during this search, or a row "
+               f"with no epic), so the search result {epic} was not used")
+        log.error(f"get_epic {ticker}: {why}")
+        return _no_epic(ticker, why)
 
     return epic
 

@@ -1,11 +1,16 @@
-"""What IG says about every scanned ticker. READ-ONLY on IG; writes only ig_listing_evidence (one row per ticker+epic).
+"""What IG says about every scanned ticker. READ-ONLY on IG; writes ig_listing_evidence (one row per ticker+epic) and,
+only when PROMOTE_WRITE is on, new epic_lookup rows for proven 'found' epics (promote).
 
 A stored code (ig_shim.stored_epic) is read from IG ('listed', or 'code_unknown' on a 404). A ticker with none is searched
 with ig_shim.get_epic(store=False) -- the one matcher, with no cache write, hold or alert -- and a candidate ('found') is
 read the same way; otherwise 'not_found' (IG returned no market for the terms tried) or 'refused' (`why` says which check
 and what IG returned). verdict is 'proven' only when ig_shim.identity_verdict answers PROVEN and the ticker carries no
 order hold, else 'person'. 'error' did not complete: no verdict, and earlier evidence is kept. Any IG refusal or login
-pause fails the job, so Cron Watch reports it. Sends no email of its own.
+pause fails the job, so Cron Watch reports it.
+
+After the run, promote() checks again every proven 'found' row checked in that run and would copy it into epic_lookup,
+only where IG's code carries the ticker's own. It asks IG nothing and never changes an existing row. PROMOTE_WRITE is False: it counts and refuses, and writes nothing. The only
+email of its own is one a run listing the refusals that look wrong.
 
 THE LOG IS PUBLIC (GitHub Actions on a public repository): it carries counts and error types only -- no ticker, epic,
 price or name, and nothing from any other module's logger. The detail is in the table's why / last_error.
@@ -28,6 +33,14 @@ RUN_FROM = (0, 30)              # UTC: after the 23:00 Price History Audit (90-m
 NO_NEW_TICKER_FROM = (3, 14)    # UTC: the last ticker's calls end before 03:15, ahead of the 03:30 Morning Chain
 MAX_ERRORS_IN_A_ROW = 5
 PROOF_DAYS = 8
+PROVEN_SQL = "verdict = 'proven' and checked_at >= :since"      # a proof lasts PROOF_DAYS (:since = _proof_since())
+
+PROMOTE_WRITE = False           # OFF: promote() writes nothing. Switching it on is instrument-master's decision.
+QUEUE_FIRST_DAYS = 2            # a ticker an order was refused for this recently is checked first
+# Refusals that say the code may be another instrument's: emailed. Every other refusal is only counted.
+WRONG_LOOKING = {"failed rule", "identity verdict", "code is not the ticker's", "different epic", "shared epic",
+                 "same company", "newer evidence differs"}
+REMOVED_UNREADABLE = "epic_lookup_removed could not be read"    # how ig_shim._removed_epic_refusal starts that answer
 
 # Owner 2026-11-21 "Asia last": non-Asian groups, then ASX, then Asia. A market not named here goes just before ASX.
 MARKET_ORDER = ["FTSE 100", "NASDAQ 100", "S&P 500", "FTSE 250", "DAX", "Euronext", "S&P MidCap 400", "FX",
@@ -76,9 +89,23 @@ def _markets_by_ticker() -> dict:
     return out
 
 
+def _refused_lately() -> set:
+    """Tickers an order was lately refused for because no epic was found or it looked wrong. An unreadable log keeps
+    the normal queue order."""
+    try:
+        rows = _db_run("select distinct ticker from missed_trade_log where trade_date >= :since "
+                       "and reason_class in ('NO_EPIC', 'WRONG_INSTRUMENT')",
+                       since=(_now() - timedelta(days=QUEUE_FIRST_DAYS)).date())
+    except Exception as e:
+        log.warning(f"missed_trade_log could not be read ({type(e).__name__}); normal queue order")
+        return set()
+    return {r[0] for r in rows}
+
+
 def pending() -> list:
-    """(ticker, stored epic or None, market) for every scanned ticker: never attempted first, in market order; then the
-    oldest attempt. A stored code with no row of its own counts as never attempted."""
+    """(ticker, stored epic or None, market) for every scanned ticker: those an order was lately refused for first
+    (_refused_lately); within each group never attempted first, in market order, then the oldest attempt. A stored code
+    with no row of its own counts as never attempted."""
     markets = _markets_by_ticker()
     cached = {r[0]: r[1] for r in _db_run("select ticker, epic from epic_lookup where ticker = any(:t)",
                                            t=list(markets))}
@@ -92,7 +119,8 @@ def pending() -> list:
     def attempted(item):
         ticker, epic, _ = item
         return by_pair.get((ticker, epic)) if epic else by_ticker.get(ticker)
-    return sorted(todo, key=lambda i: (attempted(i) is not None, attempted(i) or never))
+    first = _refused_lately()
+    return sorted(todo, key=lambda i: (i[0] not in first, attempted(i) is not None, attempted(i) or never))
 
 
 def _our_name(ticker: str) -> tuple:
@@ -229,9 +257,151 @@ def save(row: dict) -> None:
             **{c: row.get(c) for c in FIELDS}, attempted_at=at, checked_at=None if error else at)
 
 
+def _proof_since() -> datetime:
+    return _now() - timedelta(days=PROOF_DAYS)
+
+
 def _proven_now() -> int:
-    return _db_run("select count(*) from ig_listing_evidence where verdict = 'proven' and checked_at >= :since",
-                   since=_now() - timedelta(days=PROOF_DAYS))[0][0]
+    return _db_run(f"select count(*) from ig_listing_evidence where {PROVEN_SQL}", since=_proof_since())[0][0]
+
+
+def _proven_epic(ticker: str):
+    rows = _db_run(f"select epic from ig_listing_evidence where ticker = :t and {PROVEN_SQL} limit 1",
+                   t=ticker, since=_proof_since())
+    return rows[0][0] if rows else None
+
+
+def _same_company(ticker: str) -> list:
+    """The other symbols the scanned company trades under (the one definition: the successor symbols)."""
+    from scripts.repair_current_metric_gaps import _SUCCESSOR_SYMBOLS
+    return [new if ticker == old else old for old, new in _SUCCESSOR_SYMBOLS.items() if ticker in (old, new)]
+
+
+def _other_holders(ticker: str, epic: str) -> set:
+    """Every other ticker that has `epic`: stored, pinned or confirmed by hand, or in any of its evidence rows."""
+    own = {ticker, ig_shim._lse_normalized(ticker)}
+    stored = ig_shim.tickers_for_epics([epic], every=True).get(epic, set()) - {ticker}
+    pinned = {k for table in (ig_shim._EPIC_VERIFIED_OVERRIDES, ig_shim._EPIC_HEURISTIC_PINS,
+                              ig_shim._IDENTITY_CONFIRMED)
+              for k, v in table.items() if v == epic} - own
+    seen = {r[0] for r in _db_run("select ticker from ig_listing_evidence where epic = :e and ticker <> :t",
+                                  e=epic, t=ticker)}
+    return stored | pinned | seen
+
+
+def _promotion_refusal(row: dict, markets: list):
+    """(rule, detail) refusing to copy this proven 'found' row into epic_lookup, or None. `markets`: every scanned
+    market holding the ticker, the search order first."""
+    ticker, epic = row["ticker"], row["epic"]
+    if not markets:
+        return "not scanned", "the ticker is in no scanned market"
+    stored_rows, hold = ig_shim._epic_row(ticker)
+    if hold:
+        return "order hold", hold
+    removed = ig_shim._removed_epic_refusal(ticker, enforce=True)
+    if removed:
+        return ("removed table unreadable" if removed.startswith(REMOVED_UNREADABLE) else "removed row"), removed
+    failed = [c for c in ("price_ok", "market_ok", "type_ok", "name_ok") if not row[c]]
+    if failed:
+        return "failed rule", ", ".join(failed)
+    expected = {IG_TYPES.get(m, "SHARES") for m in markets}
+    if len(expected) > 1:
+        return "mixed IG types", f"{', '.join(markets)} need {', '.join(sorted(expected))}"
+    verdict = ig_shim.identity_verdict(ticker, epic, row["ig_name"] or "", row["our_name"] or "",
+                                       ig_type=row["ig_type"], expected_type=expected.pop(),
+                                       price_match=bool(row["price_ok"]))
+    if verdict != "PROVEN":
+        return "identity verdict", verdict
+    if not ig_shim.epic_body_match(ticker, epic):
+        return "code is not the ticker's", "a person must confirm it"
+    stored = ig_shim.stored_epic(ticker, {ticker: r[0] for r in stored_rows})
+    if stored:
+        return ("already stored", "") if stored == epic else ("different epic", f"{stored} is stored or pinned")
+    others = _other_holders(ticker, epic)
+    if others:
+        return "shared epic", f"also {', '.join(sorted(others))}"
+    for twin in _same_company(ticker):
+        cached = dict(_db_run("select ticker, epic from epic_lookup where ticker = :t", t=twin))
+        held = ig_shim.stored_epic(twin, cached) or _proven_epic(twin)
+        if held:
+            return "same company", f"{twin} already has {held}"
+    if _db_run("select 1 from ig_listing_evidence where ticker = :t and epic <> :e and checked_at > :at limit 1",
+               t=ticker, e=epic, at=row["checked_at"]):
+        return "newer evidence differs", "a later check of this ticker gave another answer"
+    if _db_run("select 1 from ig_listing_evidence where ticker = :t and last_error is not null and attempted_at > :at "
+               "limit 1", t=ticker, at=row["checked_at"]):
+        return "later attempt failed", "the latest attempt did not complete"
+    return None
+
+
+def _missing_backfills(tickers: list):
+    """(tickers with no market cap, tickers with no sector entry or None when the sector cache could not be read)."""
+    if not tickers:
+        return [], []
+    import web_store
+    no_cap = [t for t in tickers
+              if not _db_run("select 1 from instrument_mcap where ticker = :t and mcap is not null", t=t)]
+    read, sectors = web_store.read_json_store("sector_cache")
+    return no_cap, [t for t in tickers if t not in (sectors or {})] if read else None
+
+
+def promote(run_start: datetime) -> int:
+    """Copy the proven 'found' epics checked since `run_start` into epic_lookup (new rows only; nothing while
+    PROMOTE_WRITE is False or the removed-epic block is off). Asks IG nothing. 0 = done; 1 = a table it must check
+    could not be read. A database error raises. The log carries counts only."""
+    from run_hvf_report import UNIVERSE
+    order = list(_markets_by_ticker().items())
+    markets = {t: [first] + [m for m, names in UNIVERSE.items() if t in names and m != first] for t, first in order}
+    columns = ["ticker", "epic", "ig_name", "our_name", "ig_type", "price_ok", "market_ok", "type_ok", "name_ok",
+               "checked_at"]
+    rows = [dict(zip(columns, r)) for r in _db_run(
+        f"select {', '.join(columns)} from ig_listing_evidence where outcome = 'found' and epic <> '' and {PROVEN_SQL} "
+        f"and checked_at >= :run_start order by ticker, epic", since=_proof_since(), run_start=run_start)]
+    write = PROMOTE_WRITE and ig_shim.EPIC_REMOVED_ENFORCE
+    if PROMOTE_WRITE and not write:
+        log.error("Promotion writes nothing: the removed-epic block (ig_shim.EPIC_REMOVED_ENFORCE) is off")
+    done, refused, wrong, code, backfills = [], Counter(), [], 0, None
+    try:
+        for row in rows:
+            refusal = _promotion_refusal(row, markets.get(row["ticker"], []))
+            if not refusal and write and not ig_shim.cache_epic(row["ticker"], row["epic"], row["ig_name"],
+                                                               row["ig_type"]):
+                refusal = "row not written", "epic_lookup already has a row for this ticker"
+            if not refusal:
+                done.append(row["ticker"])
+                continue
+            rule, detail = refusal
+            refused[rule] += 1
+            if rule == "removed table unreadable":
+                log.error(f"Promotion refused a row: {detail}")     # names the error type, no ticker
+                code = 1
+            if rule in WRONG_LOOKING:
+                wrong.append(f"{row['ticker']} {row['epic']}: {rule}: {detail}")
+        backfills = no_cap, no_sector = _missing_backfills(done)
+        if no_sector is None:
+            log.error("Promotion: the sector cache could not be read, so missing sectors are not reported")
+            code = 1
+        log.info(f"Of those, without a market cap: {len(no_cap)}; without a sector: "
+                 f"{'unknown' if no_sector is None else len(no_sector)}")
+    finally:
+        log.info(f"Promotion ({'writing' if write else 'write switch off'}): {len(rows)} proven 'found' rows checked "
+                 f"in this run; {'written' if write else 'would be written'}: {len(done)}; "
+                 f"refused by rule: {dict(refused)}")
+        if wrong:
+            _alert_wrong(wrong, backfills)
+    return code
+
+
+def _alert_wrong(wrong: list, backfills) -> None:
+    """One email a run for the refusals that look wrong. `backfills`: _missing_backfills, None when not reached."""
+    from notify import alert_system_error
+    detail = "\n".join(wrong)
+    no_cap, no_sector = backfills or (None, None)
+    for what, tickers in (("market cap", no_cap), ("sector", no_sector)):
+        detail += f"\n\nPromotable with no {what}: {'not read' if tickers is None else ', '.join(tickers) or 'none'}"
+    alert_system_error("IG Listing Evidence", "epic promotion",
+                       f"{len(wrong)} proven epic(s) refused as wrong-looking", detail, email=True)
+    log.info(f"{len(wrong)} wrong-looking refusals passed to the alert email (this log cannot show delivery)")
 
 
 def _closes_source() -> str:
@@ -291,14 +461,21 @@ def public_log_only() -> None:
     logging.captureWarnings(True)          # warnings go to the "py.warnings" logger, which the filter drops
 
 
-def run() -> int:
-    """main(), with a crash reported as its type and code lines only: an exception's message can hold row values."""
-    public_log_only()
+def _guarded(step, what: str) -> int:
+    """step(), with a crash reported as its type and code lines only: an exception's message can hold row values."""
     try:
-        return main()
+        return step()
     except Exception as e:
-        log.error(f"IG listing evidence failed: {type(e).__name__} at:\n{''.join(traceback.format_tb(e.__traceback__))}")
+        log.error(f"{what} failed: {type(e).__name__} at:\n{''.join(traceback.format_tb(e.__traceback__))}")
         return 1
+
+
+def run() -> int:
+    """main(), then promote() on what it checked, whatever main answered; either failing fails the job."""
+    public_log_only()
+    started = _now()
+    code = _guarded(main, "IG listing evidence")
+    return _guarded(lambda: promote(started), "IG listing evidence promotion") or code
 
 
 if __name__ == "__main__":

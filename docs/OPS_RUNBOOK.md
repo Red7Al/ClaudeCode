@@ -421,7 +421,8 @@ is flagged: "Releasing a false refusal" above.
 `run_ig_listing_evidence.py` (cron-job.org "IG Listing Evidence", `45 0 * * 0,2-6`) records what IG says about every
 scanned ticker, one row per (ticker, epic): the code in use (pin, heuristic pin or `epic_lookup` row) read from IG
 (`listed`, or `code_unknown` on a 404), or with no code a search (`found` is then read the same way; `not_found`;
-`refused`, with what IG returned in `why`). Read-only on IG; writes only `ig_listing_evidence`.
+`refused`, with what IG returned in `why`). Read-only on IG; writes `ig_listing_evidence` (and, only with the
+promotion write switch on, new `epic_lookup` rows: below).
 
 `verdict` is `proven` only when `ig_shim.identity_verdict` answers PROVEN: `_wrong_market` passes; the strict name
 match against Yahoo's name passes (a missing or symbol-only name is UNVERIFIED; equal strings count as possibly
@@ -434,7 +435,8 @@ outside the share families waives the name rule only. A filled order is not proo
 The Actions log is public: the job logs counts and error types only, and nothing from any other logger. Read `why` and
 `last_error` in the table for the detail.
 
-Order: pairs never attempted first (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
+Order: tickers with a `missed_trade_log` row of class `NO_EPIC` or `WRONG_INSTRUMENT` in the last 2 days go first
+(an unreadable log keeps the normal order and logs the error type); then pairs never attempted (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
 commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt.
 
 A ticker with an order hold is never `proven`. Closes come from the price bars file, rebuilt and fetched by the
@@ -445,8 +447,23 @@ starts after the 23:00 Price History Audit. The workflow's time limit (180 minut
 the script stops itself. It stops at the first 403, 429 or allowance refusal (the cause goes in that
 pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. The job fails (and, once its cron
 job is enabled, Cron Watch reports it) outside the window, while IG logins are paused, on a failed login, on any IG
-refusal, and on 5 errors in a row. It sends no email of its own. An error never overwrites earlier evidence. After the
+refusal, and on 5 errors in a row. An error never overwrites earlier evidence. After the
 table first exists, re-run `build_data_dictionary.py`.
+
+**Promotion into `epic_lookup` (`promote()`, after every run; asks IG nothing).** The write switch
+`run_ig_listing_evidence.PROMOTE_WRITE` is **off**: it reports what it would write and writes nothing; switching it on
+is instrument-master's decision. It considers only rows with outcome `found` and verdict `proven` checked in that same
+run, and adds a row only when none exists (`ig_shim.cache_epic`; an existing row is never changed). Each refusal is
+counted by rule: `not scanned`; `order hold`; `removed row` / `removed table unreadable` (refused whatever
+`EPIC_REMOVED_ENFORCE` says, and nothing at all is written while that block is off); `failed rule` (a stored price,
+market, type or name result is not true); `mixed IG types` (its markets expect different types); `identity verdict`
+(asked again); `code is not the ticker's` (IG's epic body is neither the ticker's code nor that code + `US`, so most
+suffixed tickers other than `.L` and `.HK` need a person); `already stored`; `different epic`; `shared epic` (another
+ticker has it stored, pinned, hand-confirmed or in any evidence row; no exceptions); `same company` (its other symbol, `_SUCCESSOR_SYMBOLS`, already has an epic); `newer evidence differs`;
+`later attempt failed`; `row not written`. The wrong-looking ones (`failed rule`, `identity verdict`,
+`code is not the ticker's`, `different epic`, `shared epic`, `same company`, `newer evidence differs`) go in one email a run, which also names promotable
+tickers with no market cap or sector (the log has only their counts; with nothing wrong-looking the names are not
+listed anywhere). The job fails when a table it must check cannot be read.
 
 **First night, and enabling the schedule.** The cron-job.org job is created switched OFF
 (`setup_cronjobs.CREATE_DISABLED`; mode `create-missing`). Cron Watch skips a disabled job, so check the first run

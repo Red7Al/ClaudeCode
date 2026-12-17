@@ -25,6 +25,8 @@ class _Db:
         self.sql.append(" ".join(sql.split()).lower())
         if "from epic_lookup where" in self.sql[-1] and self.cached:
             return [(*self.cached, None)]
+        if self.sql[-1].startswith("insert into epic_lookup"):
+            return [(kw["v_ticker"],)]                 # cache_epic: one row written
         return []
 
     def close(self):
@@ -337,7 +339,7 @@ def test_never_attempted_first_in_asia_last_order_then_oldest(monkeypatch):
     at = lambda d: datetime(2026, 11, d, tzinfo=UTC)
     evidence = [("F1.L", "E1", at(25)), ("OLD", "", at(1)), ("F2.L", "OLDCODE", at(2))]
     monkeypatch.setattr(job, "_db_run", lambda sql, **k: [("F1.L", "E1"), ("F2.L", "NEWCODE")]
-                        if "epic_lookup" in sql else evidence)
+                        if "epic_lookup" in sql else [] if "missed_trade_log" in sql else evidence)
     got = job.pending()
     # F2.L's code changed, so that pair was never attempted; F1.L is a FTSE 100 and an FX row: counted once
     assert [t for t, _, _ in got] == ["F2.L", "NQ", "M.L", "GBPUSD", "NEWM", "AX.AX", "0005.HK", "TCS.NS",
@@ -440,6 +442,7 @@ def test_the_public_log_carries_no_ticker_epic_price_or_name(monkeypatch, capsys
     monkeypatch.setattr(job, "pending", lambda: [("PRU.L", epic, "FTSE 100")])
     monkeypatch.setattr(job, "save", lambda r: None)
     monkeypatch.setattr(job, "_proven_now", lambda: 0)
+    monkeypatch.setattr(job, "promote", lambda start: 0)          # test_ig_promotion.py
     monkeypatch.setattr(job, "_now", lambda: datetime(2026, 12, 1, 1, 0, tzinfo=UTC))
     try:
         job.run()
@@ -464,6 +467,7 @@ def test_a_crash_is_reported_without_its_message(monkeypatch, capsys):
     def boom():
         raise RuntimeError(f"Failing row contains {values}")
     monkeypatch.setattr(job, "main", boom)
+    monkeypatch.setattr(job, "promote", lambda start: 0)
     try:
         assert job.run() == 1
         out = capsys.readouterr()
@@ -525,6 +529,7 @@ def _main_with(monkeypatch, capsys, **wired):
     monkeypatch.setattr(job, "collect", wired.get("collect", job.collect))
     monkeypatch.setattr(job, "save", lambda r: None)
     monkeypatch.setattr(job, "_proven_now", lambda: 0)
+    monkeypatch.setattr(job, "promote", lambda start: 0)          # test_ig_promotion.py
     monkeypatch.setattr(job, "_now", lambda: datetime(2026, 12, 1, 1, 0, tzinfo=UTC))
     try:
         code = job.run()

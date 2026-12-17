@@ -964,6 +964,12 @@ _MISSED_TRADE_CLASSES = [
      "IG's dealing system refused the order — the reason code in the alert says "
      "why (commonly: market closed for this instrument, the epic suspended, or an "
      "account restriction). Check the code; not usually fixable from our side."),
+    # LAST before OTHER, so a cause quoted after the phrase can still claim the reason (an identity refusal is
+    # WRONG_INSTRUMENT). The evidence job checks NO_EPIC and WRONG_INSTRUMENT tickers first.
+    ("NO_EPIC", "no ig epic found",
+     "No order was sent or changed at IG: no IG code could be confirmed for this instrument, and the reason is quoted "
+     "above. Check IG working orders and positions for this instrument first; then place the order by hand from the "
+     "details below if you want it."),
 ]
 
 
