@@ -152,3 +152,16 @@ def test_paused_ig_logins_place_nothing_exit_1_and_send_no_login(ig, monkeypatch
         assert order_bridge.main() == 1
     assert placed == [] and asked == [] and len(ig["posts"]) == 1
     assert "IG working orders could not be read (IGLoginBlocked: " in caplog.text
+
+
+def test_no_trading_profile_refuses_even_when_every_source_reads_clean(monkeypatch):
+    """Kills no_profile_places (2026-09-13 guard): test_order_bridge_identity_guard's case passes without the profile
+    check, because another half happens to raise there. Here the table, IG's working orders and IG's positions all
+    read and are empty, so only the profile check can refuse."""
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda owner=None: [])
+    monkeypatch.setattr(account_scope, "row_identities", lambda owner=None: ["Nobody"])
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Db())
+    monkeypatch.setattr(ig_shim, "get_working_orders", lambda: [])
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [])
+    with pytest.raises(order_bridge.IdentityUnresolved, match="no trading profile bound for owner='Nobody'"):
+        order_bridge._already_working("Nobody")

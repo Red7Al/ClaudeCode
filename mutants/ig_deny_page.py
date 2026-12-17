@@ -2,7 +2,8 @@
 mutants/integ_p127_p118.py does not break: what counts as the block page, how long and how widely the refused runner is
 held, the exit code of the refused run, the job note, the auto-close and price-audit exceptions, and the emails.
 Run from the worktree:  python mutation_check.py mutants/ig_deny_page.py"""
-T = ["test_ig_deny_page.py", "test_ig_deny_page_specialist.py", "test_order_bridge_positions_specialist2.py",
+T = ["test_ig_deny_page.py", "test_ig_deny_page_specialist.py", "test_ig_deny_page_specialist2.py",
+     "test_order_bridge_positions_specialist2.py",
      "test_ig_login_pause.py", "test_ig_login_allowance.py", "test_integ_strict_config.py"]
 
 

@@ -37,15 +37,12 @@ MUTANTS = [
       "            log.warning(f\"alert email was not sent -- it will be tried again: {subject}\")\n        if on_send_failure:\n            on_send_failure()\n    return sent_ok",
       "            log.warning(f\"alert email was not sent -- it will be tried again: {subject}\")\n        if on_send_failure:\n            on_send_failure()\n    return True"),
     # --- alert_missed_trade occurrences > 1
-    m("occ_drop_capped", "notify.py",
-      'if occurrences > 1 and not (capped and (email or reason_class == "RISK_CAP")):',
-      'if occurrences > 1 and not (email or reason_class == "RISK_CAP"):'),
-    m("occ_never_dedupe", "notify.py",
-      'if occurrences > 1 and not (capped and (email or reason_class == "RISK_CAP")):',
-      'if False:'),
-    m("occ_second_return_removed", "notify.py",
-      "    if occurrences > 1:\n        log.info(f\"Missed trade {ticker} {direction} {reason_class} — occurrence #{occurrences} today, \"\n                 f\"no second alert (the capped email sends once, or retries a failed send)\")\n        return\n",
-      ""),
+    # Re-anchored 2026-12-17 (test specialist): 05d4821 removed `capped` (P-141), which left the three mutants here
+    # STALE; the one decision that remains is the once-per-ticker/direction/day dedupe.
+    dict(m("occ_never_dedupe", "notify.py", "    if occurrences > 1:\n", "    if False:\n"),
+         tests=T + ["test_gate_single.py", "test_gate_single_specialist.py"]),
+    dict(m("occ_dedupe_everything", "notify.py", "    if occurrences > 1:\n", "    if occurrences >= 1:\n"),
+         tests=T + ["test_gate_single.py", "test_gate_single_specialist.py"]),
     # --- fail-OPEN branches must stay open
     m("filters_fail_closed", "config_store.py",
       '        log.warning(f"trade filters read failed (allowing): {e}")\n    return True, ""',
