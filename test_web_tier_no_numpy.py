@@ -44,7 +44,7 @@ def test_the_epic_identity_check_reads_the_stored_name_on_the_website(web_tier):
 def test_the_order_email_on_the_website_is_the_levels_only(web_tier, monkeypatch):
     sent = []
     monkeypatch.setattr(trade_email, "send_simple_email",
-                        lambda subject, text, html=None, recipients=None: sent.append((subject, text, recipients)) or True)
+                        lambda subject, text, html=None, recipients=None, **k: sent.append((subject, text, recipients)) or True)
     def heavy(*a, **k):
         raise AssertionError("the website built the investment case or charts")
     monkeypatch.setattr(trade_email, "_investment_case", heavy)

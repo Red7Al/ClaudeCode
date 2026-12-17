@@ -119,7 +119,7 @@ def check(max_lag_days=DEFAULT_MAX_LAG_DAYS, alert=True, path=None, fail_on_stal
         detail = ("The Supabase snapshot copy has no readable generated_utc, so the site has no verified "
                   f"second copy. The local snapshot is dated {local.isoformat()}.")
         log.error("published snapshot unreadable; local is %s", local.isoformat())
-        _tell("Scanner snapshot: no readable published copy", detail, alert)
+        _tell("Scanner snapshot: no readable published copy", detail, alert, reserved=True)
         return 1
 
     # AGE FROM NOW, not distance from whatever snapshot happens to be on this disk. Measured while writing
@@ -161,7 +161,7 @@ def check(max_lag_days=DEFAULT_MAX_LAG_DAYS, alert=True, path=None, fail_on_stal
     if was:
         log.error("already reported; not alerting again (the site is not degraded by this)")
     else:
-        _tell(f"Scanner snapshot backup is {lag_days:.0f} days stale", detail, alert)
+        _tell(f"Scanner snapshot backup is {lag_days:.0f} days stale", detail, alert, reserved=True)
     if alert:
         _remember(True, remote.isoformat())
     # Exit 0 by default. The publish run going red every day during a known quota outage is the noise the
@@ -171,7 +171,7 @@ def check(max_lag_days=DEFAULT_MAX_LAG_DAYS, alert=True, path=None, fail_on_stal
     return 1 if fail_on_stale else 0
 
 
-def _tell(subject: str, detail: str, alert: bool) -> None:
+def _tell(subject: str, detail: str, alert: bool, reserved: bool = False) -> None:
     if not alert:
         return
     try:
@@ -181,9 +181,9 @@ def _tell(subject: str, detail: str, alert: bool) -> None:
     except Exception as exc:
         log.error("Slack alert failed: %s", exc)
     try:
-        from trade_email import send_simple_email
-        if not send_simple_email(subject=subject, text=detail):
-            log.error("email alert returned False")
+        import notify
+        if not notify._email_alert(subject, detail, bucket="snapshot_emails", kind="snapshot", reserved=reserved):
+            log.error("email alert did not go (the cause is logged above)")
     except Exception as exc:
         log.error("email alert failed: %s", exc)
 

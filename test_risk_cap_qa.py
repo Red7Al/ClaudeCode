@@ -133,7 +133,7 @@ def test_a_risk_cap_alert_is_not_paged(monkeypatch):
     monkeypatch.setattr("db_pool.get_db", lambda: (_ for _ in ()).throw(RuntimeError("no db in tests")))
     _size(monkeypatch, 0.04, 515.0)
     mails = []
-    monkeypatch.setattr("trade_email.send_simple_email", lambda subj, text, html=None, recipients=None: mails.append((subj, text, recipients)) or True)
+    monkeypatch.setattr("trade_email.send_simple_email", lambda subj, text, html=None, recipients=None, **k: mails.append((subj, text, recipients)) or True)
     notify.alert_missed_trade("CVX", "BUY", ig_shim.describe_size_skip("CVX", "EP.TEST"), "", recipients=["u@example.com"])
     assert sent == []                                   # never Slack
     # Owner 2026-11-11: the miss is EMAILED at the time, to the order user's configured address.

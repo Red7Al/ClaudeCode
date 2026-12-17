@@ -50,6 +50,11 @@ def ig(monkeypatch):
     monkeypatch.setattr(ig_shim, "_wait", lambda s: waits.append(s), raising=False)
     import trade_email
     monkeypatch.setattr(trade_email, "send_simple_email", lambda **k: emails.append(k) or True)
+    monkeypatch.setenv("RESEND_API_KEY", "PLACEHOLDER")   # notify._email_alert asks for a sender; the send is faked above
+    import config_store
+    day = {}
+    monkeypatch.setattr(config_store, "get_value", lambda k, d="", **kw: day.get(k, d))
+    monkeypatch.setattr(config_store, "set_value", lambda k, v, updated_by="": day.__setitem__(k, v) or True)
 
     def script(*answers):
         queue = list(answers)

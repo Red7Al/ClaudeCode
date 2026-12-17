@@ -20,6 +20,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 - **`instrument_mcap.mcap`**, not `market_cap`, and it is in the instrument's own currency.
 - **`instrument_metrics_daily.as_of` is not the bar it describes** — see its entry below. This one has real money attached to it.
 - **`web_users` writes fail closed** when Supabase is unreachable, by design.
+- **`email_log`** (P-160): one row per email sent or withheld -- `id, at, ref, kind, job, rcpt_class, outcome, subject, cause`; row level security on. Private: subjects are in it. Not in the table list below (the table is created by the first job after release).
 
 ## Tables, largest first
 

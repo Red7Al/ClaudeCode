@@ -484,7 +484,7 @@ MONDAY = dt.datetime(2026, 12, 14, 12, 5, tzinfo=UTC)
 @pytest.fixture
 def watch(world, monkeypatch):
     told = []
-    monkeypatch.setattr(cw, "_notify", lambda subject, body: told.append((subject, body)))
+    monkeypatch.setattr(cw, "_notify", lambda subject, body, **k: told.append((subject, body)) or True)
     return world, told
 
 
@@ -542,7 +542,7 @@ def test_a_database_that_refuses_the_connection_is_could_not_check(monkeypatch):
     def refused(*a, **k):
         raise ConnectionError("pool full")
     monkeypatch.setattr("db_pool.get_db", refused)
-    monkeypatch.setattr(cw, "_notify", lambda subject, body: told.append(subject))
+    monkeypatch.setattr(cw, "_notify", lambda subject, body, **k: told.append(subject) or True)
 
     assert cw.check_reconcile(now=MONDAY) == 1
     (subject,) = told

@@ -521,7 +521,7 @@ def _email_findings(rows: list) -> bool:
             lines.append("")
     subject = f"Data Quality Audit: {len(critical)} wrong-instrument finding(s) on a live order or position"
     from trade_email import send_simple_email
-    sent = send_simple_email(subject=subject, text="\n".join(lines))
+    sent = send_simple_email(subject=subject, text="\n".join(lines), kind="data_quality")
     log.info(f"Audit findings email {'sent' if sent else 'FAILED'}: {subject}")
     return sent
 

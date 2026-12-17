@@ -120,8 +120,9 @@ For any other refusal it is 115 minutes. An accepted login, or any other refusal
 count again. A change of refusal during a pause is logged, not emailed, with one exception below.
 
 A pause made only of request-limit refusals sends its start email and its lift email at most once per UTC day each
-(`app_config` key `ig_allowance_emails:<day>`); the rest are in the job log as `IG login pause email not sent: ... --
-cause of the pause: ...`. Two emails about such a pause are not limited per day:
+(recorded in `app_config` key `alert_emails:<day>`); the rest are in the job log as `IG login pause email not sent: ... --
+cause of the pause: ...`. The start email is never withheld by the daily alert limit (section 8); the lift email can be.
+Two emails about such a pause are not limited per day:
 
 - its first different refusal (for example a password refusal): one email naming the new cause and the next test login;
   later changes in the same pause are not emailed;
@@ -146,7 +147,7 @@ runners is unproven.
   on, and `auto_close_failed_opens.py` reports it as an error. Exception: `price_audit.py` (the Morning Chain's report
   jobs need that step), which carries on without the IG cross-check and notes `IG LOGIN REFUSED` or
   `IG REFUSED THIS RUNNER` in its audit row.
-- **Other jobs carry on.** One email a day at most for single refusals (`ig_deny_emails:<day>`), naming the job that did
+- **Other jobs carry on.** One email a day at most for single refusals (`alert_emails:<day>`), naming the job that did
   no IG work; later ones that day are in the job log as `IG login pause email not sent: ...`.
 - **Every job pauses** for 115 minutes, with the usual start email saying why, when a second runner is refused with no
   accepted login in between (within 150 minutes), or on the third block page within 150 minutes, accepted logins or
@@ -509,6 +510,34 @@ does not move. Reclaiming needs `VACUUM FULL`, which takes an ACCESS EXCLUSIVE l
 `send_simple_email` / `send_trade_email` try Resend (HTTP), then fall back to Yahoo SMTP. Both first ask
 `trade_email.email_allowed` (`db_pool.live_access("email")`): a developer shell with nothing set, or `HVF_LIVE=read`, sends
 nothing and the log says `email not sent -- ... : <subject>`.
+
+### What the logs say about every email (P-160)
+
+Each email, sent or not, writes one job-log line and one row in the database table `email_log`:
+
+`email <sent|failed|capped|duplicate|refused|no-sender> kind=<what> job=<workflow or website> to=<owner list|account holder|user> ref=<8 characters>`
+
+The line has no subject and no address (Actions logs are public). Find its row by `ref` for the subject and cause:
+`select at, kind, job, outcome, subject, cause from email_log where ref = '<ref>';` or, for a day,
+`select at, kind, job, outcome, subject, cause from email_log where at >= current_date order by at;`
+A row that cannot be written is logged as `email_log row not written` with the cause; the email is not affected.
+The website runs no table DDL, so the table is created by the first GitHub job that sends or withholds an email.
+The website's Gmail fallback for password emails is not recorded.
+
+### The daily alert limit
+
+`app_config` key `alert_emails:<day>` holds one count for every alert bucket: at most 10 a UTC day in all, and 10 per
+bucket. Ordinary alerts stop when 6 have gone; reserved ones may use all 10: Cron Watch FAILING and STOPPED RUNNING, IG
+reconciliation stopped or not checkable, report triggers unaccounted for, trading state audit findings, a stale or
+unreadable published snapshot, and an IG login code or configuration fault. The same subject goes once a day. The count
+is read then written, not locked, so the limit is approximate. Never counted or capped: order-not-placed, trade and
+working-order emails, the live-order data-quality email, IG pause emails sent directly and the allowance pause start,
+account-request, password and scanner report emails.
+
+A withheld alert is in `email_log` (`capped` or `duplicate`) and its body is in the job log, masked. An account holder's
+or channel alert's body is replaced by `<instrument>` in a GitHub Actions log, because the mask cannot recognise every
+instrument name. Cron Watch records a job change, and the reconciler state, only when the email went; otherwise it tries
+again the next hour.
 
 **GitHub runners block outbound SMTP**, so on a runner Resend must work — the fallback cannot rescue it.
 Resend only sends FROM a **verified domain**. `config.EMAIL_FROM` is a yahoo.co.uk address, which Resend

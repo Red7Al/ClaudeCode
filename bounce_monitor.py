@@ -166,7 +166,7 @@ def _live_send(sp: SoldPosition, current: float) -> bool:
             f"Now        : {current:g}  (+{up_pct:.1f}% above the sell level)\n"
             f"Trigger    : recovery >= {BOUNCE_ALERT_PCT*100:.0f}% above the sell level\n\n"
             f"If this was a short, it is moving against us; if we closed a long, price has run back up.")
-    return send_simple_email(subject, text)
+    return send_simple_email(subject, text, kind="bounce")
 
 
 def check_bounces(now: datetime = None,

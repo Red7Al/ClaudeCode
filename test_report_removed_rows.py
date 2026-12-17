@@ -128,7 +128,7 @@ def test_main_compares_with_the_last_send_and_records_this_one(monkeypatch, _no_
     monkeypatch.setattr(rse, "screen_rows", lambda n: ([{"ticker": "ARM", "trig_date": "2026-10-09"}], False))
     monkeypatch.setattr(rse, "_load_sent", lambda n: {"sent_utc": "2026-10-17T05:53:10+00:00", "rows": PREV})
     bodies = []
-    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, html=None, recipients=None: bodies.append(t) or True)
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, html=None, recipients=None, **k: bodies.append(t) or True)
     assert rse.main() == 0
     assert "ARM (triggered 2026-09-18): Replaced by its trigger of 2026-10-09" in bodies[0]
     assert _no_live_sent_store == [("Alex", 1)]
@@ -259,7 +259,7 @@ def _one_user(monkeypatch):
     monkeypatch.setattr(rse, "screen_rows", lambda n: ([{"ticker": "ARM", "trig_date": "2026-10-09"}], False))
     bodies = []
     monkeypatch.setattr(trade_email, "send_simple_email",
-                        lambda s, t, html=None, recipients=None: bodies.append((t, html)) or True)
+                        lambda s, t, html=None, recipients=None, **k: bodies.append((t, html)) or True)
     return bodies
 
 

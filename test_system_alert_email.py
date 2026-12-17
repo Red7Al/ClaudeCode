@@ -30,7 +30,8 @@ def test_no_more_than_the_daily_ceiling_is_emailed(wired):
     store, sent = wired
     for i in range(notify.ALERT_EMAILS_PER_DAY + 5):
         notify.alert_system_error("S", "c", f"fault {i}")
-    assert len(sent) == notify.ALERT_EMAILS_PER_DAY == 10
+    assert len(sent) == notify.ALERT_EMAILS_ORDINARY == 6
+    assert notify.ALERT_EMAILS_PER_DAY == 10
 
 
 def test_without_a_sender_nothing_is_sent_or_counted(wired, monkeypatch):
@@ -72,13 +73,12 @@ def test_the_cron_watch_sends_one_email_not_two(wired):
     assert [s["subject"] for s in sent] == ["Order Bridge failed"]
 
 
-def test_slack_origin_alerts_have_their_own_ceiling_of_ten_a_day(wired, monkeypatch):
-    """Owner 2026-11-15: CHANNEL_ALERT_EMAILS_PER_DAY is 10, counted apart from the system-error count."""
+def test_slack_origin_alerts_share_the_days_total_and_stop_at_the_ordinary_limit(wired, monkeypatch):
+    """P-160 replaces the separate count of 2026-11-15: one total a day; channel alerts are ordinary ones."""
     store, sent = wired
-    assert notify.CHANNEL_ALERT_EMAILS_PER_DAY == 10
     for i in range(15):
         notify._email_alert(f"Alert: fault {i}", "body", bucket="channel_alert_emails", cap=notify.CHANNEL_ALERT_EMAILS_PER_DAY)
-    assert len(sent) == 10
+    assert len(sent) == notify.ALERT_EMAILS_ORDINARY == 6
 
 
 # ---- test specialist 2026-11-15: database-down paths of _email_alert -------------------------------------------------

@@ -362,7 +362,7 @@ def test_an_unreadable_email_record_is_logged_and_the_pause_holds(ig, monkeypatc
     inner = config_store.get_value
 
     def get_value(key, default=""):
-        if key.startswith("ig_allowance_emails:"):
+        if key.startswith("alert_emails:"):
             raise ConnectionError("database unreachable")
         return inner(key, default)
     monkeypatch.setattr(config_store, "get_value", get_value)
@@ -382,7 +382,7 @@ def test_with_the_email_record_unwritable_one_email_per_process_goes(ig, monkeyp
     inner = config_store.set_value
     monkeypatch.setattr(notify, "_ALERTED_NO_DB", set())
     monkeypatch.setattr(config_store, "set_value", lambda key, value, updated_by="": False
-                        if key.startswith("ig_allowance_emails:") else inner(key, value, updated_by))
+                        if key.startswith("alert_emails:") else inner(key, value, updated_by))
     _answers(ig, monkeypatch, 403, KEY_CODE)
     session = _job()
     with caplog.at_level(logging.WARNING):

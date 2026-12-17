@@ -89,7 +89,7 @@ def test_the_refusal_email_is_sent_direct_not_through_the_capped_alert_bucket(mo
     direct, capped = [], []
     monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: capped.append(a))
     monkeypatch.setattr("trade_email.send_simple_email",
-                        lambda subject, text, recipients=None: direct.append((subject, text, recipients)))
+                        lambda subject, text, recipients=None, **k: direct.append((subject, text, recipients)) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("db_pool.get_db", lambda: _Db())      # reads/writes nothing real; upsert result is ignored below
     monkeypatch.setattr(notify, "_EMAILED_NO_DB", set())

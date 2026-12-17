@@ -114,6 +114,6 @@ def _passes(monkeypatch, occurrences):
 def test_a_refusal_repeat_after_a_sent_email_sends_nothing(wired, monkeypatch):
     import trade_email
     monkeypatch.setattr(trade_email, "send_simple_email",
-                        lambda subject, text, recipients=None: wired["tried"].append(subject) or True)
+                        lambda subject, text, recipients=None, **k: wired["tried"].append(subject) or True)
     posted = _passes(monkeypatch, (1, 2, 3))
     assert len(wired["tried"]) == 1 and len(posted) == 1
