@@ -111,8 +111,9 @@ A green run is not proof the user-visible output is correct. Check where it actu
 Closing Window: a failed reconcile or closing-capture step lets the later steps run, then fails the run (P-88,
 2026-12-17). A paused IG login does not fail the run: reconciliation then does not advance `last_ok`, so Cron Watch
 emails that it has stopped, naming the pause. A refused runner (IG's block page), a heartbeat that cannot be read or
-saved, any other reconcile error, or a capture pass that fails as a whole does fail it; one instrument failing to
-capture does not. The run log ends each step with what happened (`PASS PAUSED` / `PASS FAILED` / `PASS COMPLETE`,
+saved, any other reconcile error, a capture pass that fails as a whole, or one (not a dry run) in which every
+instrument attempted raised an error does fail it; some instruments failing, a missing bar or too little history do
+not. The run log ends each step with what happened (`PASS PAUSED` / `PASS FAILED` / `PASS COMPLETE`,
 with the cause and counts), so read the log of a green run before assuming the pass ran.
 
 ### IG logins paused (`app_config` key `ig_login_pause:<account>`)

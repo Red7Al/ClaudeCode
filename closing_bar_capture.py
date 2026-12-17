@@ -47,6 +47,8 @@ import argparse
 import datetime as dt
 import logging
 
+from log_mask import hide, hide_in
+
 log = logging.getLogger("closing_bar_capture")
 
 STATUS = "partial_closing_bar"
@@ -96,11 +98,11 @@ def todays_bar(ticker):
     import yfinance as yf
     factor = market_hours.volume_projection_factor(ticker)
     if not factor:
-        log.warning("%s: no measured volume-completion share for its exchange; not capturing", ticker)
+        log.warning("%s: no measured volume-completion share for its exchange; not capturing", hide(ticker))
         return None
     df = yf.Ticker(market_hours.yahoo_symbol(ticker)).history(period="5d", interval="1d")
     if df is None or df.empty:
-        log.warning("%s: the exchange data source returned no daily bar; not capturing", ticker)
+        log.warning("%s: the exchange data source returned no daily bar; not capturing", hide(ticker))
         return None
     idx = df.index[-1]
     session_date = idx.date()
@@ -121,26 +123,32 @@ def todays_bar(ticker):
     if session_date != local_today:
         log.warning("%s: newest bar is %s but the exchange's date is %s — it is not trading today "
                     "(holiday, half-day or suspension); not capturing",
-                    ticker, session_date.isoformat(), local_today.isoformat())
+                    hide(ticker), session_date.isoformat(), local_today.isoformat())
         return None
     row = df.iloc[-1]
     vol = float(row.get("Volume") or 0)
     if vol <= 0:
-        log.warning("%s: today's bar reports no volume yet; not capturing", ticker)
+        log.warning("%s: today's bar reports no volume yet; not capturing", hide(ticker))
         return None
     return (session_date.isoformat(), float(row["High"]), float(row["Low"]), float(row["Close"]),
             vol / factor)
 
 
-def _pass_failed(summary, what, exc):
+def _quiet(text, tickers):
+    """An error's own words with these instruments hidden in a public Actions log (P-78), under either symbol."""
+    import market_hours
+    return hide_in(text, *tickers, *(market_hours.yahoo_symbol(t) for t in tickers))
+
+
+def _pass_failed(summary, what, exc, tickers=()):
     """Record why a whole pass did not happen. "error" turns the run red; "paused" (IG logins paused: nothing was
     asked of IG, and the pause emails for itself) does not. IGRunnerDenied, a subclass, is an error."""
     if type(exc).__name__ == "IGLoginBlocked":
-        log.warning("%s skipped, IG logins are paused: %s", what, exc)
-        summary["paused"] = str(exc)[:300]
+        log.warning("%s skipped, IG logins are paused: %s", what, _quiet(exc, tickers))
+        summary["paused"] = _quiet(exc, tickers)[:300]
     else:
-        log.error("%s failed: %s: %s", what, type(exc).__name__, exc)
-        summary["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        log.error("%s failed: %s: %s", what, type(exc).__name__, _quiet(exc, tickers))
+        summary["error"] = f"{type(exc).__name__}: {_quiet(exc, tickers)}"[:300]
 
 
 def capture(tickers, as_of=None, dry_run=False, db=None):
@@ -158,18 +166,22 @@ def capture(tickers, as_of=None, dry_run=False, db=None):
         if own:
             db = get_db()
         instrument_metrics.ensure_schema(db)
-        partials = {}
+        partials, raised = {}, []                            # raised: the cause for each instrument that threw
+        number = {t: n for n, t in enumerate(tickers, 1)}    # tells hidden instruments apart in the log
         for ticker in tickers:
             summary["attempted"] += 1
             try:
                 partial = todays_bar(ticker)
             except Exception as exc:
                 partial = None
-                log.warning("closing capture failed for %s: %s: %s", ticker, type(exc).__name__, exc)
+                raised.append(f"{type(exc).__name__}: {_quiet(exc, tickers)}")
+                log.warning("closing capture failed for %s: %s: %s" " (instrument %d of %d)", hide(ticker),
+                            type(exc).__name__, _quiet(exc, tickers), number[ticker], len(tickers))
             if partial:
                 partials[ticker] = partial
             else:
                 summary["skipped"] += 1
+                log.warning("instrument %d of %d: not captured, reason logged above", number[ticker], len(tickers))
         # The stored daily history changes only at the twice-daily refresh, so it is read from the price bars
         # file (owner 2026-10-22: "400 days history every 10 mins should not come from supabase"), fetched only
         # when some instrument has today's bar to judge, and for all of them in one read.
@@ -184,7 +196,8 @@ def capture(tickers, as_of=None, dry_run=False, db=None):
                 # VolumeScore are computed over exactly the window they use every other day.
                 hist = [b for b in history.get(ticker, []) if str(b[0])[:10] < partial[0]]
                 if len(hist) < 2 * 14 + 1:
-                    log.warning("%s: not enough history to judge a break bar", ticker)
+                    log.warning("%s: not enough history to judge a break bar (instrument %d of %d)", hide(ticker),
+                                number[ticker], len(tickers))
                     summary["skipped"] += 1
                     continue
                 m = instrument_metrics.compute(ticker, hist + [partial])
@@ -219,25 +232,33 @@ def capture(tickers, as_of=None, dry_run=False, db=None):
                                         "volume_score": m.get("volume_score"),
                                         "above_vwap_setup": m.get("above_vwap_setup"),
                                         "atr_expanding": m.get("atr_expanding")})
-                log.info("captured %s for %s: %s", ticker, m.get("bar_date"), summary["rows"][-1])
+                log.info("captured %s for %s: %s (instrument %d of %d)", hide(ticker), m.get("bar_date"),
+                         {**summary["rows"][-1], "ticker": hide(ticker)}, number[ticker], len(tickers))
             except Exception as exc:
                 summary["skipped"] += 1
-                log.warning("closing capture failed for %s: %s: %s", ticker, type(exc).__name__, exc)
+                raised.append(f"{type(exc).__name__}: {_quiet(exc, tickers)}")
+                log.warning("closing capture failed for %s: %s: %s" " (instrument %d of %d)", hide(ticker),
+                            type(exc).__name__, _quiet(exc, tickers), number[ticker], len(tickers))
+        # Every instrument throwing is one shared fault (data source, table), not bad instruments: the run goes red.
+        # A missing bar or too little history is not a throw. main() writes the one ERROR line.
+        if not dry_run and raised and len(raised) == summary["attempted"]:
+            summary["error"] = f"all {len(raised)} instrument(s) attempted raised; first cause: {raised[0]}"[:300]
     except Exception as exc:
-        _pass_failed(summary, "closing capture pass", exc)
+        _pass_failed(summary, "closing capture pass", exc, tickers)
     finally:
         if own and db is not None:
             try:
                 db.close()
             except Exception as exc:
                 log.warning("closing capture: the database connection did not close cleanly: %s: %s",
-                            type(exc).__name__, exc)
+                            type(exc).__name__, _quiet(exc, tickers))
     return summary
 
 
 def run(user=None, tickers=None, whole_universe=False, minutes=None, dry_run=False, now=None):
     """One pass: whoever is in their closing window right now, and holds a position opened today."""
     summary = {"considered": 0, "due": 0}
+    candidates = []
     try:
         if tickers:
             candidates = list(tickers)
@@ -254,12 +275,13 @@ def run(user=None, tickers=None, whole_universe=False, minutes=None, dry_run=Fal
             return summary
         summary.update(capture(wanted, dry_run=dry_run))
     except Exception as exc:
-        _pass_failed(summary, "closing capture run", exc)
+        _pass_failed(summary, "closing capture run", exc, candidates)
     return summary
 
 
 def main(argv=None):
-    """1 when the whole pass failed. One instrument failing is counted as skipped and leaves this 0."""
+    """1 when the whole pass failed, or every instrument attempted threw (not a dry run). Fewer than all of them
+    failing is counted as skipped and leaves this 0."""
     ap = argparse.ArgumentParser(description="Store closing-window break-bar metrics.")
     ap.add_argument("--user", help="acting user (default: the account owner)")
     ap.add_argument("--tickers", help="comma-separated subset, bypassing the held-today scope")
@@ -270,7 +292,7 @@ def main(argv=None):
     summary = run(user=a.user,
                   tickers=[t.strip() for t in a.tickers.split(",")] if a.tickers else None,
                   whole_universe=a.all, minutes=a.window, dry_run=a.dry_run)
-    print(summary)
+    print(_quiet(summary, [r["ticker"] for r in summary.get("rows", [])]))
     counts = (f"considered {summary.get('considered', 0)}, due {summary.get('due', 0)}, "
               f"attempted {summary.get('attempted', 0)}, stored {summary.get('stored', 0)}, "
               f"skipped {summary.get('skipped', 0)}")
