@@ -770,3 +770,30 @@ def test_only_yahoos_quote_not_found_is_no_name_any_other_http_error_is_unreacha
         assert why == ig_shim._WHY_NO_NAME
     else:
         assert why.startswith(ig_shim._WHY_UNREACHABLE) and f"(HTTP {status})" in why
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_the_yfinance_switch_is_put_back_to_what_it_was_not_to_the_default(monkeypatch, before):
+    """_yahoo_name sets yfinance's process-wide hide_exceptions off for one lookup and must restore the caller's value,
+    whatever it was (test-specialist 2026-12-17: kills the mutant that restores yfinance's default True)."""
+    import yfinance as yf
+    import yfinance._http as yhttp
+    from yfinance.data import YfData
+
+    class Response:
+        status_code, text = 401, _401
+
+    def refused(self, url, *a, **k):
+        e = yhttp.HTTPError("HTTP Error 401: ")
+        e.response = Response()
+        raise e
+
+    monkeypatch.setattr(YfData, "get_raw_json", refused)
+    monkeypatch.setattr(YfData, "cache_get", lambda self, *a, **k: type("R", (), {"text": '{"timeseries":{"result":[]}}'})())
+    monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    monkeypatch.setattr(yf.config.debug, "hide_exceptions", before)
+    assert ig_shim._yahoo_name("HAB.DE") == ""
+    assert yf.config.debug.hide_exceptions is before
+    assert ig_shim._YNAME_WHY["HAB.DE"].startswith(ig_shim._WHY_UNREACHABLE) and "HAB.DE" not in ig_shim._YNAME_CACHE

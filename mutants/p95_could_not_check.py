@@ -49,3 +49,19 @@ for _id, _find, _rep in (
 MUTANTS.append({"id": "unreachable_lookup_cached", "file": "ig_shim.py",
                 "find": "    if not unreachable:\n        _YNAME_CACHE[ticker] = name\n",
                 "replace": "    _YNAME_CACHE[ticker] = name\n", "tests": ["test_identity_sweep.py"]})
+
+# Second review (test-specialist, 2026-12-17): restore on error, status in the reason, loose 404 matches.
+T2 = ["test_identity_sweep.py", "test_epic_identity_checks.py", "test_error_clarity.py", "test_dqa_findings_email.py"]
+MUTANTS += [dict(m, tests=T2) for m in (
+    {"id": "restore_only_on_success", "file": "ig_shim.py",
+     "find": "        finally:\n            debug.hide_exceptions = hidden\n",
+     "replace": "            debug.hide_exceptions = hidden\n        finally:\n            pass\n"},
+    {"id": "why_drops_http_status", "file": "ig_shim.py",
+     "find": "{_WHY_UNREACHABLE}: {type(e).__name__}{http}", "replace": "{_WHY_UNREACHABLE}: {type(e).__name__}"},
+    {"id": "loose_not_found_match", "file": "ig_shim.py",
+     "find": '"Quote not found" in response.text', "replace": '"Not Found" in response.text'},
+    {"id": "any_4xx_is_no_name", "file": "ig_shim.py",
+     "find": 'if status == 404 and "Quote not found" in response.text:', "replace": "if status and 400 <= status < 500:"},
+    {"id": "switch_forced_true_after", "file": "ig_shim.py",
+     "find": "            debug.hide_exceptions = hidden\n", "replace": "            debug.hide_exceptions = True\n"},
+)]
