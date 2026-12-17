@@ -44,7 +44,7 @@ def _wire(monkeypatch, remote_days_old, local_days_old=0.0, was_stale=False):
                               {"record_count": 1773, "version_id": 42}))
     monkeypatch.setattr(chk, "_was_stale", lambda: was_stale)
     monkeypatch.setattr(chk, "_remember", lambda stale, remote_iso="": saved.append(stale))
-    monkeypatch.setattr(chk, "_tell", lambda subject, detail, alert: sent.append((subject, detail)))
+    monkeypatch.setattr(chk, "_tell", lambda subject, detail, alert, **k: sent.append((subject, detail)))
     return sent, saved
 
 

@@ -319,7 +319,8 @@ def _alert_unaccounted(unordered: dict, sigs: dict) -> list:
         try:
             from notify import alert_system_error
             alert_system_error("WEB_BRIDGE", "Order Bridge", f"{len(bad)} report trigger(s) unaccounted for",
-                               "In the ordering window, no order and no recorded reason:\n" + "\n".join(lines))
+                               "In the ordering window, no order and no recorded reason:\n" + "\n".join(lines),
+                               reserved=True)
         except Exception as e:
             log.warning(f"bridge: unaccounted-trigger email failed: {e}")
     return bad

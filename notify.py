@@ -211,7 +211,7 @@ def _send(channel: str, blocks: list, email: bool = None) -> bool:
             title, text = _blocks_text(blocks)
             who = " ".join(l.split(": ", 1)[1].strip() for l in text.splitlines()[:2] if ": " in l)[:80]
             _email_alert(f"Alert: {title or 'trading system'} {who}".strip()[:200], text,
-                         bucket="channel_alert_emails", cap=CHANNEL_ALERT_EMAILS_PER_DAY)
+                         bucket="channel_alert_emails", cap=CHANNEL_ALERT_EMAILS_PER_DAY, kind="channel_alert")
         except Exception as e:
             log.error(f"alert email failed ({channel}): {type(e).__name__}: {e}")
     if not slack_enabled(channel):
@@ -1103,7 +1103,10 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
                     + f"\n\n{reason}\n\nWhat to do: {corrective}\n"
                     + (f"\n{format_order_details(order)}\n" if order else ""))
             from trade_email import send_simple_email
-            send_simple_email(subject, body, recipients=recipients)
+            if not send_simple_email(subject, body, recipients=recipients, kind="order_not_placed"):
+                import log_mask
+                log.error(f"order-not-placed email NOT sent for {log_mask.hide(ticker)} {direction} ({reason_class}); "
+                          "it is not tried again today (the cause is logged above)")
         except Exception as e:
             log.warning(f"risk-cap miss email failed for {ticker}: {e}")
     if silent:
@@ -1242,17 +1245,22 @@ def alert_macro_gate_failed(reason: str, vix: float, yield_spread: float, sessio
     _send("alerts", blocks)    # emailed too, by _send
 
 
-CHANNEL_ALERT_EMAILS_PER_DAY = 10   # the Slack-origin alerts have their OWN count, so a noisy one can never use up the
-#                                    system-error allowance below (test specialist 2026-11-14)
-_ALERTED_NO_DB = set()   # (bucket:day, subject hash) sent by THIS process while the shared count could not be recorded
-ALERT_EMAILS_PER_DAY = 10     # owner 2026-10-27: "140 is way too many" -- a hard ceiling across every job
+CHANNEL_ALERT_EMAILS_PER_DAY = 10   # the Slack-origin alerts' own bucket limit; the day's total below applies too
+_ALERTED_NO_DB = set()   # (day key, entry) sent by THIS process while the shared count could not be recorded
+ALERT_EMAILS_PER_DAY = 10     # owner 2026-10-27: "140 is way too many" -- a hard ceiling across every job AND bucket
+ALERT_EMAILS_ORDINARY = 6     # P-160 (reliability): ordinary alerts stop here; reserved ones may use all 10
 
 
 def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int = None, recipients=None,
-                 on_send_failure=None) -> bool:
+                 on_send_failure=None, kind: str = "alert", reserved: bool = False, counted: bool = True) -> bool:
     """Email a system alert (2026-10-27): Slack is not used (owner 2026-10-08), so alerts that only posted there reached
-    nobody. The same alert is emailed once per UTC day and at most ALERT_EMAILS_PER_DAY alerts a day in all, counted in
-    app_config (shared by every job, like the IG login pause). MEASURED 2026-10-27: no alert fired in 24 recent runs of
+    nobody. The same alert is emailed once per UTC day. All buckets share ONE count in app_config key
+    alert_emails:<day> (entries "bucket/sig", shared by every job): a bucket stops at its cap; ordinary alerts stop when
+    ALERT_EMAILS_ORDINARY have gone in all, reserved=True ones at ALERT_EMAILS_PER_DAY. The count is read then written,
+    not atomically, so the limit is approximate. counted=False (IG's once-a-day pause start, P-86): deduplicated only,
+    never capped or counted (entry starts "~"). kind: for trade_email.record_email. A withheld alert is recorded there
+    WITH its body. The PUBLIC Actions log gets no subject and no body, only the reason, kind and ref (security
+    2026-12-17); outside Actions the log has both. MEASURED 2026-10-27: no alert fired in 24 recent runs of
     Closing Window, Order Bridge, Session Close and State Audit; the ceiling is for a fault that repeats every run.
     recipients: the account holder, for an IG account alert; else the global list.
     on_send_failure: called when send_simple_email returns False (not when the alert is withheld), for a caller that
@@ -1262,65 +1270,81 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     every job is a fresh process: at most one email per job run (specialist: ~45 identical emails an hour at peak without it).
     The claim is recorded BEFORE the send; a send that returns False releases it (the daily count and the one outage-time
     email), so a later call tries again. Returns True only when a sender accepted the email."""
+    import log_mask
+    import trade_email
+
+    def withheld(outcome: str, why: str, level=log.warning) -> bool:
+        ref = trade_email.record_email(kind, subject, recipients, outcome, why, body=text)
+        if log_mask.in_actions():       # public: the subject and body can name a trade anywhere; they are in email_log
+            level(f"{why} (kind={kind} ref={ref})")
+        else:
+            level(f"{why}: {subject} (kind={kind} ref={ref})\nalert body (not sent):\n{text}")
+        return False
+
     if not (os.environ.get("RESEND_API_KEY")
             or (os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"))):
-        log.warning(f"alert not emailed -- no email sender configured: {subject}")
-        return False
-    import trade_email
+        return withheld("no-sender", "alert not emailed -- no email sender configured")
     if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection
-        return False
+        return withheld("refused", "alert not emailed -- live access refused")
     import hashlib
     import json
     import config_store
     cap = ALERT_EMAILS_PER_DAY if cap is None else cap
-    key = f"{bucket}:{datetime.now(timezone.utc):%Y-%m-%d}"
-    sig = hashlib.sha1(subject.encode("utf-8")).hexdigest()[:12]
+    key = f"alert_emails:{datetime.now(timezone.utc):%Y-%m-%d}"
+    entry = ("" if counted else "~") + f"{bucket}/{hashlib.sha1(subject.encode('utf-8')).hexdigest()[:12]}"
     try:
         sent = (json.loads(config_store.get_value(key, "") or "{}")).get("sent") or []
     except ValueError:
         sent = []
-    if sig in sent:
-        log.info(f"alert already emailed today, not repeated: {subject}")
-        return False
-    if len(sent) >= cap:
-        log.warning(f"{cap} {bucket} emails already sent today -- not emailed: {subject}")
-        return False
-    claimed = config_store.set_value(key, json.dumps({"sent": sent + [sig]}), updated_by="notify")
+    if entry in sent:
+        return withheld("duplicate", "alert already emailed today, not repeated", log.info)
+    if counted:
+        used = [e for e in sent if not e.startswith("~")]
+        limit = ALERT_EMAILS_PER_DAY if reserved else ALERT_EMAILS_ORDINARY
+        if sum(e.startswith(f"{bucket}/") for e in used) >= cap:
+            return withheld("capped", f"{cap} {bucket} emails already sent today -- not emailed")
+        if len(used) >= limit:
+            return withheld("capped", f"{len(used)} alert emails already sent today, the limit for "
+                                      f"{'reserved' if reserved else 'ordinary'} alerts is {limit} -- not emailed")
+    claimed = config_store.set_value(key, json.dumps({"sent": sent + [entry]}), updated_by="notify")
     if not claimed:
         # The database refused: send anyway (owner 2026-11-15: an outage is exactly when the alert is wanted), but ONE
         # email per running process in total (owner 2026-11-15, option B: "too many emails and I will ignore them"), since
         # the shared count cannot be kept. Later alerts of this run are logged, not mailed.
         if _ALERTED_NO_DB:
-            log.error(f"alert email count could not be recorded; this process already sent its one outage-time email -- not mailed: {subject}")
-            return False
-        _ALERTED_NO_DB.add((key, sig))
-        log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {subject}")
+            return withheld("capped", "alert email count could not be recorded; this process already sent its one "
+                                      "outage-time email -- not mailed", log.error)
+        _ALERTED_NO_DB.add((key, entry))
+        log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {log_mask.hide(subject)}")
     from trade_email import send_simple_email
-    sent_ok = send_simple_email(subject=subject, text=text, **({"recipients": recipients} if recipients else {}))
+    sent_ok = send_simple_email(subject=subject, text=text, kind=kind,
+                                **({"recipients": recipients} if recipients else {}))
     if not sent_ok:
-        _ALERTED_NO_DB.discard((key, sig))
+        _ALERTED_NO_DB.discard((key, entry))
         # `sent` as read above, not read again: a second read that failed would come back empty and wipe the day's count.
         released = config_store.set_value(key, json.dumps({"sent": sent}), updated_by="notify")
         if claimed and not released:
-            log.error(f"alert email was not sent and its claim could not be released -- it will NOT be tried again today: {subject}")
+            log.error(f"alert email was not sent and its claim could not be released -- it will NOT be tried again today: {log_mask.hide(subject)}")
         else:
-            log.warning(f"alert email was not sent -- it will be tried again: {subject}")
+            log.warning(f"alert email was not sent -- it will be tried again: {log_mask.hide(subject)}")
         if on_send_failure:
             on_send_failure()
     return sent_ok
 
 
-def alert_system_error(session: str, component: str, summary: str, detail: str = "", email: bool = True):
+def alert_system_error(session: str, component: str, summary: str, detail: str = "", email: bool = True,
+                       reserved: bool = False):
     """
     Notify that a system-level error occurred during a session.
     Used for DB failures, scan errors, and unexpected zero-result scans.
     Posts to #claude-trading-alerts, and emails (capped, _email_alert) unless email=False -- for a caller that
-    already emails the same message itself.
+    already emails the same message itself. reserved=True: may use the alert places kept back from ordinary ones.
     """
     if email:
         try:
             _email_alert(f"System alert: {component} - {summary}"[:200],
-                         f"Session: {session}\nComponent: {component}\nSummary: {summary}\n\n{detail or ''}\n\n{_ts()}")
+                         f"Session: {session}\nComponent: {component}\nSummary: {summary}\n\n{detail or ''}\n\n{_ts()}",
+                         kind="system_alert", reserved=reserved)
         except Exception as e:
             log.error(f"system alert email failed: {e}")
     blocks = [

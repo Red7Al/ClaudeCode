@@ -36,6 +36,7 @@ def ig(monkeypatch, _ig_login_pause_in_memory):
     """IG answers `state["status"]` to every login; the clock is state["now"]."""
     state = {"status": 401, "now": T0, "posts": [], "emails": []}
     monkeypatch.setenv("GITHUB_WORKFLOW", "Closing Window")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)   # CI sets it; these tests read subjects in the log
     monkeypatch.setattr(ig_shim, "_now", lambda: state["now"])
     monkeypatch.setattr(ig_shim.requests, "post",
                         lambda url, **k: state["posts"].append(state["now"]) or _Resp(state["status"]))

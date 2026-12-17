@@ -329,7 +329,7 @@ def test_the_email_body_lists_the_order_and_uses_the_given_recipients(monkeypatc
     import notify
     sent = []
     monkeypatch.setattr("trade_email.send_simple_email",
-                        lambda subj, text, html=None, recipients=None: sent.append((subj, text, recipients)) or True)
+                        lambda subj, text, html=None, recipients=None, **k: sent.append((subj, text, recipients)) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("db_pool.get_db", lambda: (_ for _ in ()).throw(RuntimeError("db down")))
     notify._EMAILED_NO_DB.clear()

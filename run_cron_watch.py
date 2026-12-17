@@ -41,6 +41,7 @@ Two defects, both of them in the staleness check rather than in anything it watc
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import time
@@ -167,20 +168,44 @@ def _save_state(statuses: dict, stale: set = None) -> bool:
         return False
 
 
-def _notify(subject: str, body: str) -> None:
-    """Slack AND email, independently. Either channel failing must not suppress the other."""
+def _notify(subject: str, body: str, reserved: bool = False) -> bool:
+    """Slack AND email, independently. Either channel failing must not suppress the other. True only when the email
+    went: the caller then records the change as told, else it is tried again next run (P-160). reserved: may use the
+    alert places kept back from ordinary alerts."""
     try:
         import notify
         notify.alert_system_error(session="Scheduled", component="cron-job.org / GitHub Actions",
-                                  summary=subject, detail=body, email=False)   # emailed below, uncapped
+                                  summary=subject, detail=body, email=False)   # emailed below
     except Exception as exc:
         log.error("Slack alert failed: %s", exc)
     try:
-        from trade_email import send_simple_email
-        if not send_simple_email(subject=subject, text=body):
-            log.error("email alert returned False")
+        import notify
+        if notify._email_alert(subject, body, bucket="cron_watch_emails", kind="cron_watch", reserved=reserved):
+            return True
+        log.warning("the email alert did not go (the cause is logged above); it is tried again next run")
     except Exception as exc:
-        log.error("email alert failed: %s", exc)
+        log.error("email alert failed: %s: %s", type(exc).__name__, exc)
+    return False
+
+
+def _names(titles) -> str:
+    return ", ".join(sorted(titles))
+
+
+def _subject(text: str) -> str:
+    """An email subject of at most 200 characters; a cut one keeps a fingerprint of the whole, so two different
+    lists of jobs are never taken for the same alert."""
+    if len(text) <= 200:
+        return text
+    return f"{text[:185]}... [{hashlib.sha1(text.encode('utf-8')).hexdigest()[:8]}]"
+
+
+def _keep(now: dict, previous: dict, title: str) -> None:
+    """Put back the status last reported for a job, so this change is still new next run."""
+    if title in previous:
+        now[title] = previous[title]
+    else:
+        now.pop(title, None)
 
 
 def check(dry_run: bool = False, alert_ok: bool = False, stale_after_days: float = None) -> int:
@@ -200,6 +225,7 @@ def check(dry_run: bool = False, alert_ok: bool = False, stale_after_days: float
     previous, now = _state(), {}
     was_stale = _stale_titles()
     newly_failing, recovered, still_failing, stale = [], [], [], []
+    newly_failing_titles, recovered_titles, newly_stale_titles = [], [], []
     stale_now, newly_stale = set(), []
     skipped = 0
 
@@ -215,8 +241,11 @@ def check(dry_run: bool = False, alert_ok: bool = False, stale_after_days: float
         line = f"{title} — {status} at {j.get('last_time') or '?'} ({j.get('workflow') or '?'})"
         if status in FAIL:
             (newly_failing if was not in FAIL else still_failing).append(line)
+            if was not in FAIL:
+                newly_failing_titles.append(title)
         elif status in OK and was in FAIL:
             recovered.append(line)
+            recovered_titles.append(title)
         # A JOB THAT STOPPED FIRING EMITS NO FAILURE AT ALL, and that is the failure mode that hid the
         # expired GH_PAT for EIGHT WEEKS -- the jobs did not fail, they simply never ran, and the page
         # stayed green. Found again 2026-09-21: Trading State Audit is scheduled Mon-Fri and cron-job.org
@@ -242,6 +271,7 @@ def check(dry_run: bool = False, alert_ok: bool = False, stale_after_days: float
             # that broke that promise, alerting on every pass over a known-stale job.
             if title not in was_stale:
                 newly_stale.append(line)
+                newly_stale_titles.append(title)
 
     log.info("%d jobs checked (%d skipped as disabled): %d newly failing, %d recovered, "
              "%d still failing, %d stale (%d newly)",
@@ -251,20 +281,29 @@ def check(dry_run: bool = False, alert_ok: bool = False, stale_after_days: float
         log.info("  %s", line)
 
     if not dry_run:
+        # FAILING and STOPPED RUNNING go in ONE email: with the database down a run gets one email only (P-160).
+        subjects, bodies = [], []
         if newly_failing:
-            _notify(f"⚠ {len(newly_failing)} scheduled job(s) FAILING",
-                    "These have just started failing:\n\n" + "\n".join(newly_failing)
-                    + (f"\n\nStill failing from before:\n" + "\n".join(still_failing) if still_failing else ""))
-        if recovered:
-            _notify(f"✅ {len(recovered)} scheduled job(s) RECOVERED",
-                    "Back to success after failing:\n\n" + "\n".join(recovered))
+            subjects.append(f"FAILING: {_names(newly_failing_titles)}")
+            bodies.append("These have just started failing:\n\n" + "\n".join(newly_failing)
+                          + (f"\n\nStill failing from before:\n" + "\n".join(still_failing) if still_failing else ""))
         if newly_stale:
-            _notify(f"⚠ {len(newly_stale)} scheduled job(s) have STOPPED RUNNING",
-                    "These have not run recently enough for their own schedule. A job that stops firing "
-                    "emits no failure at all, so nothing else notices — this is the shape that hid an "
-                    "expired GH_PAT for eight weeks:\n\n" + "\n".join(newly_stale)
-                    + (f"\n\nStill stale from before:\n" + "\n".join(
-                        l for l in stale if l not in newly_stale) if len(stale) > len(newly_stale) else ""))
+            subjects.append(f"STOPPED RUNNING: {_names(newly_stale_titles)}")
+            bodies.append("These have not run recently enough for their own schedule. A job that stops firing "
+                          "emits no failure at all, so nothing else notices — this is the shape that hid an "
+                          "expired GH_PAT for eight weeks:\n\n" + "\n".join(newly_stale)
+                          + (f"\n\nStill stale from before:\n" + "\n".join(
+                              l for l in stale if l not in newly_stale) if len(stale) > len(newly_stale) else ""))
+        # A change whose email did not go is left unrecorded, so the next run sees it again.
+        if subjects and not _notify(_subject("⚠ Scheduled jobs " + "; ".join(subjects)), "\n\n".join(bodies),
+                                    reserved=True):
+            for title in newly_failing_titles:
+                _keep(now, previous, title)
+            stale_now -= set(newly_stale_titles)
+        if recovered and not _notify(_subject(f"✅ Scheduled jobs RECOVERED: {_names(recovered_titles)}"),
+                                     "Back to success after failing:\n\n" + "\n".join(recovered)):
+            for title in recovered_titles:
+                _keep(now, previous, title)
         if alert_ok and not (newly_failing or recovered or still_failing or stale):
             _notify("✅ All scheduled jobs healthy", f"{len(jobs)} jobs, none failing.")
         # Save AFTER alerting: if the alert raises, the next run must still see the transition rather
@@ -320,7 +359,7 @@ def check_account_requests(dry_run: bool = False) -> int:
         names = " ".join(", ".join(r["name"] for r in new).split())[:150]
         from trade_email import send_simple_email
         if not send_simple_email(subject=f"New account request: {names}", text=body,
-                                 html="<pre>" + _html.escape(body) + "</pre>"):
+                                 html="<pre>" + _html.escape(body) + "</pre>", kind="account_request"):
             log.error("account request email was not sent; will retry next run")
             return len(new)
         still |= {r["name"] for r in new}
@@ -361,7 +400,7 @@ def check_reconcile(dry_run: bool = False, now=None) -> int:
             return 0
         _notify("⚠ IG reconciliation could not be checked",
                 "Its heartbeat could not be read from the database (the Cron Watch run log has the error), so "
-                "whether passes are completing is unknown.")
+                "whether passes are completing is unknown.", reserved=True)
         return 1
     beat = beat or {}
     last_ok = beat.get("last_ok")
@@ -373,14 +412,16 @@ def check_reconcile(dry_run: bool = False, now=None) -> int:
         return 0
     if stale:
         cause = "; ".join(beat.get("errors") or []) or "no error was recorded: the passes are not running"
-        _notify("⚠ IG reconciliation has STOPPED",
+        went = _notify("⚠ IG reconciliation has STOPPED",
                 f"No pass has completed since {last_ok or 'it was installed'} (one was due {slot:%Y-%m-%d %H:%M} "
                 f"UTC). Fills and closes are not being recorded and mismatches are not being reported.\n"
                 f"Last attempt: {beat.get('at') or 'none'}\nCause: {cause}\n"
-                f"Job: Closing Window (trading-closing-window.yml), step reconcile_fills.py --apply")
+                f"Job: Closing Window (trading-closing-window.yml), step reconcile_fills.py --apply",
+                reserved=True)
     else:
-        _notify("✅ IG reconciliation RECOVERED", f"A pass completed at {last_ok}.")
-    web_store.save_json_store(RECONCILE_STATE_KEY, {"built_at": time.time(), "told": stale})
+        went = _notify("✅ IG reconciliation RECOVERED", f"A pass completed at {last_ok}.")
+    if went:                                        # not told: tried again next run
+        web_store.save_json_store(RECONCILE_STATE_KEY, {"built_at": time.time(), "told": stale})
     return 1 if stale else 0
 
 
@@ -398,15 +439,18 @@ def main() -> int:
         check_account_requests(dry_run=a.dry_run)
     except Exception as exc:          # never let the request alert cost the failure alerts
         log.error("account request check failed: %s", exc)
+    reconciler = 0
     try:
-        failing += check_reconcile(dry_run=a.dry_run)
+        reconciler = check_reconcile(dry_run=a.dry_run)
     except Exception as exc:
         log.error("IG reconciliation heartbeat check failed: %s", exc)
-        _notify("⚠ IG reconciliation could not be checked", f"{type(exc).__name__}: {exc}")
-        failing += 1
+        _notify("⚠ IG reconciliation could not be checked", f"{type(exc).__name__}: {exc}", reserved=True)
+        reconciler = 1
     if failing:
         log.error("%d job(s) NEWLY failing or stale", failing)
-    return 1 if failing else 0
+    if reconciler:
+        log.error("IG reconciliation (not a scheduled job): newly stopped, or could not be checked")
+    return 1 if failing or reconciler else 0
 
 
 if __name__ == "__main__":

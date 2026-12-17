@@ -331,6 +331,8 @@ def test_ig_health() -> dict:
         if r["status"] == "OK":
             # No figure here: this is print()ed into a PUBLIC Actions log, which log_mask does not cover (P-129).
             return ok("IG health", "connected (account figures not logged: public repository)")
+        elif r["status"] == "PAUSED":
+            return warn("IG health", "IG logins are paused, so IG was not contacted", r.get("error", ""))
         else:
             return fail("IG health", r.get("error", "Unknown"))
     except Exception as e:

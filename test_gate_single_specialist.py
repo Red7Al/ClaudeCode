@@ -79,7 +79,7 @@ def test_a_refused_watching_row_is_mailed_once_and_never_sent_on_later_passes(mo
     monkeypatch.setattr("db_pool.get_db", lambda: _CountingDB(store))
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("trade_email.send_simple_email",
-                        lambda s, t, recipients=None: sent.append((s, t, recipients)) or True)
+                        lambda s, t, recipients=None, **k: sent.append((s, t, recipients)) or True)
     for _ in range(4):                                    # four reconcile passes
         assert ig_shim._promote_watching_order(_row()) is False
     assert got["posts"] == [] and got["status"] == []
@@ -93,7 +93,7 @@ def test_a_refused_watching_row_is_mailed_once_and_never_sent_on_later_passes(mo
 
 def test_a_no_market_email_claims_no_limits_and_names_the_fixed_state(monkeypatch):
     sent = []
-    monkeypatch.setattr("trade_email.send_simple_email", lambda s, t, recipients=None: sent.append((s, t)) or True)
+    monkeypatch.setattr("trade_email.send_simple_email", lambda s, t, recipients=None, **k: sent.append((s, t)) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr(notify, "_EMAILED_NO_DB", set())
     monkeypatch.setattr("db_pool.get_db", lambda: (_ for _ in ()).throw(ConnectionError("down")))

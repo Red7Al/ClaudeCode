@@ -434,22 +434,26 @@ def _probe_due(block) -> str:
 
 
 def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False,
-                 bucket: str = ALLOWANCE_EMAIL_BUCKET) -> None:
+                 bucket: str = ALLOWANCE_EMAIL_BUCKET, counted: bool = True) -> None:
     """Email about the pause. cause: IG's refusal, for the log. once_a_day: an allowance-only pause's start or lift
     (P-86), or a single block page (P-127, its own bucket) -- that email goes at most once per UTC day per bucket, and
     one that does not go is logged with the cause. A send that
-    fails (send_simple_email returns False) is an error naming the subject and cause."""
+    fails (send_simple_email returns False) is an error naming the subject and cause. counted=False (a pause START):
+    still once a day, but never withheld by the daily alert limit (P-160)."""
+    import log_mask
+
     def failed():
-        log.error(f"IG login pause email FAILED to send: {subject} -- cause of the pause: {cause} "
+        log.error(f"IG login pause email FAILED to send: {log_mask.hide(subject)} -- cause of the pause: {cause} "
                   "(why the send failed is logged above)")
     try:
         if once_a_day:
             from notify import _email_alert
-            if not _email_alert(subject, text, bucket=bucket, on_send_failure=failed):
-                log.warning(f"IG login pause email not sent: {subject} -- cause of the pause: {cause}")
+            if not _email_alert(subject, text, bucket=bucket, on_send_failure=failed, kind="ig_pause",
+                                counted=counted):
+                log.warning(f"IG login pause email not sent: {log_mask.hide(subject)} -- cause of the pause: {cause}")
         else:
             from trade_email import send_simple_email
-            if not send_simple_email(subject=subject, text=text):
+            if not send_simple_email(subject=subject, text=text, kind="ig_pause"):
                 failed()
     except Exception as e:
         log.error(f"IG login pause email failed: {e}")
@@ -684,7 +688,7 @@ def _block_after_refusal(acct, block, resp) -> None:
             "Every job has stopped logging in to IG: no orders are placed or closed until IG accepts a login.\n"
             f"{when}"
             "If the account is locked or the password or API key changed, contact IG.",
-            cause=f"HTTP {resp.status_code} {reason}", once_a_day=allowance)
+            cause=f"HTTP {resp.status_code} {reason}", once_a_day=allowance, counted=False)
     elif _allowance_only(block) and not _allowance_only(new):     # once per pause: other_refusal stays set
         _pause_email(
             f"IG login refusal changed ({reason}) - IG logins still paused",
@@ -999,13 +1003,15 @@ def login_for_job(job: str):
     note = f"{_LOGIN_NOTES[outcome]} ({detail})"
     if outcome == "error":
         try:
-            from trade_email import send_simple_email
-            send_simple_email(
-                subject=f"IG login fault - {job}",
-                text=(f"The IG login failed with a code/config fault for {job}: {detail}.\n"
-                      f"Logins that reached IG this run: {reached}.\n"
-                      "This run skips its IG check.\n"
-                      f"Workflow: {os.environ.get('GITHUB_WORKFLOW') or 'not run from GitHub Actions'}"))
+            from notify import _email_alert
+            if not _email_alert(
+                    f"IG login fault - {job}",
+                    (f"The IG login failed with a code/config fault for {job}: {detail}.\n"
+                     f"Logins that reached IG this run: {reached}.\n"
+                     "This run skips its IG check.\n"
+                     f"Workflow: {os.environ.get('GITHUB_WORKFLOW') or 'not run from GitHub Actions'}"),
+                    bucket="ig_login_fault_emails", kind="ig_login_fault", reserved=True):
+                log.error(f"IG login fault email not sent for {job}: {detail} (why is logged above)")
         except Exception as e:
             log.error(f"IG login email failed: {e}")
     return note
@@ -5799,6 +5805,8 @@ def health_check() -> dict:
             "open_positions": len(positions),
             "timestamp":      datetime.now(timezone.utc).isoformat()
         }
+    except IGLoginBlocked as e:             # logins are paused (or this runner refused): nothing was sent to IG
+        return {"status": "PAUSED", "error": str(e)}
     except Exception as e:
         return {"status": "ERROR", "error": str(e)}
 

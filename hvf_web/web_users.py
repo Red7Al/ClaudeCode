@@ -536,7 +536,7 @@ def _send_pwd_change_email(name: str, email: str):
             f"This notification is sent to the registered address on every password change.\n")
     try:
         from trade_email import send_simple_email
-        if send_simple_email(subject, text, recipients=[email]):
+        if send_simple_email(subject, text, recipients=[email], kind="password_changed"):
             log.info(f"password-change email sent to {email}")
             return
         log.info("Resend/Yahoo not configured - trying the local Gmail fallback")
@@ -574,7 +574,7 @@ def _send_reset_code_email(name: str, email: str, code: str) -> bool:
             f"If you did NOT request this, ignore this email — your password is unchanged.\n")
     try:
         from trade_email import send_simple_email
-        if send_simple_email(subject, text, recipients=[email]):
+        if send_simple_email(subject, text, recipients=[email], kind="reset_code"):
             return True
     except Exception as e:
         log.warning(f"reset-code email via provider failed: {e}")

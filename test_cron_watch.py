@@ -35,7 +35,7 @@ def _wire(monkeypatch, jobs, previous=None, enabled=None, previously_stale=None)
     monkeypatch.setattr(w, "_stale_titles", lambda: set(previously_stale or ()))
     monkeypatch.setattr(w, "_save_state", lambda *a, **k: True)
     monkeypatch.setattr(w, "_enabled_titles", lambda: enabled)
-    monkeypatch.setattr(w, "_notify", lambda subject, body: sent.append((subject, body)))
+    monkeypatch.setattr(w, "_notify", lambda subject, body, **k: sent.append((subject, body)) or True)
     # PATCH THE PACKAGE ATTRIBUTE, NOT sys.modules. check() does `from hvf_web import scheduled_jobs`,
     # which reads the attribute on the hvf_web package; once the real module has been imported by any
     # other test in the session, that attribute already exists and a sys.modules entry is ignored. These

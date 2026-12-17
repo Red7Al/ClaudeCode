@@ -463,7 +463,7 @@ def _connect_with_retry(timeout: int, attempts: int):
             pool_full = _POOL_FULL_MARK in str(e)
             if i < attempts:
                 wait = 3 * i                           # 3s, 6s — let a session-pool slot free up
-            elif pool_full and time.monotonic() < deadline:
+            elif pool_full and attempts > 1 and time.monotonic() < deadline:    # attempts=1: a caller that may not wait
                 wait = min(15.0, max(0.0, deadline - time.monotonic()))
             else:
                 log.warning(f"DB connect attempt {i} failed, giving up: {e}")

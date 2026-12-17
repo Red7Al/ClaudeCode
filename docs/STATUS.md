@@ -7,6 +7,11 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Freeze ended 2026-11-06 20:00 UK. The 155 items in `ChangeRequests/20261101.txt` are held for the owner's review a further 48 hours, to Sun 2026-11-08 20:07 UK (owner 2026-11-06: "wait 48 more hours for the review").**
 
+## 0k. 2026-12-17 -- every email is logged; one daily alert count with reserved places (P-160 release 1): committed on branch p160-email-log-20261217, awaiting test-specialist and security, not pushed, not deployed
+
+- Owner 2026-12-17: "the inbox is alerts from tihs system so the logs should contain all that ops need - if not, this needs fixing". One public log line and one private `email_log` row per email; alerts share 10 a day, ordinary ones stop at 6 (`docs/OPS_RUNBOOK.md` section 8).
+- Clean suite on the change: 3382 passed, 17 skipped, 2 xfailed. `email_log` does not exist in the live database until a released GitHub job sends an email (unverified on real data).
+
 ## 0i. 2026-12-16 -- market gate fails closed (P-118, G1) and email claim release (G2): BUILT, test-specialist SHIP, NOT pushed, NOT deployed
 
 - Owner 2026-12-11: "yes, during database hiccup new orders should not go in". If `markets_disabled` or the gate cannot be read or raises, a new order is refused, the cause is logged, and the account holder is emailed the order details (`config_store.trade_allowed`, `GATE_FAIL_CLOSED`). The direction/location filters and the `monitor_enabled` exec switch still fail open on a read error. Built on origin/main fe2b42d (MEASURED, `git rev-parse origin/main`, 2026-12-16); the opus test-specialist SHIP and the security closure are recorded in the commit message. G2: a claimed alert email is released for retry when the send fails (`test_email_claim_release.py`).

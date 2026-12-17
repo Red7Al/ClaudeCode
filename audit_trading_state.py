@@ -181,7 +181,7 @@ def run(on_date=None, user=None, alert=True, now=None):
             notify.alert_system_error(
                 session=f"Trading state audit {on_date}", component="working_orders / auto-closer",
                 summary=f"{len(findings)} finding(s): the jobs ran but the account does not match the rules",
-                detail="\n".join(findings))
+                detail="\n".join(findings), reserved=True)
         except Exception as exc:
             log.error("could not post the audit alert: %s", exc)
     return {"findings": findings, "checked": checked}

@@ -416,7 +416,7 @@ def main():
             subject, text, html = email_body(name, urows, snap.get("generated_utc"), unavailable,
                                              removed=removed, last_sent=last_sent, removed_error=compare_error)
             from trade_email import send_simple_email
-            ok = send_simple_email(subject, text, html=html, recipients=[email])
+            ok = send_simple_email(subject, text, html=html, recipients=[email], kind="scanner_report")
             if ok and not unavailable and not compare_error:
                 # Recorded only after a delivered send of a vetted report: the next email compares against
                 # what he actually received. NOT after a failed comparison: the last compared report stays the

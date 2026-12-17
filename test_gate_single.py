@@ -70,7 +70,7 @@ def test_alert_missed_trade_has_no_capped_parameter():
     ("WATCHING", "AAPL BUY is a WATCHING order that was due to be sent to IG; it stays WATCHING")])
 def test_a_gate_email_claims_no_limits(monkeypatch, setup, lead):
     sent = []
-    monkeypatch.setattr("trade_email.send_simple_email", lambda s, t, recipients=None: sent.append(t))
+    monkeypatch.setattr("trade_email.send_simple_email", lambda s, t, recipients=None, **k: sent.append(t))
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr(notify, "_EMAILED_NO_DB", set())
     monkeypatch.setattr("db_pool.get_db", lambda: (_ for _ in ()).throw(ConnectionError("down")))

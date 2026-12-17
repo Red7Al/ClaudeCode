@@ -253,6 +253,26 @@ def _no_test_reaches_the_live_database(request, monkeypatch):
                     pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def _email_log_in_memory(monkeypatch):
+    """trade_email.record_email writes each email to the live table email_log (P-160). Tests collect the rows in a
+    list instead; a test about the write itself restores the real function."""
+    rows = []
+    try:
+        import trade_email
+    except Exception:
+        yield rows
+        return
+    monkeypatch.setattr(trade_email, "_store_email_log", rows.append, raising=False)
+    yield rows
+
+
+@pytest.fixture
+def email_rows(_email_log_in_memory):
+    """The email_log rows this test would have written."""
+    return _email_log_in_memory
+
+
 @pytest.fixture
 def empty_database(request):
     """For a test that is not about the database but whose code path reads config, web_store or a log table: every
@@ -269,8 +289,7 @@ def empty_database(request):
 @pytest.fixture(autouse=True)
 def _ig_login_pause_in_memory(monkeypatch):
     """ig_shim keeps its IG-login pause (owner 2026-10-19) in app_config under "ig_login_pause:<account>", and the
-    day's allowance-pause emails (P-86) under "ig_allowance_emails:<day>", block-page emails (P-127) under
-    "ig_deny_emails:<day>". A runner refused by the block page is marked in IG_RUNNER_DENIED and GITHUB_ENV: each
+    day's alert-email count (P-86, P-127, P-160) under "alert_emails:<day>". A runner refused by the block page is marked in IG_RUNNER_DENIED and GITHUB_ENV: each
     test starts and ends unmarked and never writes a real GITHUB_ENV file. No test
     may read or write those live rows: each test gets an empty in-memory store for those keys (every other key
     reaches config_store as before) and an empty process record. config_store is patched rather than ig_shim so
@@ -282,7 +301,7 @@ def _ig_login_pause_in_memory(monkeypatch):
         yield
         return
     store, real_get, real_set = {}, config_store.get_value, config_store.set_value
-    mine = ("ig_login_pause:", "ig_allowance_emails:", "ig_deny_emails:")
+    mine = ("ig_login_pause:", "alert_emails:")
 
     def get_value(key, default="", **kw):
         return store.get(key, default) if key.startswith(mine) else real_get(key, default, **kw)

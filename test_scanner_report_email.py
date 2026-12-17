@@ -84,7 +84,7 @@ def test_main_sends_one_email_per_enabled_user_with_an_email(monkeypatch):
     sent = []
     import trade_email
     monkeypatch.setattr(trade_email, "send_simple_email",
-                        lambda subject, text, html=None, recipients=None: sent.append(recipients) or True)
+                        lambda subject, text, html=None, recipients=None, **k: sent.append(recipients) or True)
     monkeypatch.setattr("web_store.append_batch", lambda *a, **k: None, raising=False)
 
     rse.main()
@@ -146,7 +146,7 @@ def test_a_restricted_run_delivers_only_to_the_named_address(monkeypatch):
 
     import trade_email
     monkeypatch.setattr(trade_email, "send_simple_email",
-                        lambda subject, text, html=None, recipients=None: sent.append(recipients[0]) or True)
+                        lambda subject, text, html=None, recipients=None, **k: sent.append(recipients[0]) or True)
 
     from hvf_web import server
     monkeypatch.setattr(server, "_load_snapshot",
@@ -445,7 +445,7 @@ def test_a_login_whose_rows_cannot_be_built_is_a_failed_send_not_a_crash(monkeyp
         return [], False
     monkeypatch.setattr(rse, "screen_rows", _rows)
     sent = []
-    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, html=None, recipients=None: sent.append(recipients) or True)
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, html=None, recipients=None, **k: sent.append(recipients) or True)
     assert rse.main() == 1 and sent == [["b@example.com"]]
 
 

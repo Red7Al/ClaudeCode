@@ -137,7 +137,7 @@ def test_alert_failure_never_raises_into_the_order(monkeypatch):
 def _miss(monkeypatch, reason, **kw):
     import notify
     mails = []
-    monkeypatch.setattr("trade_email.send_simple_email", lambda subj, text, html=None, recipients=None: mails.append(subj) or True)
+    monkeypatch.setattr("trade_email.send_simple_email", lambda subj, text, html=None, recipients=None, **k: mails.append(subj) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("db_pool.get_db", lambda: (_ for _ in ()).throw(RuntimeError("db down")))
     notify._EMAILED_NO_DB.clear()
@@ -174,7 +174,7 @@ def _miss_db(monkeypatch, reason, occ, **kw):
     import notify
     mails = []
     monkeypatch.setattr("trade_email.send_simple_email",
-                        lambda subj, text, html=None, recipients=None: mails.append((subj, text, recipients)) or True)
+                        lambda subj, text, html=None, recipients=None, **k: mails.append((subj, text, recipients)) or True)
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr("db_pool.get_db", lambda: _FakeDB(occ))
     notify._EMAILED_NO_DB.clear()

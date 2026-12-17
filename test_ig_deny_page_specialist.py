@@ -50,11 +50,11 @@ def test_the_same_runner_refused_again_after_its_hold_does_not_pause_every_job(b
     assert [d["runner"] for d in json.loads(block["store"]["ig_login_pause:ACC:deny"])["denies"]] == ["1.1.bridge"] * 2
 
 
-def test_a_full_allowance_email_day_does_not_silence_the_single_block_page_email(block, monkeypatch):
-    """The single block-page email has its own once-a-day bucket: the request-limit emails' day being used up (cap
-    reached) must not stop it."""
-    today = f"ig_allowance_emails:{datetime.now(timezone.utc):%Y-%m-%d}"
-    block["store"][today] = json.dumps({"sent": [f"{i:012x}" for i in range(50)]})
+def test_uncounted_pause_start_entries_do_not_silence_the_single_block_page_email(block, monkeypatch):
+    """P-160: the day has one count. Pause-start emails are never counted (entries "~..."), so any number of them
+    leaves room for the single block-page email."""
+    today = f"alert_emails:{datetime.now(timezone.utc):%Y-%m-%d}"
+    block["store"][today] = json.dumps({"sent": [f"~ig_allowance_emails/{i:012x}" for i in range(50)]})
     assert _at(block, monkeypatch, 0, 1) == "refused"
     assert _subjects(block) == [SINGLE]
 

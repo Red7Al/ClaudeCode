@@ -62,7 +62,7 @@ def _real_cap(monkeypatch):
     monkeypatch.setenv("RESEND_API_KEY", "x")
     monkeypatch.setattr(config_store, "get_value", lambda k, d="": store.get(k, d))
     monkeypatch.setattr(config_store, "set_value", lambda k, v, updated_by="": store.__setitem__(k, v) or True)
-    monkeypatch.setattr(trade_email, "send_simple_email", lambda subject, text, recipients=None: sent.append(subject) or True)
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda subject, text, recipients=None, **k: sent.append(subject) or True)
     monkeypatch.setattr(notify, "slack_enabled", lambda ch: False)
     return sent
 
@@ -77,11 +77,12 @@ def test_two_users_circuit_breaker_both_emailed(monkeypatch):
     assert len(sent) == 2
 
 
-def test_noisy_alerts_cannot_starve_a_system_error(monkeypatch):
+def test_noisy_alerts_cannot_starve_a_reserved_system_error(monkeypatch):
+    """P-160: one total a day; channel noise stops at the ordinary limit and a reserved alert still goes."""
     sent = _real_cap(monkeypatch)
     for i in range(10):
         notify.alert_watchdog_trigger(f"Job {i}", f"wf{i}.yml", 20)
-    notify.alert_system_error("S", "scan", "critical fault", "d")
+    notify.alert_system_error("S", "scan", "critical fault", "d", reserved=True)
     assert any(s.startswith("System alert") for s in sent)
 
 

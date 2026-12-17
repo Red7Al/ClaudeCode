@@ -97,10 +97,10 @@ MUTANTS = [
       '                    + "")'),
     # ---- log_mask ----
     m('lm_hide_always', 'log_mask.py',
-      '    return "<instrument>" if _in_actions() else value',
+      '    return "<instrument>" if in_actions() else value',
       '    return "<instrument>"'),
     m('lm_hide_never', 'log_mask.py',
-      '    return "<instrument>" if _in_actions() else value',
+      '    return "<instrument>" if in_actions() else value',
       '    return value'),
     m('lm_hide_in_no_boundary', 'log_mask.py',
       'rf"(?<![A-Za-z0-9]){re.escape(value)}(?![A-Za-z0-9])"',

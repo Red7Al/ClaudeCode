@@ -223,7 +223,7 @@ def test_during_an_outage_every_refused_order_is_mailed_once(outage_mail):
 def test_the_other_callers_send_directly_too(monkeypatch):
     """The other callers of alert_missed_trade keep the direct send."""
     sent, capped = [], []
-    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, recipients=None: sent.append(s))
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda s, t, recipients=None, **k: sent.append(s) or True)
     monkeypatch.setattr(notify, "_email_alert", lambda *a, **k: capped.append(a))
     monkeypatch.setattr(notify, "_send", lambda *a, **k: None)
     monkeypatch.setattr(notify, "_EMAILED_NO_DB", set())

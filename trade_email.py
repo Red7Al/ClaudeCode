@@ -25,6 +25,10 @@
 # send_simple_email and send_trade_email ask email_allowed() first and send nothing when db_pool.live_access refuses
 # (a developer shell with nothing set, or HVF_LIVE=read). The website's Gmail fallback in hvf_web/web_users.py asks too.
 #
+# RECORD OF EVERY EMAIL (P-160, owner 2026-12-17): record_email writes one public log line (no subject, no address) and
+# one row in the private table email_log (ref, kind, job, recipient class, outcome, subject, cause, and a withheld
+# alert's body). The line's ref finds the row.
+#
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
 # 1.12.0  2026-06-26  Alex Hind   (user 2026-06-26, backlog E) Add send_simple_email(subject, text, html) — a lightweight
@@ -63,6 +67,7 @@
 import os
 import io
 import ssl
+import secrets
 import smtplib
 import logging
 import requests
@@ -571,6 +576,9 @@ def _from_addr(default: str = "") -> str:
         return default
 
 
+_resend_cause = ""      # why the last Resend attempt was refused, for email_log
+
+
 def _send_via_resend(subject, text, html, charts, rcpts) -> bool:
     """Send via the Resend HTTP API (no SMTP, no app password). Charts attached inline."""
     import base64
@@ -599,9 +607,11 @@ def _send_via_resend(subject, text, html, charts, rcpts) -> bool:
                       headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                       json=payload, timeout=30)
     if r.status_code >= 300:
-        log.error(f"Resend API {r.status_code}: {r.text[:300]}")
+        global _resend_cause
+        _resend_cause = f"Resend API {r.status_code}: {r.text[:300]}"
+        log.error(_resend_cause)
         return False
-    log.info(f"Trade email sent via Resend to {rcpts} ({len(charts)} charts)")
+    log.info(f"Email accepted by Resend ({len(charts)} charts)")
     return True
 
 
@@ -627,7 +637,7 @@ def _send_via_yahoo(subject, text, html, charts, rcpts) -> bool:
         s.ehlo()
         s.login(user, pw)
         s.send_message(msg)
-    log.info(f"Trade email sent via Yahoo SMTP to {rcpts} ({len(charts)} charts)")
+    log.info(f"Email accepted by Yahoo SMTP ({len(charts)} charts)")
     return True
 
 
@@ -638,44 +648,129 @@ def email_allowed(subject: str) -> bool:
     try:
         db_pool.live_access("email", write=True)
     except db_pool.LiveAccessRefused as refused:
-        log.warning(f"email not sent -- {refused}: {subject}")
+        import log_mask
+        log.warning(f"email not sent -- {refused}: {log_mask.hide(subject)}")
         return False
     return True
 
 
+# ----------------------------------------------------------------------------------------------------------------------
+# The record of every email (P-160)
+# ----------------------------------------------------------------------------------------------------------------------
+
+_EMAIL_LOG_DDL = [
+    "create table if not exists email_log ("
+    "id bigserial primary key, at timestamptz not null default now(), ref text not null, kind text not null, "
+    "job text not null, rcpt_class text not null, outcome text not null, subject text not null, cause text not null, "
+    "body text not null default '')",
+    "alter table email_log enable row level security",     # subjects are private: nothing for Supabase's public API
+]
+_USER_KINDS = ("scanner_report", "password_changed", "reset_code")    # sent to a website user, not an account holder
+
+
+def _owner_list() -> list:
+    """config.EMAIL_RECIPIENTS, who gets an email that names no recipients."""
+    try:
+        from config import EMAIL_RECIPIENTS
+    except Exception as e:
+        log.warning(f"config.EMAIL_RECIPIENTS unreadable ({type(e).__name__}: {e}) -- using the built-in owner address")
+        return ["eahind@yahoo.co.uk"]
+    return EMAIL_RECIPIENTS
+
+
+def _recipient_class(kind: str, recipients) -> str:
+    """"owner list", "account holder" or "user" -- who an email is for, without naming anyone."""
+    if kind in _USER_KINDS:
+        return "user"
+    if not recipients:
+        return "owner list"
+    owners = {a.strip().lower() for a in _owner_list()}
+    return "owner list" if {a.strip().lower() for a in recipients} <= owners else "account holder"
+
+
+def _store_email_log(row: dict) -> None:
+    """Insert one email_log row. One connect attempt and a short timeout: this send is over and the next one must
+    not wait. Raises; record_email logs the cause."""
+    from db_pool import get_db
+    db = get_db(timeout=5, attempts=1)
+    try:
+        if os.environ.get("HVF_WEB_TIER") != "1":       # the website runs no DDL (config_store._ensure)
+            import schema_once
+            schema_once.ensure(db, "trade_email.email_log", _EMAIL_LOG_DDL)
+        db.run("insert into email_log (ref, kind, job, rcpt_class, outcome, subject, cause, body) "
+               "values (:ref, :kind, :job, :rcpt_class, :outcome, :subject, :cause, :body)", **row)
+    finally:
+        db.close()
+
+
+def _db_cause(e: Exception) -> str:
+    """The cause of a failed email_log write. pg8000 puts Postgres's whole error dict in the exception, and its detail
+    field can quote the row (subject, body): only the code and message go to the public log."""
+    info = e.args[0] if e.args and isinstance(e.args[0], dict) else None
+    return f"{type(e).__name__}: " + (f"{info.get('C')} {info.get('M')}" if info else str(e))
+
+
+def record_email(kind: str, subject: str, recipients, outcome: str, cause: str = "", body: str = "") -> str:
+    """One public log line and one private email_log row for an email that was sent or not. outcome: sent, failed,
+    capped, duplicate, refused or no-sender. The log line carries NO subject and NO address (the Actions logs are
+    public); its ref finds the row, which has the subject and cause, and for a withheld alert its body (the first
+    8000 characters; notify._email_alert). Never raises: a row that cannot be written is logged with its cause.
+    Returns the ref."""
+    ref = secrets.token_hex(4)
+    try:
+        job = os.environ.get("GITHUB_WORKFLOW") or "website"
+        to = _recipient_class(kind, recipients)
+        (log.info if outcome == "sent" else log.warning)(f"email {outcome} kind={kind} job={job} to={to} ref={ref}")
+        _store_email_log({"ref": ref, "kind": kind, "job": job, "rcpt_class": to, "outcome": outcome,
+                          "subject": str(subject), "cause": str(cause)[:1000], "body": str(body)[:8000]})
+    except Exception as e:
+        log.warning(f"email_log row not written (ref={ref} kind={kind} outcome={outcome}): {_db_cause(e)}")
+    return ref
+
+
 def send_simple_email(subject: str, text: str, html: str = None,
-                      recipients=None) -> bool:
-    """Lightweight email (no investment-case template / charts), reusing the SAME
-    Resend-then-Yahoo provider selection as send_trade_email. For ad-hoc alerts
-    such as the bounce-alert URGENT mail (backlog E). FAIL-SAFE: returns False and
-    logs on any problem; never raises into the caller. Sends nothing, and says why, when email_allowed() refuses
-    (db_pool.live_access: nothing set, or HVF_LIVE=read)."""
+                      recipients=None, kind: str = "unclassified", charts=()) -> bool:
+    """The ONE sender: Resend, then Yahoo SMTP, with inline charts when given (send_trade_email). kind: what the
+    email is, for record_email, which is called at every exit. FAIL-SAFE: returns False and logs on any problem;
+    never raises into the caller. Sends nothing, and says why, when email_allowed() refuses (db_pool.live_access:
+    nothing set, or HVF_LIVE=read)."""
+    global _resend_cause
+    _resend_cause = ""
+
+    def done(outcome: str, cause: str = "") -> bool:
+        record_email(kind, subject, recipients, outcome, cause)
+        return outcome == "sent"
+
     try:
         if not email_allowed(subject):
-            return False
-        try:
-            from config import EMAIL_RECIPIENTS
-        except Exception:
-            EMAIL_RECIPIENTS = ["eahind@yahoo.co.uk"]
-        rcpts = recipients or EMAIL_RECIPIENTS
+            return done("refused", "db_pool.live_access refused email")
+        rcpts = recipients or _owner_list()
         if not rcpts:
-            return False
+            log.warning("email not sent -- no recipients")
+            return done("refused", "no recipients")
+        charts, causes = list(charts), []
         if os.environ.get("RESEND_API_KEY"):
             # Try Resend, but do NOT return its failure: falling back only when the key is ABSENT meant a
             # Resend error silently skipped a working Yahoo SMTP path (user 2026-08-23). Discovered when
             # the Scanner Report's first ever send returned "Resend API 403: the yahoo.co.uk domain is not
             # verified" -- config.EMAIL_FROM is a yahoo.co.uk address, so EVERY email through here was
             # failing the same way while both docstrings promised a fallback.
-            if _send_via_resend(subject, text, html or f"<pre>{text}</pre>", [], rcpts):
-                return True
+            if _send_via_resend(subject, text, html or f"<pre>{text}</pre>", charts, rcpts):
+                return done("sent")
+            causes.append(_resend_cause or "Resend did not accept it")
             log.warning("Resend failed; falling back to Yahoo SMTP")
         if os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"):
-            return _send_via_yahoo(subject, text, html or f"<pre>{text}</pre>", [], rcpts)
-        log.warning("No email sender configured (RESEND_API_KEY or YAHOO_*) — simple email skipped")
-        return False
+            if _send_via_yahoo(subject, text, html or f"<pre>{text}</pre>", charts, rcpts):
+                return done("sent")
+            return done("failed", "; ".join(causes + ["Yahoo SMTP did not send it"]))
+        if causes:
+            log.warning("No Yahoo SMTP fallback configured -- email not sent")
+            return done("failed", "; ".join(causes))
+        log.warning("No email sender configured (RESEND_API_KEY or YAHOO_*) -- email skipped")
+        return done("no-sender", "no RESEND_API_KEY and no YAHOO_USER/YAHOO_APP_PASSWORD")
     except Exception as e:
-        log.error(f"Simple email failed ({subject!r}): {type(e).__name__}: {e!r}")
-        return False
+        log.error(f"Email failed (kind={kind}): {type(e).__name__}: {e!r}")
+        return done("failed", "; ".join(filter(None, [_resend_cause, f"{type(e).__name__}: {e}"])))
 
 
 def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
@@ -688,19 +783,19 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
     logs on any problem; never raises into the trade-placement path. Sends nothing, and says why, when
     email_allowed() refuses (db_pool.live_access: nothing set, or HVF_LIVE=read).
     """
+    subject = f"{event}: {ticker} {direction}"
     try:
-        try:
-            from config import EMAIL_RECIPIENTS
-        except Exception:
-            EMAIL_RECIPIENTS = ["eahind@yahoo.co.uk"]
-        rcpts = recipients or EMAIL_RECIPIENTS
+        rcpts = recipients or _owner_list()
         if not rcpts:
+            log.warning("trade email not sent -- no recipients")
+            record_email("trade", subject, recipients, "refused", "no recipients")
             return False
 
         ref = deal_ref or trade.get("deal_id", "") or trade.get("deal_ref", "")
         ref_suffix = f" [{ref}]" if ref else ""
         subject = f"{event}: {ticker} {direction} @ {trade.get('level', '?')}{ref_suffix}"
         if not email_allowed(subject):      # first thing after the subject exists: no charts are built for a refused send
+            record_email("trade", subject, rcpts, "refused", "db_pool.live_access refused email")
             return False
         # THE WEBSITE ("Create an order") sends the levels only (2026-10-21). The investment case imports
         # price_action and signals, and the charts matplotlib/pandas/yfinance -- all numpy, which is fatal on
@@ -713,26 +808,14 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
                      f"Order type {trade.get('otype', '?')}  Good till {trade.get('good_till', '?')}",
                      f"Session {session_name}" + (f"  IG ref {ref}" if ref else ""),
                      "Placed from the website; the full investment case is in the instrument's detail page."]
-            return send_simple_email(subject, "\n".join(lines), recipients=rcpts)
+            return send_simple_email(subject, "\n".join(lines), recipients=rcpts, kind="trade")
         text, html = _investment_case(ticker, direction, size, session_name, sig, trade,
                                       event=event, deal_ref=ref)
         charts = build_charts(ticker, sig, trade)
-
-        if os.environ.get("RESEND_API_KEY"):
-            # Try Resend, but do NOT return its failure: falling back only when the key is ABSENT meant a
-            # Resend error silently skipped a working Yahoo SMTP path (user 2026-08-23). Discovered when
-            # the Scanner Report's first ever send returned "Resend API 403: the yahoo.co.uk domain is not
-            # verified" -- config.EMAIL_FROM is a yahoo.co.uk address, so EVERY email through here was
-            # failing the same way while both docstrings promised a fallback.
-            if _send_via_resend(subject, text, html, charts, rcpts):
-                return True
-            log.warning("Resend failed; falling back to Yahoo SMTP")
-        if os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"):
-            return _send_via_yahoo(subject, text, html, charts, rcpts)
-        log.warning("No email sender configured (RESEND_API_KEY or YAHOO_*) — trade email skipped")
-        return False
+        return send_simple_email(subject, text, html=html, recipients=rcpts, kind="trade", charts=charts)
     except Exception as e:
         log.error(f"Trade email failed for {ticker}: {type(e).__name__}: {e!r}")
+        record_email("trade", subject, recipients, "failed", f"{type(e).__name__}: {e}")
         return False
 
 
