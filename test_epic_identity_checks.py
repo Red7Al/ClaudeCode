@@ -177,7 +177,8 @@ def _yahoo(monkeypatch, ticker, info=None, error=None):
         if error:
             raise error
         return types.SimpleNamespace(info=info)
-    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=t))
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=t,
+        config=types.SimpleNamespace(debug=types.SimpleNamespace(hide_exceptions=True))))
 
 
 def test_a_404_thin_dict_is_cached_with_a_no_name_reason(monkeypatch):

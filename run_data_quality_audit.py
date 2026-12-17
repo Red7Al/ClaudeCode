@@ -290,8 +290,10 @@ def _identity_sweep_all_cached() -> list:
     name is get_epic's own (_yahoo_name, long name first).
 
     Returns the findings: WRONG rows (an order_hold is written when ig_shim.IDENTITY_AUTO_HOLD is on) and NAME_REVIEW
-    rows that also fail get_epic's own name match. Nothing is deleted. Raises IdentitySweepFailed (with the findings)
-    when a held row (canary) comes out OK, a row could not be checked, UNVERIFIED rose above the previous run, a hold
+    rows that also fail get_epic's own name match. Nothing is deleted. A row whose Yahoo name lookup did not happen
+    (unreachable or rate limited) and that the epic code alone does not condemn is "could not check": counted, never a
+    finding (P-95). Raises IdentitySweepFailed (with the findings)
+    when a held row (canary) comes out OK, a row's check raised, UNVERIFIED plus could not check rose above the previous run, a hold
     could not be written, or the previous or new counts could not be read or saved.
     """
     from collections import Counter
@@ -305,18 +307,23 @@ def _identity_sweep_all_cached() -> list:
     finally:
         db.close()
     findings, failures, tally = [], [], Counter()
-    canaries = caught = unreachable = 0
+    canaries = caught = could_not = 0
     for t, e, d, held in cached:
         canaries += bool(held)
         try:
             y = ig_shim._yahoo_name(t)   # '' for FX/index/commodity tickers, and whenever Yahoo does not answer
-            verdict = ig_shim.identity_verdict(t, e, d, y)
+            down = str(ig_shim._YNAME_WHY.get(t, "")).startswith(ig_shim._WHY_UNREACHABLE)
+            # No name because Yahoo never answered: only the rules that need no name (_wrong_market without one) stand.
+            verdict = ("COULD_NOT_CHECK" if down and not ig_shim._wrong_market(t, e)
+                       else ig_shim.identity_verdict(t, e, d, y))
             review = verdict == "NAME_REVIEW" and not ig_shim.instrument_names_match(t, d, y)
         except Exception as exc:
             log.error(f"Identity sweep: {t} ({e}) could not be checked: {type(exc).__name__}: {exc}")
             continue
+        if verdict == "COULD_NOT_CHECK":
+            could_not += 1          # a held row here counts in canaries but is not claimed as caught
+            continue
         tally[verdict] += 1
-        unreachable += str(ig_shim._YNAME_WHY.get(t, "")).startswith(ig_shim._WHY_UNREACHABLE)
         if held:
             if verdict == "OK":
                 failures.append(f"canary {t} ({e}) came out OK")
@@ -328,7 +335,9 @@ def _identity_sweep_all_cached() -> list:
         findings.append({"ticker": t, "days_compared": 0, "close_max_dev_pct": None,
                          "phantom_high_wicks": 0, "phantom_low_wicks": 0,
                          "verdict": "IDENTITY_MISMATCH",
-                         "detail": f"epic {e} is '{d}' but Yahoo says {t} is '{y}' — {what}"})
+                         "detail": (f"epic {e} ('{d}') fails the epic code rules for {t}; the Yahoo name could not be "
+                                    f"checked — {what}" if down else
+                                    f"epic {e} is '{d}' but Yahoo says {t} is '{y}' — {what}")})
         log.error(f"Identity sweep: {t} → {e} ('{d}') vs Yahoo '{y}' — {verdict}")
         if verdict == "WRONG" and not held:
             try:
@@ -340,17 +349,19 @@ def _identity_sweep_all_cached() -> list:
 
     checked = sum(tally.values())
     summary = (f"checked {checked} of {len(cached)}: WRONG {tally['WRONG']}, NAME_REVIEW {tally['NAME_REVIEW']}, "
-               f"UNVERIFIED {tally['UNVERIFIED']}, OK {tally['OK']}; canaries {caught}/{canaries}")
+               f"UNVERIFIED {tally['UNVERIFIED']}, OK {tally['OK']}; could not check (Yahoo unreachable) {could_not}; "
+               f"canaries {caught}/{canaries}")
     log.info(f"Identity sweep: {summary}")
-    if checked < len(cached):
+    if checked + could_not < len(cached):
         failures.append(f"only {checked} of {len(cached)} rows were checked")
+    unchecked = tally["UNVERIFIED"] + could_not     # stored as "unverified", the same total as before P-95
     available, previous = web_store.read_json_store(_SWEEP_STORE)
     if not available:
         failures.append("the previous run's UNVERIFIED count could not be read from web_json_store")
-    elif previous and tally["UNVERIFIED"] > previous["unverified"]:
-        failures.append(f"UNVERIFIED rose from {previous['unverified']} to {tally['UNVERIFIED']} "
-                        f"(Yahoo was unreachable for {unreachable} rows)")
-    if not web_store.save_json_store(_SWEEP_STORE, {"unverified": tally["UNVERIFIED"], "summary": summary}):
+    elif previous and unchecked > previous["unverified"]:
+        failures.append(f"UNVERIFIED or could not check rose from {previous['unverified']} to {unchecked} "
+                        f"(Yahoo was unreachable for {could_not} rows)")
+    if not web_store.save_json_store(_SWEEP_STORE, {"unverified": unchecked, "summary": summary}):
         failures.append("this run's counts could not be saved to web_json_store")
     if failures:
         why = "; ".join(failures)
@@ -863,7 +874,7 @@ def main():
     rows, remaining = [], None
     # ONE login attempt for the batch, not one per ticker (owner 2026-10-18; ig_shim.login_for_job). An ig_shim that
     # cannot be imported skips only the IG comparison; the identity and absurd-outcome sweeps still run.
-    ig_skipped, ig_login_note = 0, None
+    ig_skipped, ig_login_note, not_checked = 0, None, []
     if batch:
         try:
             from ig_shim import login_for_job
@@ -885,7 +896,8 @@ def main():
                 log.warning(f"IG allowance {remaining} below {ALLOWANCE_RESERVE} reserve — stopping batch early")
                 break
         except Exception as e:
-            log.warning(f"  {ticker}: audit failed — {e}")
+            not_checked.append(ticker)     # no row: a lookup that did not happen is not a verdict (P-95)
+            log.warning(f"  {ticker}: could not check — {type(e).__name__}: {e}")
 
     # Phase 2 — full-cache identity sweep (every cached epic, every market;
     # zero IG allowance). Runs after the price rotation so its findings join
@@ -926,11 +938,13 @@ def main():
         _post_absurd_slack(fresh, len(bad), _WINDOW_DAYS)
     _email_findings(rows)
 
-    log.info(f"Audit complete: {len(rows)} tickers, allowance remaining {remaining}")
+    log.info(f"Audit complete: {len(rows)} tickers, {len(not_checked)} could not be checked, "
+             f"allowance remaining {remaining}")
     try:   # record this run in the web app's Batch Activity (user 2026-08-11, P-12)
         from web_store import append_batch
         append_batch("cron-job.org", f"Data quality audit — {len(rows)} ticker(s)"
                      + (f"; {ig_login_note} - {ig_skipped} IG comparisons skipped" if ig_skipped else "")
+                     + (f"; could not check {len(not_checked)}: {', '.join(not_checked[:10])}" if not_checked else "")
                      + (f"; identity sweep FAILED: {sweep_failure[:300]}" if sweep_failure else ""),
                      by="cron")
     except Exception:

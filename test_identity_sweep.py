@@ -154,7 +154,7 @@ def test_the_sweep_prints_the_counts_and_returns_wrong_and_unmatched_rows(sweep,
               names={**{r[0]: r[3] for r in (PYPL, PLTR, ASAHI, ANSS, SLB, HELD_2502)}, MEITUAN[0]: ""})
     with caplog.at_level(logging.INFO, logger=dqa.log.name):
         found = dqa._identity_sweep_all_cached()
-    line = "checked 7 of 7: WRONG 3, NAME_REVIEW 2, UNVERIFIED 1, OK 1; canaries 2/2"
+    line = "checked 7 of 7: WRONG 3, NAME_REVIEW 2, UNVERIFIED 1, OK 1; could not check (Yahoo unreachable) 0; canaries 2/2"
     assert f"Identity sweep: {line}" in caplog.text
     assert sorted(f["ticker"] for f in found) == ["2502.T", "ANSS", "PYPL", "SLB"]        # PLTR: review, loose match
     assert {f["verdict"] for f in found} == {"IDENTITY_MISMATCH"}
@@ -193,7 +193,7 @@ def test_a_cleared_removed_row_and_an_empty_hold_are_no_canaries(sweep, caplog):
     db.con.execute("update epic_lookup_removed set cleared_at = '2026-12-01'")
     with caplog.at_level(logging.INFO, logger=dqa.log.name):
         assert dqa._identity_sweep_all_cached() == []
-    assert "checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; canaries 0/0" in caplog.text
+    assert "checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; could not check (Yahoo unreachable) 0; canaries 0/0" in caplog.text
 
 
 def test_a_row_that_cannot_be_checked_fails_the_sweep_and_names_the_cause(sweep, caplog):
@@ -210,7 +210,7 @@ def test_unverified_rising_above_the_previous_run_fails_and_equal_does_not(sweep
     assert dqa._identity_sweep_all_cached() == []              # first run: nothing to compare with
     assert dqa._identity_sweep_all_cached() == []              # the same count again
     wire([MEITUAN, BTC], names=names)
-    _failed(r"UNVERIFIED rose from 1 to 2 \(Yahoo was unreachable for 0 rows\)")
+    _failed(r"UNVERIFIED or could not check rose from 1 to 2 \(Yahoo was unreachable for 0 rows\)")
 
 
 @pytest.mark.parametrize("key,words", [("available", "could not be read"), ("saved", "could not be saved")])
@@ -267,6 +267,120 @@ def test_a_different_code_hit_alerts_when_the_names_share_nothing(monkeypatch, d
     assert ig_shim.get_epic("FOO") is None
     assert says in ig_shim.epic_missing_why("FOO") and db.writes() == []
     assert alerts == ([True] if says == "wrong instrument" else [])
+
+
+# ---- a name lookup that did not happen is no verdict (P-95) ---------------------------------------------------------------
+# M&M.NS and AMOX: rows as the run logs of 2026-12-07..15 print them; the rate-limit error is that of those logs.
+MM = ("M&M.NS", "PK.D.MHID.DAILY.IP", "Mahindra & Mahindra Ltd - GDR", "")
+AMOX = ("AMOX", "EC.D.ALMIBFP.DAILY.IP", "Amoeba SA", "")
+
+
+def _rate_limited(monkeypatch, *tickers):
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY",
+                        {t: f"{ig_shim._WHY_UNREACHABLE}: YFRateLimitError" for t in tickers})
+
+
+@pytest.mark.parametrize("held", [None, "held 2026-11-30"], ids=["plain", "canary"])
+def test_a_rate_limited_row_is_could_not_check_never_wrong(sweep, monkeypatch, caplog, held):
+    wire, state = sweep
+    db = wire([(*MM, held), ASAHI])
+    _rate_limited(monkeypatch, "M&M.NS")
+    monkeypatch.setattr(ig_shim, "IDENTITY_AUTO_HOLD", True)
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        assert dqa._identity_sweep_all_cached() == []
+    canaries = "0/1" if held else "0/0"
+    line = f"checked 1 of 2: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; could not check (Yahoo unreachable) 1; canaries {canaries}"
+    assert f"Identity sweep: {line}" in caplog.text
+    assert state["store"]["identity_sweep"] == {"unverified": 1, "summary": line}     # still in the rise total
+    assert db.writes() == []
+
+
+def test_more_rate_limited_rows_than_last_run_still_fails_the_sweep(sweep, monkeypatch):
+    wire, state = sweep
+    state["store"]["identity_sweep"] = {"unverified": 0}
+    wire([MM, ASAHI])
+    _rate_limited(monkeypatch, "M&M.NS")
+    e = _failed(r"UNVERIFIED or could not check rose from 0 to 1 \(Yahoo was unreachable for 1 rows\)")
+    assert e.findings == []
+
+
+def test_an_epic_the_code_alone_condemns_stays_wrong_and_says_the_name_was_not_checked(sweep, monkeypatch):
+    wire, _ = sweep
+    wire([AMOX])
+    _rate_limited(monkeypatch, "AMOX")
+    found = dqa._identity_sweep_all_cached()
+    assert [(f["ticker"], f["verdict"]) for f in found] == [("AMOX", "IDENTITY_MISMATCH")]
+    assert "the Yahoo name could not be checked" in found[0]["detail"] and "Yahoo says" not in found[0]["detail"]
+
+
+def test_a_ticker_whose_price_check_raises_is_counted_and_gets_no_row(monkeypatch, caplog):
+    saved, batches = [], []
+
+    class YFRateLimitError(Exception):
+        pass
+
+    def audit(ticker):
+        raise YFRateLimitError("Too Many Requests")
+    monkeypatch.setattr(dqa.sys, "argv", ["run_data_quality_audit.py", "RR.L"])
+    monkeypatch.setattr(ig_shim, "login_for_job", lambda job: None)
+    monkeypatch.setattr(dqa, "_audit_ticker", audit)
+    monkeypatch.setattr(dqa, "_identity_sweep_all_cached", lambda: [])
+    monkeypatch.setattr(dqa, "_pin_sweep", lambda: [])
+    monkeypatch.setattr(dqa, "_save", saved.extend)
+    monkeypatch.setattr(dqa, "_absurd_outcomes", lambda *a, **k: [])
+    monkeypatch.setattr(web_store, "append_batch", lambda *a, **k: batches.append(a))
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        dqa.main()
+    assert saved == [] and "could not check 1: RR.L" in batches[0][1]
+    assert "RR.L: could not check — YFRateLimitError: Too Many Requests" in caplog.text
+    assert "0 tickers, 1 could not be checked" in caplog.text
+
+
+@pytest.mark.parametrize("why", ["_WHY_NO_NAME", "_WHY_WEB_NO_NAME"])
+def test_a_name_yahoo_answered_without_is_unverified_not_could_not_check(sweep, monkeypatch, caplog, why):
+    """Only an UNREACHABLE lookup is 'could not check'. Yahoo answering with no name (a 404) stays UNVERIFIED (P-95,
+    test-specialist 2026-12-17: kills the mutant that treats any reason for an empty name as Yahoo being down)."""
+    wire, state = sweep
+    wire([ASAHI], names={ASAHI[0]: ""})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {ASAHI[0]: getattr(ig_shim, why)})
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        assert dqa._identity_sweep_all_cached() == []
+    assert ("checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 1, OK 0; could not check (Yahoo unreachable) 0; "
+            "canaries 0/0") in caplog.text
+
+
+def test_a_rate_limit_then_an_answer_in_the_same_process_is_judged_on_the_answer(sweep, monkeypatch, caplog):
+    """The REAL _yahoo_name over a stand-in yfinance: rate limited on the first sweep, answering on the second. The second
+    sweep must judge the row on the name (no stale 'unreachable' left in _YNAME_WHY), here WRONG by the depositary rule."""
+    import sys
+    import types
+    real_name = ig_shim._yahoo_name
+    calls = {"n": 0}
+
+    class YFRateLimitError(Exception):
+        pass
+
+    def ticker(t):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise YFRateLimitError("Too Many Requests")
+        return types.SimpleNamespace(info={"longName": "Mahindra & Mahindra Limited"})
+    wire, state = sweep
+    wire([MM])
+    monkeypatch.setattr(ig_shim, "_yahoo_name", real_name)
+    monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=ticker,
+        config=types.SimpleNamespace(debug=types.SimpleNamespace(hide_exceptions=True))))
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        assert dqa._identity_sweep_all_cached() == []
+        assert "could not check (Yahoo unreachable) 1" in caplog.text
+        caplog.clear()
+        found = dqa._identity_sweep_all_cached()
+    assert [(f["ticker"], f["verdict"]) for f in found] == [("M&M.NS", "IDENTITY_MISMATCH")]
+    assert "Yahoo says M&M.NS is 'Mahindra & Mahindra Limited'" in found[0]["detail"]
+    assert "WRONG 1" in caplog.text and "could not check (Yahoo unreachable) 0" in caplog.text
+    assert calls["n"] == 2 and "M&M.NS" not in ig_shim._YNAME_WHY
 
 
 # ---- get_epic: the purge is now a hold ----------------------------------------------------------------------------------
@@ -580,3 +694,106 @@ def test_every_identity_refusal_and_automatic_hold_gets_the_identity_advice(monk
         monkeypatch.setattr(ig_shim, "_yahoo_name", lambda t: "Zzyzx Holdings plc")
         assert ig_shim.get_epic("ZZYZ") is None and cls("ZZYZ") == "WRONG_INSTRUMENT"
     assert notify._classify_missed_trade("XOM: calculated size is 0")[0] == "SIZE_ZERO"
+
+
+def test_a_yahoo_401_that_yfinance_swallows_is_could_not_check_never_wrong(sweep, monkeypatch, caplog):
+    """Run 49918499367 (data-quality, 2026-12-17): 520 'HTTP Error 401' (Invalid Crumb) lines and no exception, so
+    _yahoo_name recorded 'no company name (a 404)', cached '' and M&M.NS (IG 'GDR') came out WRONG. The REAL yfinance
+    quote code runs here; only its HTTP call answers 401, as Yahoo did. Network is blocked. A lookup that got an HTTP
+    error is no answer: could not check, not cached, never a finding (P-95). Test-specialist 2026-12-17."""
+    import socket
+    import yfinance._http as yhttp
+    from yfinance.data import YfData
+
+    class Response:
+        status_code, text = 401, '{"finance":{"error":{"code":"Unauthorized","description":"Invalid Crumb"}}}'
+
+    def unauthorised(self, url, *a, **k):
+        e = yhttp.HTTPError("HTTP Error 401: ")
+        e.response = Response()
+        raise e
+
+    def no_network(*a, **k):
+        raise AssertionError("the test reached the network")
+    real_name = ig_shim._yahoo_name
+    wire, state = sweep
+    db = wire([MM])
+    monkeypatch.setattr(ig_shim, "_yahoo_name", real_name)
+    monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "IDENTITY_AUTO_HOLD", True)
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    monkeypatch.setattr(YfData, "get_raw_json", unauthorised)
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    with caplog.at_level(logging.INFO, logger=dqa.log.name):
+        assert dqa._identity_sweep_all_cached() == []
+    assert "WRONG 0" in caplog.text and "could not check (Yahoo unreachable) 1" in caplog.text
+    assert "M&M.NS" not in ig_shim._YNAME_CACHE and db.writes() == []
+
+
+# The bodies are Yahoo's own, copied from Actions logs: 404 from 2026-12-02, 401 from 2026-12-16.
+_404 = '{"quoteSummary":{"result":null,"error":{"code":"Not Found","description":"Quote not found for symbol: HAB.DE"}}}'
+_401 = ('{"finance":{"result":null,"error":{"code":"Unauthorized","description":"User is unable to access this feature - '
+        'https://bit.ly/yahoo-finance-api-feedback"}}}')
+
+
+@pytest.mark.parametrize("status, body, cached", [
+    (404, _404, True),
+    (404, "<html>Not Found on this server</html>", False),
+    (401, _401, False),
+    (500, "Internal Server Error", False)])
+def test_only_yahoos_quote_not_found_is_no_name_any_other_http_error_is_unreachable(monkeypatch, status, body, cached):
+    """The REAL yfinance quote code with only its HTTP calls answering as Yahoo did (curl_cffi does not use Python's
+    socket, so both calls are replaced). The yfinance switch is back as it was afterwards."""
+    import yfinance as yf
+    import yfinance._http as yhttp
+    from yfinance.data import YfData
+
+    class Response:
+        status_code, text = status, body
+
+    def refused(self, url, *a, **k):
+        e = yhttp.HTTPError(f"HTTP Error {status}: ")
+        e.response = Response()
+        raise e
+
+    monkeypatch.setattr(YfData, "get_raw_json", refused)
+    monkeypatch.setattr(YfData, "cache_get", lambda self, *a, **k: type("R", (), {"text": '{"timeseries":{"result":[]}}'})())
+    monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    monkeypatch.setattr(yf.config.debug, "hide_exceptions", True)     # yfinance's default
+    assert ig_shim._yahoo_name("HAB.DE") == ""
+    assert yf.config.debug.hide_exceptions is True
+    assert ("HAB.DE" in ig_shim._YNAME_CACHE) is cached
+    why = ig_shim._YNAME_WHY["HAB.DE"]
+    if cached:
+        assert why == ig_shim._WHY_NO_NAME
+    else:
+        assert why.startswith(ig_shim._WHY_UNREACHABLE) and f"(HTTP {status})" in why
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_the_yfinance_switch_is_put_back_to_what_it_was_not_to_the_default(monkeypatch, before):
+    """_yahoo_name sets yfinance's process-wide hide_exceptions off for one lookup and must restore the caller's value,
+    whatever it was (test-specialist 2026-12-17: kills the mutant that restores yfinance's default True)."""
+    import yfinance as yf
+    import yfinance._http as yhttp
+    from yfinance.data import YfData
+
+    class Response:
+        status_code, text = 401, _401
+
+    def refused(self, url, *a, **k):
+        e = yhttp.HTTPError("HTTP Error 401: ")
+        e.response = Response()
+        raise e
+
+    monkeypatch.setattr(YfData, "get_raw_json", refused)
+    monkeypatch.setattr(YfData, "cache_get", lambda self, *a, **k: type("R", (), {"text": '{"timeseries":{"result":[]}}'})())
+    monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
+    monkeypatch.delenv("HVF_WEB_TIER", raising=False)
+    monkeypatch.setattr(yf.config.debug, "hide_exceptions", before)
+    assert ig_shim._yahoo_name("HAB.DE") == ""
+    assert yf.config.debug.hide_exceptions is before
+    assert ig_shim._YNAME_WHY["HAB.DE"].startswith(ig_shim._WHY_UNREACHABLE) and "HAB.DE" not in ig_shim._YNAME_CACHE

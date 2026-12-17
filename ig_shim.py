@@ -1852,9 +1852,10 @@ _WHY_WEB_NO_NAME = "web tier: no scan name; identity not checked"
 
 def _yahoo_name(ticker: str) -> str:
     """Company name for the EXACT ticker -- used to verify an IG epic is the right instrument. Memoised per process
-    (one yfinance call per ticker). '' when there is none, and then _YNAME_WHY[ticker] says why: Yahoo RAISED (transport
-    failure: not cached, retried on the next call) or ANSWERED with no name (yfinance returns a thin dict, not an error,
-    for a 404: MEASURED 2026-11-21 for HAB.DE, ANSS, XRPUSD; cached). On the website the name the scan stored is used instead
+    (one yfinance call per ticker). '' when there is none, and then _YNAME_WHY[ticker] says why: the lookup ended in an HTTP
+    or transport error (unreachable: not cached, retried on the next call) or Yahoo ANSWERED with no name (a 404 "Quote not
+    found", or neither longName nor shortName; cached). yfinance swallows HTTP errors unless hide_exceptions is off: 520 x 401
+    'Invalid Crumb' read as "no name" on 2026-12-16 (P-95). On the website the name the scan stored is used instead
     (the GitHub jobs do not read the snapshot: that read reaches the database)."""
     if ticker in _YNAME_CACHE:
         return _YNAME_CACHE[ticker]
@@ -1871,11 +1872,23 @@ def _yahoo_name(ticker: str) -> str:
     name, why, unreachable = "", _WHY_NO_NAME, False
     try:
         import yfinance as _yf
-        info = _yf.Ticker(ticker).info or {}
+        debug = _yf.config.debug        # yfinance's process-wide switch: set for this lookup only, then put back
+        hidden = debug.hide_exceptions
+        debug.hide_exceptions = False
+        try:
+            info = _yf.Ticker(ticker).info or {}
+        finally:
+            debug.hide_exceptions = hidden
         name = info.get("longName") or info.get("shortName") or ""
     except Exception as e:
-        log.warning(f"Yahoo name lookup failed for {ticker}: {type(e).__name__}: {e} (not cached; will retry)")
-        why, unreachable = f"{_WHY_UNREACHABLE}: {type(e).__name__}", True
+        response = getattr(e, "response", None)
+        status = getattr(response, "status_code", None)
+        if status == 404 and "Quote not found" in response.text:
+            log.warning(f"Yahoo name lookup for {ticker}: 404 Quote not found (no company name)")
+        else:
+            http = f" (HTTP {status})" if status else ""
+            log.warning(f"Yahoo name lookup failed for {ticker}{http}: {type(e).__name__}: {e} (not cached; will retry)")
+            why, unreachable = f"{_WHY_UNREACHABLE}: {type(e).__name__}{http}", True
     _set_name_why(ticker, name, why)
     if not unreachable:
         _YNAME_CACHE[ticker] = name

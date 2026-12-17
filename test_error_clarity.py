@@ -106,7 +106,7 @@ def test_yahoo_name_failure_not_cached_and_logged(monkeypatch, caplog):
     def boom(t):
         calls["n"] += 1
         raise OSError("yahoo down")
-    fake = types.SimpleNamespace(Ticker=boom)
+    fake = types.SimpleNamespace(Ticker=boom, config=types.SimpleNamespace(debug=types.SimpleNamespace(hide_exceptions=True)))
     monkeypatch.setitem(sys.modules, "yfinance", fake)
     with caplog.at_level(logging.WARNING):
         assert ig_shim._yahoo_name("ZZTEST") == ""

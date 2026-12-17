@@ -198,9 +198,11 @@ def _yahoo_answers(monkeypatch, rows):
     import types
     info = {r[0]: {"shortName": r[3], "longName": r[4]} for r in rows}
     monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(
-        Ticker=lambda t: types.SimpleNamespace(info=info[t])))
+        Ticker=lambda t: types.SimpleNamespace(info=info[t]),
+        config=types.SimpleNamespace(debug=types.SimpleNamespace(hide_exceptions=True))))
     monkeypatch.delenv("HVF_WEB_TIER", raising=False)
     monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
 
 
 def _sweep(monkeypatch, cached):
@@ -233,7 +235,7 @@ def test_a_row_yahoo_cannot_name_is_unverified_and_not_a_finding(monkeypatch, ca
     monkeypatch.setattr("ig_shim._yahoo_name", lambda t: "")
     with caplog.at_level("INFO", logger=dqa.log.name):
         assert [f["ticker"] for f in _sweep(monkeypatch, [r[:3] for r in WRONG_ROWS])] == ["MSTR"]
-    assert "checked 2 of 2: WRONG 1, NAME_REVIEW 0, UNVERIFIED 1, OK 0; canaries 0/0" in caplog.text
+    assert "checked 2 of 2: WRONG 1, NAME_REVIEW 0, UNVERIFIED 1, OK 0; could not check (Yahoo unreachable) 0; canaries 0/0" in caplog.text
 
 
 def _live_db():
