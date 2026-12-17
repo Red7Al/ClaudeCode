@@ -68,6 +68,24 @@ speaking.** Every one had a single cheap command that would have prevented it.
   Conflicts; Final Consolidated Recommendation; Assumptions Made; Confidence Level. An SME that does not apply says so and why. Relay rule: Rule 2a (P-34).
   **Owner 2026-11-29:** the project-manager may mark a panel SME that does not apply as "does not apply, because ..." without
   launching it.
+  **Three-SME auto-approval (owner 2026-12-16: "if these 3 sme agree, automaticaly approve"; he answered "sme
+  recommendation" to the six conditions, and on 2026-12-17 "A": any three different domain SMEs, on IG-mapping questions
+  too).** A choice that would otherwise go to him is approved without asking when:
+  (1) 3 different domain SMEs agree, the project-manager never one of them;
+  (2) the SME responsible for the area is one of the three (quant-dev for a trading number, security for auth/secrets,
+  ig-integration or architect for the IG order path);
+  (3) the panel is named before anyone is asked and every SME on it is asked; any dissent, or any UNVERIFIED owner-held
+  fact, stops auto-approval and the choice goes to him;
+  (4) they agree the same option with the same conditions; a condition one SME attaches becomes part of the decision;
+  (5) never auto-approved: rule 6 removals, the owner-kept items (cancelling orders, moving rows, moving stops, changing
+  the exposure-cap exemption), anything that adds money at risk, or reversing an answer he already gave; orders and trading
+  numbers are not excluded as a class (delistings have their own rule, under Constraints);
+  (6) test-specialist SHIP, proof labels, Rule 1 assumptions and the Deviations line still apply; each approval is recorded
+  in `ChangeRequests/` with the three SME names and their wording, and he is told once, in one line.
+  **Choices queued before 2026-12-16 are covered (owner 2026-12-17, "a"):** each one not yet answered goes again to a
+  panel named in advance; an answer he already gave is never reversed.
+  **Confidence floor (owner 2026-12-17, "A"):** each of the three needs at least Medium confidence; a Low does not count.
+  Record: `ChangeRequests/20261201.txt` P-150.
 - **Owner 2026-12-02: "NEVER GUESS!!!" (P-22).** Never answer from a search fragment or one tool's output: read the source, check the apparatus with a second method, and mark anything not so checked UNVERIFIED.
 - **Each SME has a fixed model -- owner 2026-11-29.** `model:` in `.claude/agents/*.md`: `opus` for architect, quant-dev; `haiku` for ui-sme, ux-sme,
   operations-manager; `sonnet` for every other SME. A new SME gets a `model:` line; do not leave it to inherit.
@@ -156,6 +174,7 @@ Each rule exists because skipping it produced a real defect in September 2026.
 5. **Run it and assert the effect** — rows, rendered screen, account — not the exit code.
 6. **Destructive changes need explicit confirmation.** State exactly what will be removed and wait.
    Preserve original information in a compatible field unless removal is approved.
+   One exception, delistings only (owner 2026-12-17): see Constraints, "Delistings need no owner confirmation".
 7. **Operational work is complete only at the live consumer** — build, publish, install, verify the
    generated timestamp. A green intermediate step or a fallback artifact is not completion.
 8. **Owner 2026-10-31: no duplicated code, no over-complication.** Extend the existing function; never
@@ -271,6 +290,13 @@ workflow file changes, put today's date in its `name:`.
 ## Constraints
 
 - **No market is scan-only -- owner 2026-11-16** ("none are scan only"; "i may chose to use BSE at any point so it needs to be correct"). Every scanned instrument must have a verified IG epic; an instrument with none is a fault, not an exemption. A market is untradable only on dated evidence that IG does not list it, and then it is removed from the universe (owner 2026-11-30). Before any removal: dated no-listing evidence (`ig-integration`), lineage check (`instrument-master`), original information preserved, and rule 6 confirmation of the exact list.
+  - **Delistings need no owner confirmation (owner 2026-12-17: "me confmring delistings adds no value if two smes agree and
+    the exchange website confirms").** For a delisted instrument only, his rule 6 confirmation is replaced by both: two SMEs
+    agree it is delisted and should be removed, AND the listing exchange's own website confirms it (a news service or a copy
+    of the announcement elsewhere is not that). He is told once, with the result. Every other removal still needs rule 6
+    confirmation. The other conditions stand: history and original information kept, the `epic_lookup` row moved to
+    `epic_lookup_removed`, no working order or open position, lineage check, dated IG no-listing evidence,
+    test-specialist SHIP.
 - **No wrong instruments; unsure IG mappings are not ordered (owner 2026-11-30).**
   - If an instrument's IG mapping cannot be shown to be correct, its orders are blocked. Today only a hand-set
     `epic_lookup.order_hold` does this (`docs/OPS_RUNBOOK.md` "Order holds").
