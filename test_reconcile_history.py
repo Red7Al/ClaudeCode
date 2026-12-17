@@ -932,3 +932,56 @@ def test_a_mismatch_email_refused_by_resend_is_resent_next_pass_and_once_it_is_a
     assert told == [(0, 0), (1, 0), (2, 1), (2, 1)]
     assert len(set(posted)) == 1 and "IG reconcile" in posted[0]
     assert "Resend API 500" in caplog.text and "it will be tried again" in caplog.text
+
+
+# ── P-88: which failures turn the scheduled run red (reliability, 2026-12-17) ─────────────────────
+
+LAST_OK = "2026-12-17T14:10:00+00:00"
+BLOCK = {"since": "2026-12-17 14:21 UTC", "last_try": 1797517260.0, "status": 403, "job": "Closing Window",
+         "reason": "HTTP 403"}
+
+
+def _refuse(monkeypatch, exc):
+    def refused():
+        raise exc
+    monkeypatch.setattr(ig_shim, "get_working_orders", refused)
+
+
+def test_a_paused_login_leaves_the_run_green_and_the_heartbeat_ageing_with_the_cause(world, monkeypatch, caplog):
+    """Run 50097355426: IGLoginBlocked. 28 red runs on 2026-11-11 is why a pause must not fail the run."""
+    world["store"][rf.HEARTBEAT_KEY] = {"last_ok": LAST_OK}
+    _refuse(monkeypatch, ig_shim.IGLoginBlocked(BLOCK))
+
+    assert rf.main(["--user", "Alex", "--apply"]) == 0
+
+    beat = world["store"][rf.HEARTBEAT_KEY]
+    assert beat["last_ok"] == LAST_OK
+    assert beat["errors"][0].startswith("IGLoginBlocked: IG logins paused since 2026-12-17 14:21 UTC")
+    (line,) = [r.getMessage() for r in caplog.records if "PASS PAUSED" in r.getMessage()]
+    assert "no fills, closes or positions were reconciled" in line and "paused since 2026-12-17 14:21" in line
+    assert world["mail"] == []
+
+
+@pytest.mark.parametrize("exc", [ig_shim.IGRunnerDenied(1797517260.0), RuntimeError("connection reset")])
+def test_a_refused_runner_or_any_other_failure_still_fails_the_run(world, monkeypatch, exc, caplog):
+    _refuse(monkeypatch, exc)
+
+    assert rf.main(["--user", "Alex", "--apply"]) == 1
+    assert f"reconciliation failed: {type(exc).__name__}: {exc}" in caplog.text
+    assert "PASS FAILED with 1 error(s)" in caplog.text and "filled 0, closed 0" in caplog.text
+
+
+@pytest.mark.parametrize("broken", ["save", "read"])
+def test_a_pause_with_the_heartbeat_broken_fails_the_run(world, monkeypatch, broken, caplog):
+    """Nothing else would ever report the pause's effect on reconciliation."""
+    import web_store
+    _refuse(monkeypatch, ig_shim.IGLoginBlocked(BLOCK))
+    if broken == "save":
+        world["save_ok"] = False
+    else:
+        monkeypatch.setattr(web_store, "read_json_store", lambda k: (False, None))
+
+    assert rf.main(["--user", "Alex", "--apply"]) == 1
+    why = "was not saved" if broken == "save" else "could not be read"
+    assert any(r.levelname == "ERROR" and why in r.getMessage() for r in caplog.records)
+    assert "PASS FAILED with 2 error(s)" in caplog.text and "PASS PAUSED" not in caplog.text

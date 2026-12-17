@@ -235,11 +235,12 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
         with ig_shim._IG_LOCK, ig_shim.acting_session(user):
             raw = ig_shim.get_open_positions() or []
         epic2tk = ig_shim.tickers_for_epics((p.get("market") or {}).get("epic") for p in raw)
-        positions, priced = [], {}
+        positions, priced, unnamed = [], {}, 0
         for p in raw:
             mk, pd = (p.get("market") or {}), (p.get("position") or {})
             tk = epic2tk.get(str(mk.get("epic") or ""))
             if not tk:
+                unnamed += str(pd.get("createdDateUTC") or pd.get("createdDate") or "")[:10] == on_date
                 continue
             deal = pd.get("dealId")
             positions.append({"ticker": tk, "deal_id": deal, "name": mk.get("instrumentName"),
@@ -250,6 +251,9 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                               "opened": str(pd.get("createdDateUTC") or pd.get("createdDate") or "")[:10],
                               "direction": pd.get("direction"), "size": pd.get("size")})
             priced[deal] = (_profit(pd, mk), pd.get("currency"))
+        if unnamed:
+            log.warning("%d position(s) opened on %s have an epic that is not in epic_lookup; they are not judged",
+                        unnamed, on_date)
         summary["opened_today"] = sum(1 for p in positions if p["opened"] == on_date)
 
         to_close, skipped = candidates(user, on_date, positions, now=now,
@@ -361,6 +365,10 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
         # Recorded, not just logged: the caller decides the exit code from the summary, and a pass that
         # died half way through is not a pass that found nothing to do.
         summary["error"] = str(exc)[:300]
+    if summary.get("paused") or summary.get("error"):
+        log.warning("auto-close pass DID NOT FINISH (%s): opened today %s, to close %s, closed %s, failed %s",
+                    "IG logins paused" if summary.get("paused") else "failed", summary.get("opened_today", 0),
+                    summary.get("to_close", 0), summary.get("closed", 0), summary.get("failed", 0))
     return summary
 
 

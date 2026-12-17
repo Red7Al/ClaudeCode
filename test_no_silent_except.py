@@ -29,7 +29,6 @@ def tracked_modules():
 BASELINE = {
     "analyst_signals.py": 1,
     "build_ionos_package.py": 1,
-    "closing_bar_capture.py": 1,
     "commodity_supply_demand.py": 3,
     "config_store.py": 3,
     "cron_spec.py": 1,

@@ -4,6 +4,10 @@ from flat files"). MEASURED 2026-10-21: 51 of 51 runs had nothing in a closing w
 import datetime as dt
 
 import closing_bar_capture as cbc
+import contextlib
+import market_hours
+import ig_shim
+import pytest
 import instrument_metrics
 import price_bars
 
@@ -93,3 +97,86 @@ def test_only_instruments_with_todays_bar_are_read(monkeypatch):
     monkeypatch.setattr(cbc, "todays_bar", lambda t: ("2026-10-22", 2.1, 1.1, 2.0, 500.0) if t == "BBB" else None)
     cbc.capture(["AAA", "BBB"], as_of=dt.date(2026, 10, 22), dry_run=True, db=_Db())
     assert seen["bulk"] == [["BBB"]]
+
+
+# ── P-88: a whole pass that failed exits 1; a paused login and one bad instrument do not ──────────
+
+def _blocked():
+    return ig_shim.IGLoginBlocked({"since": "2026-12-17 14:21 UTC", "last_try": 1797517260.0, "status": 403,
+                                   "job": "Closing Window", "reason": "HTTP 403"})
+
+
+@pytest.mark.parametrize("exc, code, key", [
+    (_blocked(), 0, "paused"),
+    (ig_shim.IGRunnerDenied(1797517260.0), 1, "error"),
+    (RuntimeError("database is down"), 1, "error"),
+])
+def test_the_exit_code_when_the_pass_cannot_start(monkeypatch, capsys, caplog, exc, code, key):
+    def failing(user=None):
+        raise exc
+    monkeypatch.setattr(cbc, "held_today", failing)
+
+    assert cbc.main([]) == code
+    out = capsys.readouterr().out
+    assert f"'{key}':" in out and str(exc)[:40] in out
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("PASS ")]
+    assert line.startswith("PASS PAUSED" if key == "paused" else "PASS FAILED")
+    assert "considered 0" in line and "stored 0" in line and str(exc)[:40] in line
+
+
+def test_a_failure_of_the_capture_pass_itself_fails_the_run(monkeypatch, caplog):
+    _wire(monkeypatch)
+    monkeypatch.setattr(cbc, "due", lambda tickers, **k: list(tickers))
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("pool full")))
+
+    assert cbc.main(["--tickers", "AAA"]) == 1
+    assert "closing capture pass failed: RuntimeError: pool full" in caplog.text
+    assert "PASS FAILED" in caplog.text and "attempted 0, stored 0" in caplog.text
+
+
+def test_one_instrument_failing_leaves_the_run_green(monkeypatch, caplog):
+    _wire(monkeypatch)
+    monkeypatch.setattr(cbc, "due", lambda tickers, **k: list(tickers))
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Db())
+
+    def bar(ticker):
+        raise RuntimeError("yahoo 404")
+    monkeypatch.setattr(cbc, "todays_bar", bar)
+
+    caplog.set_level("INFO")
+
+    assert cbc.main(["--tickers", "AAA"]) == 0
+    assert "closing capture failed for AAA: RuntimeError: yahoo 404" in caplog.text
+    assert "PASS COMPLETE: considered 1, due 1, attempted 1, stored 0, skipped 1" in caplog.text
+
+
+def test_an_empty_answer_for_one_instrument_is_logged(monkeypatch, caplog):
+    import yfinance
+    monkeypatch.setattr(market_hours, "volume_projection_factor", lambda t: 0.9)
+    monkeypatch.setattr(yfinance, "Ticker", lambda s: type("T", (), {"history": lambda self, **k: None})())
+
+    assert cbc.todays_bar("AAA") is None
+    assert "AAA: the exchange data source returned no daily bar" in caplog.text
+
+
+def test_a_database_that_will_not_close_is_logged(monkeypatch, caplog):
+    _wire(monkeypatch)
+
+    class _Stuck(_Db):
+        def close(self):
+            raise OSError("broken pipe")
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Stuck())
+
+    cbc.capture(["AAA"], as_of=dt.date(2026, 10, 22), dry_run=True)
+    assert "did not close cleanly: OSError: broken pipe" in caplog.text
+
+
+def test_a_position_opened_today_with_an_unknown_epic_is_logged(monkeypatch, caplog):
+    monkeypatch.setattr(ig_shim, "session_for", lambda user=None: object())
+    monkeypatch.setattr(ig_shim, "acting_session", lambda user=None: contextlib.nullcontext())
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [
+        {"market": {"epic": "EPIC.A"}, "position": {"createdDateUTC": "2026-12-17T09:00:00"}}])
+    monkeypatch.setattr(ig_shim, "tickers_for_epics", lambda epics: {})
+
+    assert cbc.held_today("Alex", on_date="2026-12-17") == []
+    assert "1 position(s) opened today have an epic that is not in epic_lookup" in caplog.text

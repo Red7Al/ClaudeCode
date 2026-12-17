@@ -70,13 +70,18 @@ def held_today(user=None, on_date=None):
     with ig_shim._IG_LOCK, ig_shim.acting_session(user):
         raw = ig_shim.get_open_positions() or []
     epic2tk = ig_shim.tickers_for_epics((p.get("market") or {}).get("epic") for p in raw)
-    out = []
+    out, unnamed = [], 0
     for p in raw:
         mk, pd = (p.get("market") or {}), (p.get("position") or {})
         tk = epic2tk.get(str(mk.get("epic") or ""))
         opened = str(pd.get("createdDateUTC") or pd.get("createdDate") or "")[:10]
         if tk and opened == on_date:
             out.append(tk)
+        elif opened == on_date:
+            unnamed += 1
+    if unnamed:
+        log.warning("%d position(s) opened today have an epic that is not in epic_lookup; no break bar is captured "
+                    "for them", unnamed)
     return sorted(set(out))
 
 
@@ -95,6 +100,7 @@ def todays_bar(ticker):
         return None
     df = yf.Ticker(market_hours.yahoo_symbol(ticker)).history(period="5d", interval="1d")
     if df is None or df.empty:
+        log.warning("%s: the exchange data source returned no daily bar; not capturing", ticker)
         return None
     idx = df.index[-1]
     session_date = idx.date()
@@ -126,6 +132,17 @@ def todays_bar(ticker):
             vol / factor)
 
 
+def _pass_failed(summary, what, exc):
+    """Record why a whole pass did not happen. "error" turns the run red; "paused" (IG logins paused: nothing was
+    asked of IG, and the pause emails for itself) does not. IGRunnerDenied, a subclass, is an error."""
+    if type(exc).__name__ == "IGLoginBlocked":
+        log.warning("%s skipped, IG logins are paused: %s", what, exc)
+        summary["paused"] = str(exc)[:300]
+    else:
+        log.error("%s failed: %s: %s", what, type(exc).__name__, exc)
+        summary["error"] = f"{type(exc).__name__}: {exc}"[:300]
+
+
 def capture(tickers, as_of=None, dry_run=False, db=None):
     """Compute and store the closing-window metrics for `tickers`. Returns a summary; never raises."""
     import instrument_metrics
@@ -148,7 +165,7 @@ def capture(tickers, as_of=None, dry_run=False, db=None):
                 partial = todays_bar(ticker)
             except Exception as exc:
                 partial = None
-                log.warning("closing capture failed for %s: %s", ticker, exc)
+                log.warning("closing capture failed for %s: %s: %s", ticker, type(exc).__name__, exc)
             if partial:
                 partials[ticker] = partial
             else:
@@ -205,15 +222,16 @@ def capture(tickers, as_of=None, dry_run=False, db=None):
                 log.info("captured %s for %s: %s", ticker, m.get("bar_date"), summary["rows"][-1])
             except Exception as exc:
                 summary["skipped"] += 1
-                log.warning("closing capture failed for %s: %s", ticker, exc)
+                log.warning("closing capture failed for %s: %s: %s", ticker, type(exc).__name__, exc)
     except Exception as exc:
-        log.error("closing capture pass failed: %s", exc)
+        _pass_failed(summary, "closing capture pass", exc)
     finally:
         if own and db is not None:
             try:
                 db.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("closing capture: the database connection did not close cleanly: %s: %s",
+                            type(exc).__name__, exc)
     return summary
 
 
@@ -236,20 +254,37 @@ def run(user=None, tickers=None, whole_universe=False, minutes=None, dry_run=Fal
             return summary
         summary.update(capture(wanted, dry_run=dry_run))
     except Exception as exc:
-        log.error("closing capture run failed: %s", exc)
+        _pass_failed(summary, "closing capture run", exc)
     return summary
 
 
-if __name__ == "__main__":
-    from dotenv import load_dotenv; load_dotenv(override=True)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+def main(argv=None):
+    """1 when the whole pass failed. One instrument failing is counted as skipped and leaves this 0."""
     ap = argparse.ArgumentParser(description="Store closing-window break-bar metrics.")
     ap.add_argument("--user", help="acting user (default: the account owner)")
     ap.add_argument("--tickers", help="comma-separated subset, bypassing the held-today scope")
     ap.add_argument("--all", action="store_true", help="consider the whole universe, not just held positions")
     ap.add_argument("--window", type=int, help="closing-window minutes (default: market_hours')")
     ap.add_argument("--dry-run", action="store_true", help="compute and print, store nothing")
-    a = ap.parse_args()
-    print(run(user=a.user,
-              tickers=[t.strip() for t in a.tickers.split(",")] if a.tickers else None,
-              whole_universe=a.all, minutes=a.window, dry_run=a.dry_run))
+    a = ap.parse_args(argv)
+    summary = run(user=a.user,
+                  tickers=[t.strip() for t in a.tickers.split(",")] if a.tickers else None,
+                  whole_universe=a.all, minutes=a.window, dry_run=a.dry_run)
+    print(summary)
+    counts = (f"considered {summary.get('considered', 0)}, due {summary.get('due', 0)}, "
+              f"attempted {summary.get('attempted', 0)}, stored {summary.get('stored', 0)}, "
+              f"skipped {summary.get('skipped', 0)}")
+    if summary.get("error"):
+        log.error("PASS FAILED, the break bar capture did not complete (%s). Cause: %s", counts, summary["error"])
+    elif summary.get("paused"):
+        log.warning("PASS PAUSED, run stays green: the break bar capture did not run (%s). Cause: %s",
+                    counts, summary["paused"])
+    else:
+        log.info("PASS COMPLETE: %s", counts)
+    return 1 if summary.get("error") else 0
+
+
+if __name__ == "__main__":
+    from dotenv import load_dotenv; load_dotenv(override=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    raise SystemExit(main())
