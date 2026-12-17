@@ -580,11 +580,41 @@ def test_the_workflow_builds_and_fetches_the_bars_file_with_read_only_permission
     assert flow["permissions"] == {"contents": "read"}
     bars, run = flow["jobs"]["bars_file"], flow["jobs"]["run"]
     assert bars == {"uses": "./.github/workflows/trading-bars-file.yml", "secrets": "inherit"}
-    assert run["needs"] == "bars_file" and "!cancelled()" in run["if"] and run["timeout-minutes"] == 150
+    assert run["needs"] == "bars_file" and "!cancelled()" in run["if"]
     runs = [s.get("run") for s in run["steps"]]
     fetch = runs.index("bash .github/scripts/fetch_price_bars.sh on")
     assert fetch < runs.index("python run_ig_listing_evidence.py") and run["steps"][fetch]["continue-on-error"]
     assert {"IONOS_HOST", "IONOS_USER", "IONOS_PORT"} <= set(flow["env"])
+
+
+def test_the_workflow_time_limit_is_longer_than_the_run_window():
+    """P-100: at 150 minutes the runner would cancel a run that the script had not yet stopped."""
+    import yaml
+    job = _job()
+    with open(".github/workflows/trading-ig-listing-evidence.yml", encoding="utf-8") as fh:
+        limit = yaml.safe_load(fh)["jobs"]["run"]["timeout-minutes"]
+    minutes = lambda at: at[0] * 60 + at[1]
+    window = minutes(job.NO_NEW_TICKER_FROM) - minutes(job.RUN_FROM)
+    assert limit >= window + 15, f"time limit {limit} min, window {window} min plus 15 for setup"
+
+
+def test_the_runbook_creates_the_evidence_cron_job_before_repairing_it():
+    """P-101: `repair` skips a job that is not on cron-job.org, so step 4 must create it first."""
+    with open("docs/OPS_RUNBOOK.md", encoding="utf-8") as fh:
+        section = fh.read().split("## IG listing evidence", 1)[1].split("\n## ", 1)[0]
+    step = section.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+    assert -1 < step.find("`create-missing`") < step.find("`repair`")
+    assert "REPAIRED + ENABLED" in step
+
+
+def test_repair_skips_an_evidence_job_that_is_not_on_cron_job_org(monkeypatch, capsys):
+    """The fact the runbook step rests on: a skip is printed, nothing is written and the exit code is 0."""
+    monkeypatch.setenv("CRONJOB_API_KEY", "placeholder")
+    import setup_cronjobs
+    monkeypatch.setattr(setup_cronjobs, "get_existing_jobs", lambda: {})
+    monkeypatch.setattr(setup_cronjobs.requests, "patch", lambda *a, **k: pytest.fail("repair wrote a job"))
+    assert setup_cronjobs.repair_jobs(["IG Listing Evidence"]) == 0
+    assert "SKIP (not on cron-job.org - use --create-missing): IG Listing Evidence" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("title,enabled", [("IG Listing Evidence", False), ("Order Bridge", True)])

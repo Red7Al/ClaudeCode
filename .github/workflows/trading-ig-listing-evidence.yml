@@ -1,4 +1,4 @@
-name: IG Listing Evidence (2026-12-01)
+name: IG Listing Evidence (2026-12-17)
 
 # What IG lists for every scanned ticker. Read-only on IG; refuses to run outside 00:30-03:15 UTC and stops at IG's
 # first 403/allowance refusal. Triggered by cron-job.org via workflow_dispatch -- NEVER add a schedule: block
@@ -31,7 +31,8 @@ jobs:
     needs: bars_file
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    # Longer than the script's own window (00:30 to 03:14, 164 minutes) plus setup: the script stops itself.
+    timeout-minutes: 180
     env:
       IG_API_KEY:            ${{ secrets.IG_API_KEY }}
       IG_USERNAME:           ${{ secrets.IG_USERNAME }}
