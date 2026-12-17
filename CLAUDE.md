@@ -109,6 +109,9 @@ speaking.** Every one had a single cheap command that would have prevented it.
   generic message, is a defect (AAPL was reported "no IG epic" for a failed step). A change is not done until its
   failure paths are written, tested with a real failing step, and say what failed. `test_no_silent_except.py` is the
   ratchet; the count only falls.
+- **Logs come first; email alerts are secondary -- owner 2026-12-17:** "logs are 100% important - email alerts are a by
+  product that must not flood the user - ie lpogs are super important". Every failure is recorded in the log with its real
+  cause; an email alert is a by-product of that record and must not flood the user.
 - **Never type an identifier you have not read from output** — run ID, deal ID, table, line number.
 - **Code is not evidence about the live system.** A declared migration is intent; only the database says
   whether it ran. If the owner describes what he SEES, verify what renders.
