@@ -61,6 +61,7 @@ MUTANTS = [
     m("gate_fails_open", "config_store.py",
       "            denied = get_disabled_markets(strict=True)", "            denied = get_disabled_markets()"),
     m("gate_catchall_open", "ig_shim.py",
-      "        return f\"market gate failed closed: the trade gate raised {type(e).__name__}: {e}\"",
+      # re-anchored 2026-12-17: 05d4821 made the reason type-only, which left this mutant STALE
+      "        return f\"market gate failed closed: the trade gate raised {type(e).__name__}\"",
       "        return None"),
 ]

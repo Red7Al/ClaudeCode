@@ -23,10 +23,12 @@ MUTANTS = [
     m('pound_trigger_dropped', 'log_mask.py', '|£", re.I)', '", re.I)'),
     m('deal_trigger_dropped', 'log_mask.py', 'r"<deal>|', 'r"'),
     m('trigger_dropped', 'log_mask.py', '|@ ?\\d|', '|'),
-    m('keyword_without_number_triggers', 'log_mask.py', '\\s*[=:]?\\s*-?\\d|', '|'),
+    # re-anchored 2026-12-17 (STALE since 8abbdb1 split the pattern over two lines)
+    m('keyword_without_number_triggers', 'log_mask.py', 'pnl)\\b\\s*[=:]?\\s*-?\\d"', 'pnl)\\b"'),
     m('size_x_dropped_from_after_side', 'log_mask.py', '(?:\\d+(?:\\.\\d+)?\\s+x\\s+)?', ''),
     m('stop_limit_dropped_from_after_side', 'log_mask.py', '(?:(?:STOP|LIMIT)\\s+)?', ''),
-    m('actions_check_inverted', 'log_mask.py', '== "true" and', '== "false" and'),
+    # re-anchored 2026-12-17 (STALE since 05d4821 moved the check into _in_actions)
+    m('actions_check_inverted', 'log_mask.py', '.strip().lower() == "true"', '.strip().lower() == "false"'),
     m('pytest_exemption_dropped', 'log_mask.py', ' and "pytest" not in sys.modules', ''),
     m('install_no_op', 'log_mask.py', '        return mask(unmasked(self, record))', '        return unmasked(self, record)'),
     m('double_install_guard_dropped', 'log_mask.py', '        return\n    unmasked', '        pass\n    unmasked'),
