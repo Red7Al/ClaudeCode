@@ -1,4 +1,4 @@
-name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-06)
+name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-17)
 
 # Runs every ten minutes through the trading day and does two things for whichever instruments are
 # inside their OWN exchange's closing window at that moment:
@@ -89,12 +89,14 @@ jobs:
       # or deletes an order and never promotes a WATCHING row. It records nothing from before its LIVE_FROM date;
       # the history repair (--repair) is never run here.
       - name: Reconcile with IG (fills, closes, positions) before anything is judged
+        id: reconcile
         continue-on-error: true
         run: python reconcile_fills.py --apply
 
       # Store the break bar for anything closing now. Failure here must not stop the judging step from
       # reporting on rows that were captured on an earlier pass.
       - name: Capture the closing bar
+        id: capture
         continue-on-error: true
         # IONOS: the price bars file is fetched inside the run, only when something is in a closing window
         # (price_bars.fetch_when_needed; owner 2026-10-22: history is not re-read from Supabase every 10 min).
@@ -133,3 +135,24 @@ jobs:
       # To disarm: drop --apply. The step then reports exactly what it would have done and closes nothing.
       - name: Judge same-day opens and CLOSE those that failed their volume tests
         run: python auto_close_failed_opens.py --apply
+
+      # P-88 (2026-12-17). continue-on-error above lets the later steps run, but it also turned a failed step into a
+      # green run that Cron Watch counted as healthy (run 50097355426: reconcile exited 1, the run said success).
+      # This reads each step's OUTCOME (its result before continue-on-error) and fails the run after everything ran.
+      # A paused IG login is not such a failure: both steps exit 0 on it (28 red runs on 2026-11-11).
+      - name: Fail the run if the reconcile or the capture failed
+        if: ${{ !cancelled() }}
+        env:
+          RECONCILE_OUTCOME: ${{ steps.reconcile.outcome }}
+          CAPTURE_OUTCOME:   ${{ steps.capture.outcome }}
+        run: |
+          failed=0
+          if [ "$RECONCILE_OUTCOME" = "failure" ]; then
+            echo "::error::Reconcile with IG failed: fills and closes were not reconciled. The cause is in that step's log."
+            failed=1
+          fi
+          if [ "$CAPTURE_OUTCOME" = "failure" ]; then
+            echo "::error::Capture the closing bar failed: today's break bar may be missing. The cause is in that step's log."
+            failed=1
+          fi
+          exit $failed

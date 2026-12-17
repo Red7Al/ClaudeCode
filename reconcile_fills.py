@@ -464,6 +464,7 @@ def report(user, summary, mismatches, complete_to, now=None):
     readable, doc = _load_heartbeat()
     if not readable:
         summary["errors"].append("the reconcile heartbeat could not be read; nothing emailed or saved")
+        log.error("the reconcile heartbeat could not be read; nothing emailed or saved (cause logged above)")
         return
     before = set(doc.get("seen") or [])
     current = before if mismatches is None else set(mismatches)
@@ -819,7 +820,17 @@ def main(argv=None):
     result = run(user=a.user, apply=a.apply)
     # Counts only: this log is public, and the lines above already name what changed.
     print({k: (v if isinstance(v, int) else len(v)) for k, v in result.items()})
-    return 1 if result["errors"] else 0
+    # P-88 (2026-12-17): a paused login as the ONLY error is not a failed run (28 red runs, 2026-11-11). It stays in
+    # summary["errors"], so last_ok does not advance and Cron Watch reports the stale heartbeat with this cause.
+    # IGRunnerDenied, a subclass, stays red, and so does a pause with any second failure (e.g. the heartbeat).
+    paused = len(result["errors"]) == 1 and result["errors"][0].startswith("IGLoginBlocked: ")
+    if paused:
+        log.warning("PASS PAUSED, run stays green: no fills, closes or positions were reconciled, no mismatch was "
+                    "checked and the last good pass time was not advanced. Cause: %s", result["errors"][0])
+    elif result["errors"]:
+        log.error("PASS FAILED with %d error(s), each named above; filled %d, closed %d, emailed %d",
+                  len(result["errors"]), result["filled"], result["closed"], result["emailed"])
+    return 1 if result["errors"] and not paused else 0
 
 
 if __name__ == "__main__":

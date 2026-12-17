@@ -508,7 +508,7 @@ def test_every_candidate_lands_in_exactly_one_bucket(monkeypatch):
         assert accounted == summary["to_close"], f"unaccounted candidate with close_trade={returns}"
 
 
-def test_a_paused_ig_login_skips_the_pass_and_exits_zero(monkeypatch):
+def test_a_paused_ig_login_skips_the_pass_and_exits_zero(monkeypatch, caplog):
     """2026-11-11: IG refused logins from 03:31 UTC and 28 consecutive 10-minute runs exited 1, one GitHub failure
     email each. Nothing was asked of the broker; the pause emails once itself. A pass that CANNOT log in is
     skipped (exit 0, `paused` recorded) -- but any other error still exits 1."""
@@ -526,6 +526,7 @@ def test_a_paused_ig_login_skips_the_pass_and_exits_zero(monkeypatch):
     assert "IG logins paused" in summary.get("paused", ""), summary
     assert not summary.get("error")
     assert ac.exit_code(summary) == 0
+    assert "DID NOT FINISH (IG logins paused): opened today 0, to close 0, closed 0, failed 0" in caplog.text
     monkeypatch.setattr(ig_shim, "get_open_positions", lambda: (_ for _ in ()).throw(requests.ConnectionError("x")))
     assert ac.exit_code(ac.run(user="Alex", on_date="2026-11-11", apply=True)) == 1
 
@@ -550,3 +551,15 @@ def test_a_pause_never_hides_a_failure_already_counted():
     assert ac.exit_code({"paused": "x", "failed": 1}) == 1
     assert ac.exit_code({"paused": "x", "not_recorded": 1}) == 1
     assert ac.exit_code({"paused": "x"}) == 0
+
+
+def test_a_position_the_closer_cannot_name_is_logged(monkeypatch, caplog):
+    import ig_shim
+    _drive_run(monkeypatch, close_returns=True)
+    monkeypatch.setattr(ig_shim, "tickers_for_epics", lambda epics: {})
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [
+        {"market": {"epic": "EPIC.A"}, "position": {"createdDateUTC": "2026-11-11T09:00:00"}}])
+
+    ac.run(user="Alex", on_date="2026-11-11", apply=True)
+
+    assert "1 position(s) opened on 2026-11-11 have an epic that is not in epic_lookup" in caplog.text
