@@ -35,6 +35,18 @@ def git(repo, *args):
     return p.stdout.strip()
 
 
+def commit(repo, message):
+    """Commit and return the short SHA, re-rolled until audit_rules.SHA reads it as one: it takes a token with no
+    letter (or no digit) for a number, and about 1 commit in 27 has an all-digit short SHA."""
+    git(repo, "commit", "-qm", message)
+    for n in range(1, 50):
+        sha = git(repo, "rev-parse", "--short=7", "HEAD")
+        if audit_rules.SHA.fullmatch(sha):
+            return sha
+        git(repo, "commit", "--amend", "-qm", message, "-m", f"re-roll {n}")
+    raise AssertionError(f"no readable short SHA after 49 tries, last {sha}")
+
+
 @pytest.fixture()
 def repo(tmp_path):
     git(tmp_path, "init", "-q")
@@ -43,12 +55,10 @@ def repo(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "code.py").write_text("x = 1\n", encoding="utf-8")
     git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-qm", "code commit\n\nclean suite 2956 passed")
-    code = git(tmp_path, "rev-parse", "--short=7", "HEAD")
+    code = commit(tmp_path, "code commit\n\nclean suite 2956 passed")
     (tmp_path / "docs" / "note.md").write_text("n\n", encoding="utf-8")
     git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-qm", "Docs only")
-    docs = git(tmp_path, "rev-parse", "--short=7", "HEAD")
+    docs = commit(tmp_path, "Docs only")
     return tmp_path, code, docs
 
 
