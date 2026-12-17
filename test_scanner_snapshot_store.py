@@ -653,3 +653,36 @@ def test_a_replace_refused_every_time_raises_its_cause(monkeypatch, tmp_path):
 
     assert path.read_bytes() == b"old" and len(calls) == 6
     assert list(tmp_path.iterdir()) == [path], "the temporary file was left behind"
+
+
+def test_only_a_refusal_is_retried_any_other_failure_raises_at_once(monkeypatch, tmp_path, caplog):
+    """A full disk or a vanished folder is not a handle that will let go: retrying it only delays the real cause."""
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b"old")
+    calls = []
+
+    def replace(src, dst):
+        calls.append(dst)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(store.os, "replace", replace)
+    monkeypatch.setattr(store.time, "sleep", lambda _s: None)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        store._write_atomic(path, b"new")
+
+    assert len(calls) == 1 and "was refused" not in caplog.text
+    assert path.read_bytes() == b"old" and list(tmp_path.iterdir()) == [path]
+
+
+def test_each_retry_waits_longer_than_the_last(monkeypatch, tmp_path):
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(b"old")
+    _refusing_replace(monkeypatch, times=99)
+    waits = []
+    monkeypatch.setattr(store.time, "sleep", waits.append)
+
+    with pytest.raises(PermissionError):
+        store._write_atomic(path, b"new")
+
+    assert waits == pytest.approx([0.05, 0.10, 0.15, 0.20, 0.25]), "no wait after the last refusal; it raises"
