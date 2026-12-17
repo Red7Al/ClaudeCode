@@ -84,6 +84,8 @@ dist/
 !hvf_web/app.js
 !hvf_web/best_settings.js
 !tools/best_settings_cards.js
+# test_js_behaviour.py runs this; ignored, it would be on the author's disk only and fail in CI.
+!tools_undeclared_names.js
 !docs/_build_guides.js
 !docs/_guides_content.js
 !docs/guides/

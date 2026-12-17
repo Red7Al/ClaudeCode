@@ -3718,6 +3718,127 @@ def test_the_detail_panel_fetches_no_server_rendered_image():
         assert not re.search(r"<img[^>]*" + re.escape(dead), app_js),             f"the client still requests {dead} as an image; numpy is SIGSYS-killed on IONOS so it 500s"
 
 
+def _real_esc() -> str:
+    """The page's OWN escaper, lifted from app.js. Never stub it: a test that defined `global.esc` itself hid
+    that renderPostCard called a function which did not exist on the page (owner 2026-12-07)."""
+    m = re.search(r"\nconst _esc=[^\n]+", client_js())
+    assert m, "const _esc=... not found in app.js"
+    return m.group(0)
+
+
+# The detail panel's chart and card, all four pieces of REAL page code, run against a minimal DOM. `scenario`
+# is the body of the /api/pricebars fetch; threadFirst() is what showDetail's /api/thread handler does.
+_PANEL_PREAMBLE = r"""
+    const mk = () => ({html: "", classList: {remove: () => {}},
+                       set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html; }});
+    const els = {pw: mk(), xcard: mk()};
+    global.document = {documentElement: {classList: {contains: () => false}}, getElementById: id => els[id]};
+    let SEL = "ABC";
+    const logged = [];
+    console.error = (...a) => logged.push(a.map(String).join(" "));
+    const BARS = {ticker: "ABC", days: 365, bars: [["2026-01-01", 100], ["2026-01-02", 110]]};
+    const threadFirst = lead => { CARD_LEAD = lead; renderPostCard(); };
+    const ok = body => ({ok: true, status: 200, json: async () => body});
+"""
+
+
+def _run_panel(scenario: str) -> dict:
+    chart = _extract("priceChartSvg")   # runs to the next function, so it already carries the CARD_* state line
+    assert "\nlet CARD_BARS=" in chart, "the CARD_BARS state line no longer follows priceChartSvg in app.js"
+    source = "\n".join([_real_esc(), chart, _extract("renderPostCard"), _extract("loadPriceChart")])
+    preamble = _PANEL_PREAMBLE + f"\nglobal.fetch = async () => {{ {scenario} }};"
+    return run_js_async(preamble, source,
+                        "loadPriceChart('ABC',365).then(()=>({pw:els.pw.html,card:els.xcard.html,logged}))")
+
+
+def test_the_chart_draws_when_the_thread_answers_before_the_price_bars():
+    """The reported fault: "The price chart could not be loaded" whenever /api/thread won the race."""
+    out = _run_panel('threadFirst("Breakout: $ABC <b>\\nline two"); return ok(BARS);')
+    assert "could not be loaded" not in out["pw"], out
+    assert "<polyline" in out["pw"], out["pw"]
+    assert "Breakout: $ABC &lt;b&gt;<br>line two" in out["card"], "the lead must be escaped, newlines kept"
+    assert "<polyline" in out["card"], "the card must pick up the chart once the bars arrive"
+    assert out["logged"] == []
+
+
+@pytest.mark.parametrize("scenario, cause", [
+    ('return {ok: false, status: 503};', "the server answered HTTP 503"),
+    ('throw new TypeError("Failed to fetch");', "no response from the server: Failed to fetch"),
+    ('return {ok: true, status: 200, json: async () => JSON.parse("<html>")};',
+     "the server's reply could not be read: "),
+    ('return ok({ticker: "ABC", days: 365, bars: [null]});', "the page failed while drawing: "),
+], ids=["http", "no-response", "unreadable", "drawing"])
+def test_a_failed_chart_names_its_real_cause_on_screen_and_in_the_console(scenario, cause):
+    out = _run_panel(scenario)
+    assert "The price chart could not be loaded" in out["pw"], out["pw"]
+    assert cause in out["pw"], out["pw"]
+    assert len(out["logged"]) == 1 and cause in out["logged"][0] and "ABC" in out["logged"][0], out["logged"]
+
+
+def test_a_late_price_reply_for_the_previous_instrument_never_reaches_this_card():
+    """Open AAA, then BBB, and AAA's bars answer last: BBB's card must never carry AAA's chart."""
+    source = "\n".join([_real_esc(), _extract("priceChartSvg"), _extract("renderPostCard"),
+                        _extract("loadPriceChart")])
+    preamble = _PANEL_PREAMBLE + """
+    const reply = {};
+    global.fetch = url => new Promise(res => { const t = url.split("/")[3].split("?")[0];
+        reply[t] = () => res(ok({...BARS, ticker: t})); });
+    async function race() {
+        SEL = "AAA"; const a = loadPriceChart("AAA", 365);
+        SEL = "BBB"; els.pw = mk(); els.xcard = mk(); const b = loadPriceChart("BBB", 365);
+        threadFirst("Lead for BBB"); reply.BBB(); await b; reply.AAA(); await a;
+        return {card: els.xcard.html, pw: els.pw.html};
+    }
+    """
+    out = run_js_async(preamble, source, "race()")
+    assert "BBB" in out["pw"] and "BBB" in out["card"], out
+    assert "AAA" not in out["card"] and "AAA" not in out["pw"], out
+
+
+def test_a_card_that_cannot_be_drawn_is_not_reported_as_a_chart_failure():
+    out = _run_panel('CARD_LEAD = {toString() { throw new Error("bad lead text"); }}; return ok(BARS);')
+    assert "<polyline" in out["pw"] and "could not be loaded" not in out["pw"], out["pw"]
+    assert "The X post card could not be loaded" in out["card"], out["card"]
+    assert "bad lead text" in out["card"], out["card"]
+    assert len(out["logged"]) == 1 and "X post card" in out["logged"][0], out["logged"]
+
+
+# ── No page code may use a name that does not exist ───────────────────────────────────────────────────
+# `node --check` parses and the extracted-function tests supply their own stubs, so neither could see that
+# `esc` was local to priceChartSvg. This resolves every identifier in the page's scripts against the scopes
+# that actually enclose it, using the parser Node ships with. It covers every branch, run or not.
+_UNDECLARED_JS = Path(__file__).parent / "tools_undeclared_names.js"
+
+
+def _undeclared(*files) -> list:
+    proc = subprocess.run([NODE, "--expose-internals", str(_UNDECLARED_JS), *map(str, files)],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    assert proc.returncode == 0, f"the undeclared-name check could not run:\n{proc.stderr.strip()}"
+    return [f"{b['file']}:{b['line']} {b['name']}" for b in json.loads(proc.stdout)]
+
+
+def test_the_undeclared_name_check_catches_a_helper_local_to_another_function(tmp_path):
+    f = tmp_path / "sample.js"
+    f.write_text("function a(){const esc=s=>s;return esc(1)}\n"
+                 "function b({k:v},...r){try{return esc(v)+r+a()+missing()}catch(e){return {key:e.message}}}\n",
+                 encoding="utf-8")
+    assert _undeclared(f) == ["sample.js:2 esc", "sample.js:2 missing"]
+
+
+def test_the_page_scripts_use_no_name_that_does_not_exist():
+    assert _undeclared(BEST_SETTINGS_JS, APP_JS) == []
+
+
+def test_the_detail_panels_buttons_call_functions_that_exist():
+    """Inline onclick="..." handlers are strings, so the check above cannot see inside them."""
+    called = set()
+    for handler in re.findall(r'\bon[a-z]+="([^"]*)"', _extract("showDetail")):
+        called |= set(re.findall(r"(?<![\w.$])([A-Za-z_$][\w$]*)\(", handler))
+    assert called, "no inline handlers found - has showDetail been restructured?"
+    declared = set(re.findall(r"^(?:async )?function ([\w$]+)", client_js(), re.M))
+    assert called <= declared, f"undefined: {sorted(called - declared)}"
+
+
 def test_the_x_post_card_is_assembled_from_data_the_page_already_has():
     """It must take its header from the PRECOMPUTED thread and its chart from the existing SVG drawer --
     not re-fetch, and not reach for a renderer that cannot run."""
@@ -3735,12 +3856,11 @@ def test_a_card_with_no_lead_tweet_says_so_rather_than_showing_a_bare_chart():
         global.SEL = "ABC";
         global.CARD_TICKER = "ABC"; global.CARD_BARS = {bars: []}; global.CARD_LEAD = "";
         global.priceChartSvg = () => "<svg/>";
-        global.esc = s => s;
         global.document = {documentElement: {classList: {contains: () => false}},
                            getElementById: () => ({classList: {remove: () => {}},
                                                    set innerHTML(v) { html = v; }})};
     """)
-    out = run_js(preamble, src, "(renderPostCard(), html)")
+    out = run_js(preamble, _real_esc() + "\n" + src, "(renderPostCard(), html)")
     assert "no X post card" in out, out
     assert "<svg" not in out, "a card with no lead tweet must not render the chart alone"
 
@@ -3753,12 +3873,11 @@ def test_the_card_renders_the_lead_tweet_above_the_chart():
         global.CARD_TICKER = "ABC"; global.CARD_BARS = {bars: []};
         global.CARD_LEAD = "Breakout: $ABC (ABC plc).";
         global.priceChartSvg = () => "<svg id='chart'/>";
-        global.esc = s => s;
         global.document = {documentElement: {classList: {contains: () => false}},
                            getElementById: () => ({classList: {remove: () => {}},
                                                    set innerHTML(v) { html = v; }})};
     """)
-    out = run_js(preamble, src, "(renderPostCard(), html)")
+    out = run_js(preamble, _real_esc() + "\n" + src, "(renderPostCard(), html)")
     assert "Breakout: $ABC (ABC plc)." in out, out
     assert out.index("Breakout") < out.index("<svg"), "the tweet header must come ABOVE the chart"
 
