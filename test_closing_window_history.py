@@ -180,3 +180,25 @@ def test_a_position_opened_today_with_an_unknown_epic_is_logged(monkeypatch, cap
 
     assert cbc.held_today("Alex", on_date="2026-12-17") == []
     assert "1 position(s) opened today have an epic that is not in epic_lookup" in caplog.text
+
+
+def test_one_instrument_failing_to_store_leaves_the_run_green_and_the_others_stored(monkeypatch, caplog):
+    """Test specialist, P-88: the failure is in the STORE loop (the insert), not the bar fetch. One instrument's
+    write failing is counted as skipped and logged with its cause; the next instrument is still stored; exit 0."""
+    _wire(monkeypatch)
+    monkeypatch.setattr(cbc, "due", lambda tickers, **k: list(tickers))
+    written = []
+
+    class _Picky(_Db):
+        def run(self, sql, **kw):
+            if kw.get("t") == "AAA":
+                raise RuntimeError("no unique or exclusion constraint")
+            written.append(kw.get("t"))
+            return []
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Picky())
+    caplog.set_level("INFO")
+
+    assert cbc.main(["--tickers", "AAA,BBB"]) == 0
+    assert written == ["BBB"]
+    assert "closing capture failed for AAA: RuntimeError: no unique or exclusion constraint" in caplog.text
+    assert "PASS COMPLETE: considered 2, due 2, attempted 2, stored 1, skipped 1" in caplog.text
