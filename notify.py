@@ -1259,8 +1259,8 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     ALERT_EMAILS_ORDINARY have gone in all, reserved=True ones at ALERT_EMAILS_PER_DAY. The count is read then written,
     not atomically, so the limit is approximate. counted=False (IG's once-a-day pause start, P-86): deduplicated only,
     never capped or counted (entry starts "~"). kind: for trade_email.record_email. A withheld alert is recorded there
-    and its body is logged, masked; an account holder's or channel alert's body is not put in the PUBLIC Actions log,
-    because log_mask cannot recognise every instrument name in it. MEASURED 2026-10-27: no alert fired in 24 recent runs of
+    WITH its body. The PUBLIC Actions log gets no subject and no body, only the reason, kind and ref (security
+    2026-12-17); outside Actions the log has both. MEASURED 2026-10-27: no alert fired in 24 recent runs of
     Closing Window, Order Bridge, Session Close and State Audit; the ceiling is for a fault that repeats every run.
     recipients: the account holder, for an IG account alert; else the global list.
     on_send_failure: called when send_simple_email returns False (not when the alert is withheld), for a caller that
@@ -1274,12 +1274,11 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     import trade_email
 
     def withheld(outcome: str, why: str, level=log.warning) -> bool:
-        if recipients or bucket == "channel_alert_emails":
-            body = log_mask.hide(text)          # P-78: may name a trade anywhere in a sentence
+        ref = trade_email.record_email(kind, subject, recipients, outcome, why, body=text)
+        if log_mask.in_actions():       # public: the subject and body can name a trade anywhere; they are in email_log
+            level(f"{why} (kind={kind} ref={ref})")
         else:
-            body = log_mask.mask(text)
-        level(f"{why}: {subject}\nalert body (not sent):\n{body}")
-        trade_email.record_email(kind, subject, recipients, outcome, why)
+            level(f"{why}: {subject} (kind={kind} ref={ref})\nalert body (not sent):\n{text}")
         return False
 
     if not (os.environ.get("RESEND_API_KEY")
@@ -1316,7 +1315,7 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
             return withheld("capped", "alert email count could not be recorded; this process already sent its one "
                                       "outage-time email -- not mailed", log.error)
         _ALERTED_NO_DB.add((key, entry))
-        log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {subject}")
+        log.error(f"alert email count could not be recorded -- sending anyway (database unreachable): {log_mask.hide(subject)}")
     from trade_email import send_simple_email
     sent_ok = send_simple_email(subject=subject, text=text, kind=kind,
                                 **({"recipients": recipients} if recipients else {}))
@@ -1325,9 +1324,9 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
         # `sent` as read above, not read again: a second read that failed would come back empty and wipe the day's count.
         released = config_store.set_value(key, json.dumps({"sent": sent}), updated_by="notify")
         if claimed and not released:
-            log.error(f"alert email was not sent and its claim could not be released -- it will NOT be tried again today: {subject}")
+            log.error(f"alert email was not sent and its claim could not be released -- it will NOT be tried again today: {log_mask.hide(subject)}")
         else:
-            log.warning(f"alert email was not sent -- it will be tried again: {subject}")
+            log.warning(f"alert email was not sent -- it will be tried again: {log_mask.hide(subject)}")
         if on_send_failure:
             on_send_failure()
     return sent_ok

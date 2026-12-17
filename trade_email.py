@@ -26,8 +26,8 @@
 # (a developer shell with nothing set, or HVF_LIVE=read). The website's Gmail fallback in hvf_web/web_users.py asks too.
 #
 # RECORD OF EVERY EMAIL (P-160, owner 2026-12-17): record_email writes one public log line (no subject, no address) and
-# one row in the private table email_log (ref, kind, job, recipient class, outcome, subject, cause). The line's ref
-# finds the row.
+# one row in the private table email_log (ref, kind, job, recipient class, outcome, subject, cause, and a withheld
+# alert's body). The line's ref finds the row.
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
@@ -648,7 +648,8 @@ def email_allowed(subject: str) -> bool:
     try:
         db_pool.live_access("email", write=True)
     except db_pool.LiveAccessRefused as refused:
-        log.warning(f"email not sent -- {refused}: {subject}")
+        import log_mask
+        log.warning(f"email not sent -- {refused}: {log_mask.hide(subject)}")
         return False
     return True
 
@@ -660,7 +661,8 @@ def email_allowed(subject: str) -> bool:
 _EMAIL_LOG_DDL = [
     "create table if not exists email_log ("
     "id bigserial primary key, at timestamptz not null default now(), ref text not null, kind text not null, "
-    "job text not null, rcpt_class text not null, outcome text not null, subject text not null, cause text not null)",
+    "job text not null, rcpt_class text not null, outcome text not null, subject text not null, cause text not null, "
+    "body text not null default '')",
     "alter table email_log enable row level security",     # subjects are private: nothing for Supabase's public API
 ]
 _USER_KINDS = ("scanner_report", "password_changed", "reset_code")    # sent to a website user, not an account holder
@@ -695,26 +697,34 @@ def _store_email_log(row: dict) -> None:
         if os.environ.get("HVF_WEB_TIER") != "1":       # the website runs no DDL (config_store._ensure)
             import schema_once
             schema_once.ensure(db, "trade_email.email_log", _EMAIL_LOG_DDL)
-        db.run("insert into email_log (ref, kind, job, rcpt_class, outcome, subject, cause) "
-               "values (:ref, :kind, :job, :rcpt_class, :outcome, :subject, :cause)", **row)
+        db.run("insert into email_log (ref, kind, job, rcpt_class, outcome, subject, cause, body) "
+               "values (:ref, :kind, :job, :rcpt_class, :outcome, :subject, :cause, :body)", **row)
     finally:
         db.close()
 
 
-def record_email(kind: str, subject: str, recipients, outcome: str, cause: str = "") -> str:
+def _db_cause(e: Exception) -> str:
+    """The cause of a failed email_log write. pg8000 puts Postgres's whole error dict in the exception, and its detail
+    field can quote the row (subject, body): only the code and message go to the public log."""
+    info = e.args[0] if e.args and isinstance(e.args[0], dict) else None
+    return f"{type(e).__name__}: " + (f"{info.get('C')} {info.get('M')}" if info else str(e))
+
+
+def record_email(kind: str, subject: str, recipients, outcome: str, cause: str = "", body: str = "") -> str:
     """One public log line and one private email_log row for an email that was sent or not. outcome: sent, failed,
     capped, duplicate, refused or no-sender. The log line carries NO subject and NO address (the Actions logs are
-    public); its ref finds the row, which has the subject and cause. Never raises: a row that cannot be written is
-    logged with its cause. Returns the ref."""
+    public); its ref finds the row, which has the subject and cause, and for a withheld alert its body (the first
+    8000 characters; notify._email_alert). Never raises: a row that cannot be written is logged with its cause.
+    Returns the ref."""
     ref = secrets.token_hex(4)
     try:
         job = os.environ.get("GITHUB_WORKFLOW") or "website"
         to = _recipient_class(kind, recipients)
         (log.info if outcome == "sent" else log.warning)(f"email {outcome} kind={kind} job={job} to={to} ref={ref}")
         _store_email_log({"ref": ref, "kind": kind, "job": job, "rcpt_class": to, "outcome": outcome,
-                          "subject": str(subject), "cause": str(cause)[:1000]})
+                          "subject": str(subject), "cause": str(cause)[:1000], "body": str(body)[:8000]})
     except Exception as e:
-        log.warning(f"email_log row not written (ref={ref} kind={kind} outcome={outcome}): {type(e).__name__}: {e}")
+        log.warning(f"email_log row not written (ref={ref} kind={kind} outcome={outcome}): {_db_cause(e)}")
     return ref
 
 

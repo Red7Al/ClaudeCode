@@ -440,15 +440,17 @@ def _pause_email(subject: str, text: str, cause: str, once_a_day: bool = False,
     one that does not go is logged with the cause. A send that
     fails (send_simple_email returns False) is an error naming the subject and cause. counted=False (a pause START):
     still once a day, but never withheld by the daily alert limit (P-160)."""
+    import log_mask
+
     def failed():
-        log.error(f"IG login pause email FAILED to send: {subject} -- cause of the pause: {cause} "
+        log.error(f"IG login pause email FAILED to send: {log_mask.hide(subject)} -- cause of the pause: {cause} "
                   "(why the send failed is logged above)")
     try:
         if once_a_day:
             from notify import _email_alert
             if not _email_alert(subject, text, bucket=bucket, on_send_failure=failed, kind="ig_pause",
                                 counted=counted):
-                log.warning(f"IG login pause email not sent: {subject} -- cause of the pause: {cause}")
+                log.warning(f"IG login pause email not sent: {log_mask.hide(subject)} -- cause of the pause: {cause}")
         else:
             from trade_email import send_simple_email
             if not send_simple_email(subject=subject, text=text, kind="ig_pause"):

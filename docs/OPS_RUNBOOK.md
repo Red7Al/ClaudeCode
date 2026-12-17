@@ -534,9 +534,10 @@ is read then written, not locked, so the limit is approximate. Never counted or 
 working-order emails, the live-order data-quality email, IG pause emails sent directly and the allowance pause start,
 account-request, password and scanner report emails.
 
-A withheld alert is in `email_log` (`capped` or `duplicate`) and its body is in the job log, masked. An account holder's
-or channel alert's body is replaced by `<instrument>` in a GitHub Actions log, because the mask cannot recognise every
-instrument name. Cron Watch records a job change, and the reconciler state, only when the email went; otherwise it tries
+A withheld alert is in `email_log` (outcome `capped`, `duplicate`, `refused` or `no-sender`) with its subject and body:
+`select at, kind, outcome, cause, subject, body from email_log where ref = '<ref>';`. A GitHub Actions log shows only
+the reason, kind and ref, never the subject or body; a run outside Actions logs both. If the database cannot be written
+the row, and with it a withheld body, is lost: the log says `email_log row not written`. Cron Watch records a job change, and the reconciler state, only when the email went; otherwise it tries
 again the next hour.
 
 **GitHub runners block outbound SMTP**, so on a runner Resend must work — the fallback cannot rescue it.

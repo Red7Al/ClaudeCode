@@ -18,6 +18,7 @@ class _FakeDB:
 def wired(monkeypatch):
     """The REAL _email_alert over an in-memory app_config; `outcomes` decides what each send returns."""
     w = {"store": {}, "tried": [], "outcomes": [], "db_up": True}
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)   # CI sets it; these tests read subjects in the log
     import config_store
     import trade_email
 

@@ -55,13 +55,13 @@ def mask_line(line: str) -> str:
     return (stamp or "") + text
 
 
-def _in_actions() -> bool:
+def in_actions() -> bool:
     return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
 
 
 def hide(value):
     """An instrument, epic or deal id on its way to a log: "<instrument>" in a GitHub Actions run, else itself."""
-    return "<instrument>" if _in_actions() else value
+    return "<instrument>" if in_actions() else value
 
 
 def hide_in(text, *values) -> str:
@@ -90,5 +90,5 @@ def install() -> None:
 
 
 def install_if_actions() -> None:
-    if _in_actions() and "pytest" not in sys.modules:
+    if in_actions() and "pytest" not in sys.modules:
         install()

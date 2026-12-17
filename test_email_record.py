@@ -16,6 +16,7 @@ import notify
 import run_cron_watch as cw
 import trade_email
 
+_REAL_ALLOWED = trade_email.email_allowed
 _REAL_STORE = getattr(trade_email, "_store_email_log", None)   # before conftest's in-memory one replaces it
 ROOT = pathlib.Path(__file__).parent
 HOLDER = "holder@example.invalid"
@@ -50,7 +51,7 @@ def mail(monkeypatch):
     monkeypatch.setattr(notify, "_send", lambda *a, **k: False)          # Slack
     monkeypatch.setattr(notify, "_ALERTED_NO_DB", set())
     monkeypatch.setenv("RESEND_API_KEY", "re_test")
-    for name in ("YAHOO_USER", "YAHOO_APP_PASSWORD", "GITHUB_WORKFLOW"):
+    for name in ("YAHOO_USER", "YAHOO_APP_PASSWORD", "GITHUB_WORKFLOW", "GITHUB_ACTIONS"):    # CI sets the last two
         monkeypatch.delenv(name, raising=False)
     return w
 
@@ -153,7 +154,7 @@ def test_the_row_goes_into_a_private_table_the_website_never_creates(mail, monke
     (sql, row), = run
     assert sql.startswith("insert into email_log ")
     assert row == {"ref": ref, "kind": "reset_code", "job": "website", "rcpt_class": "user", "outcome": "sent",
-                   "subject": "subj", "cause": ""}
+                   "subject": "subj", "cause": "", "body": ""}
     if web:
         assert ensured == []
     else:
@@ -224,24 +225,88 @@ def test_a_pause_start_is_once_a_day_but_never_capped_or_counted(mail, monkeypat
     assert notify._email_alert("reserved", "b", reserved=True) is True, "7 counted so far, not 8"
 
 
-def test_a_duplicate_and_a_capped_alert_are_recorded_and_their_bodies_logged_masked(mail, email_rows, caplog):
+def test_outside_actions_a_withheld_alert_logs_its_subject_and_body_and_stores_them(mail, email_rows, caplog):
     _fill(mail, 6)
+    body = "Job failed\nZZQX BUY at entry 12.5\n" + "x" * 9000
     with caplog.at_level(logging.INFO):
         assert notify._email_alert("ordinary alert_emails 0", "b", kind="system_alert") is False
-        assert notify._email_alert("new", "Job failed\nZZQX BUY at entry 12.5", kind="system_alert") is False
+        assert notify._email_alert("new one", body, kind="system_alert") is False
     assert [r["outcome"] for r in email_rows[-2:]] == ["duplicate", "capped"]
-    assert "alert body (not sent):\nJob failed\n<instrument> BUY at entry #" in caplog.text
-    assert "ZZQX" not in caplog.text and "12.5" not in caplog.text
+    assert email_rows[-1]["body"] == body[:8000] and email_rows[-1]["subject"] == "new one"
+    assert f": new one (kind=system_alert ref={email_rows[-1]['ref']})\nalert body (not sent):\nJob failed" in caplog.text
+    assert "ZZQX BUY at entry 12.5" in caplog.text
 
 
-def test_an_account_holders_withheld_body_is_not_put_in_the_public_log(mail, caplog, monkeypatch):
+def test_only_a_withheld_alert_stores_a_body(mail, email_rows):
+    assert notify._email_alert("goes", "BODY") is True
+    mail["status"] = 500
+    assert notify._email_alert("fails", "BODY") is False
+    assert [r.get("body") for r in email_rows] == ["", ""]
+
+
+BUCKETS = ("alert_emails", "channel_alert_emails", "cron_watch_emails", "snapshot_emails", "ig_login_fault_emails",
+           "ig_allowance_emails", "ig_deny_emails")
+
+
+@pytest.mark.parametrize("bucket", BUCKETS)
+def test_in_actions_no_outcome_of_any_bucket_logs_a_subject_or_a_body(mail, email_rows, caplog, monkeypatch, bucket):
+    """Security 2026-12-17: the Actions log is public. Every outcome and every outage path of one bucket."""
+    import config_store
+    import db_pool
+    import ig_shim
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    _fill(mail, 6)
-    body = "positions still lists ZZQX (deal DIAAAAAAAAAA1)"
-    with caplog.at_level(logging.INFO):
-        assert notify._email_alert("mismatch", body, recipients=[HOLDER], kind="reconcile_mismatch") is False
-        assert notify._email_alert("Alert: slip", "Instrument: Zzqx plc", bucket="channel_alert_emails") is False
-    assert "ZZQX" not in caplog.text and "Zzqx" not in caplog.text and "alert body (not sent)" in caplog.text
+    subject, body = "SUBJ-ZZQX {}", "BODYLINE Zzqx plc closed, deal DIAAAAAAAAAA1"
+
+    def alert(n, **kw):
+        kw.setdefault("bucket", bucket)
+        return notify._email_alert(subject.format(n), body, recipients=kw.pop("recipients", None), **kw)
+
+    def pause(n):          # ig_shim's own two log lines about an email that did not go
+        ig_shim._pause_email(subject.format(n), body, "HTTP 403", once_a_day=True, bucket=bucket)
+
+    with caplog.at_level(logging.DEBUG):
+        assert alert("sent") is True
+        assert alert("sent") is False                                     # duplicate
+        assert alert("capped", cap=1) is False                            # capped
+        mail["status"] = 500
+        assert alert("failed", recipients=[HOLDER]) is False              # failed, claim released
+        pause("pause-failed")
+        pause("sent")                                                     # pause withheld
+        real_set, writes = config_store.set_value, []
+        monkeypatch.setattr(config_store, "set_value",
+                            lambda *a, **k: writes.append(1) or (len(writes) == 1 and real_set(*a, **k)))
+        assert alert("stuck") is False                                    # claim cannot be released
+        mail["status"] = 200
+        mail["db_up"] = False
+        monkeypatch.setattr(config_store, "set_value", real_set)
+        assert alert("outage") is True                                    # sending anyway
+        assert alert("outage-second") is False                            # one per process
+        monkeypatch.delenv("RESEND_API_KEY")
+        assert alert("no-sender") is False
+        monkeypatch.setenv("RESEND_API_KEY", "re_test")
+        monkeypatch.setattr(trade_email, "email_allowed", _REAL_ALLOWED)
+
+        def refuse(*a, **k):
+            raise db_pool.LiveAccessRefused("email refused: test")
+        monkeypatch.setattr(db_pool, "live_access", refuse)
+        assert alert("refused") is False
+        assert trade_email.send_simple_email(subject.format("direct"), body) is False
+    assert {r["outcome"] for r in email_rows} == {"sent", "duplicate", "capped", "failed", "no-sender", "refused"}
+    for secret in ("SUBJ", "ZZQX", "Zzqx", "BODYLINE", "DIAAAAAAAAAA1", HOLDER):
+        assert secret not in caplog.text, secret
+    withheld = [r for r in email_rows if r["body"]]
+    assert withheld and all(r["body"] == body and r["subject"].startswith("SUBJ") for r in withheld)
+    for r in withheld:
+        assert f"(kind={r['kind']} ref={r['ref']})" in caplog.text
+
+
+def test_a_database_error_that_quotes_the_row_is_not_copied_into_the_log(mail, monkeypatch, caplog):
+    def reject(row):
+        raise ValueError({"C": "23502", "M": "null value in column", "D": f"Failing row contains ({row['body']})"})
+    monkeypatch.setattr(trade_email, "_store_email_log", reject)
+    with caplog.at_level(logging.WARNING):
+        trade_email.record_email("alert", "s", None, "capped", "why", body="BODYLINE")
+    assert "23502 null value in column" in caplog.text and "BODYLINE" not in caplog.text
 
 
 def test_the_order_not_placed_email_is_never_capped_and_a_failed_one_is_said(mail, email_rows, monkeypatch, caplog):
