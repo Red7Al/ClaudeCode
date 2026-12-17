@@ -198,9 +198,11 @@ def _yahoo_answers(monkeypatch, rows):
     import types
     info = {r[0]: {"shortName": r[3], "longName": r[4]} for r in rows}
     monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(
-        Ticker=lambda t: types.SimpleNamespace(info=info[t])))
+        Ticker=lambda t: types.SimpleNamespace(info=info[t]),
+        config=types.SimpleNamespace(debug=types.SimpleNamespace(hide_exceptions=True))))
     monkeypatch.delenv("HVF_WEB_TIER", raising=False)
     monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
+    monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
 
 
 def _sweep(monkeypatch, cached):
