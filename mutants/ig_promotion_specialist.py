@@ -43,9 +43,9 @@ MUTANTS = [
     m("code_form_emailed_again", JOB, "WRONG_LOOKING = {\"failed rule\",", "WRONG_LOOKING = {CODE_FORM, \"failed rule\","),
     m("wrong_email_on", JOB, "WRONG_ALERT_EMAIL = False ", "WRONG_ALERT_EMAIL = True "),
     # --- the ticker's own code -----------------------------------------------------------------------------------------
-    m("body_prefix_is_own_code", IG, "return \"exact\" if mid == body else", "return \"exact\" if mid.startswith(body) else"),
+    m("body_prefix_is_own_code", IG, "answer = \"exact\" if mid == body else", "answer = \"exact\" if mid.startswith(body) else"),
     m("us_anywhere_is_own_code", IG, "\"us\" if mid == body + \"US\" else None", "\"us\" if mid.startswith(body) and mid.endswith(\"US\") else None"),
-    m("short_epic_crashes", IG, "    mid = parts[2] if len(parts) > 2 else \"\"\n    return \"exact\"", "    mid = parts[2]\n    return \"exact\""),
+    m("short_epic_crashes", IG, "    mid = parts[2] if len(parts) > 2 else \"\"\n    answer = \"exact\"", "    mid = parts[2]\n    answer = \"exact\""),
     # --- the email list ------------------------------------------------------------------------------------------------
     *[m(f"not_emailed_{rule.replace(' ', '_').replace(chr(39), '')}", JOB, f"\"{rule}\"" + tail, keep)
       for rule, tail, keep in [("failed rule", ", \"identity verdict\"", "\"identity verdict\""),

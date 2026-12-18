@@ -37,6 +37,6 @@ MUTANTS = [
       "due = self.last_call + 6 - time.monotonic()"),
     m("price_match_wrong_band", "if 0.92 <= mid / c / scale <= 1.08), None)", "if 0.90 <= mid / c / scale <= 1.10), None)"),
     m("web_tier_equal_names_ok", "(os.environ.get(\"HVF_WEB_TIER\") == \"1\" and ig == yahoo)", "False"),
-    m("verdict_ok_without_name", "    if not name_confirmed(ticker, epic, ig_name, yahoo_name):\n        return \"NAME_REVIEW\"\n",
+    m("verdict_ok_without_name", "    if not name_confirmed(ticker, epic, ig_name, yahoo_name, proof=evidence):\n        return \"NAME_REVIEW\"\n",
       ""),
 ]

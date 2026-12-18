@@ -78,8 +78,8 @@ MUTANTS = [
     {"id": "verdict_placeholder_kept", "file": IG,
      "find": "    if is_placeholder_name(yahoo_name, ticker):\n        yahoo_name = \"\"\n", "replace": ""},
     {"id": "verdict_loose_match_is_ok", "file": IG,
-     "find": "and instrument_names_match(ticker, ig_name, yahoo_name, strict=True)\n\n\ndef _names_unusable",
-     "replace": "and instrument_names_match(ticker, ig_name, yahoo_name)\n\n\ndef _names_unusable"},
+     "find": "    if not proof:\n        return instrument_names_match(ticker, ig_name, yahoo_name, strict=True)\n",
+     "replace": "    if not proof:\n        return instrument_names_match(ticker, ig_name, yahoo_name)\n"},
     # --- the sweep ---------------------------------------------------------------------------------------------------
     {"id": "sweep_ignores_removed_holds", "file": DQA,
      "find": "\"union all select ticker, epic, description, true from epic_lookup_removed \"\n"
