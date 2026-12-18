@@ -4691,3 +4691,16 @@ def test_a_thread_with_parts_fills_the_box_and_the_card():
 def test_a_late_thread_failure_for_the_previous_instrument_never_reaches_this_panel():
     out = _run_thread('SEL = "OTHER"; throw new TypeError("Failed to fetch");')
     assert out["box"] == "" and out["card"] == "" and out["logged"] == [], out
+
+
+def test_specialist_p180_a_new_chart_load_clears_the_previous_thread_error():
+    """Mutant found by the test-specialist: dropping `CARD_ERR=null` from loadPriceChart survived, so the error of one
+    instrument's failed thread would show on the next instrument's card."""
+    chart = _extract("priceChartSvg")
+    source = "\n".join([_real_esc(), chart, _extract("renderPostCard"), _extract("loadPriceChart")])
+    preamble = _PANEL_PREAMBLE + '\nglobal.fetch = async () => { threadFirst("Lead ABC"); return ok(BARS); };'
+    out = run_js_async(preamble, source,
+                       "(CARD_ERR='stale failure from the previous instrument',"
+                       " loadPriceChart('ABC',365)).then(()=>({card:els.xcard.html}))")
+    assert "stale failure" not in out["card"] and "could not be loaded" not in out["card"], out
+    assert "Lead ABC" in out["card"], out
