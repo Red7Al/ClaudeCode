@@ -56,7 +56,7 @@ def _placed(monkeypatch, caplog, executed):
     monkeypatch.setattr(ig_shim, "place_working_order", fake_place)
     import notify
     import trade_email
-    monkeypatch.setattr(notify, "working_order_placed", lambda *a, **kw: sent.update(signal=a[8]))
+    monkeypatch.setattr(notify, "working_order_placed", lambda *a, **kw: sent.update(signal=a[9]))
     monkeypatch.setattr(trade_email, "send_trade_email", lambda *a, **kw: None)
     with caplog.at_level(logging.DEBUG):
         assert ig_shim.place_hvf_order_from_sig(_base_sig(), PROFILE, "WEB_BRIDGE", 1.0)
@@ -184,7 +184,7 @@ def test_the_get_epic_name_retry_line_names_neither_ticker_nor_company(monkeypat
     lines = [r.getMessage() for r in caplog.records if "retrying IG search by name" in r.getMessage()]
     assert len(lines) == 1, lines
     for leaked in ("FOUR", "Shift4"):
-        assert leaked not in lines[0], lines[0]
+        assert leaked.lower() not in lines[0].lower(), lines[0]
 
 
 def test_a_hand_run_keeps_the_name_retry_detail(monkeypatch, wired, caplog):
