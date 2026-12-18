@@ -170,6 +170,27 @@ def _note_source(sources: Optional[dict], found: set, label: str) -> None:
             sources.setdefault(t, []).append(label)
 
 
+def _flag_unnamed(what: str, items: list, epic_of, name_of, epic2tk: dict) -> None:
+    """IG listed `items` (positions or working orders) and epic_lookup named some of them. One it cannot name is held
+    by the account but its instrument is not skipped, so the duplicate guard cannot see it (P-175 item C). The pass
+    goes on: the log carries counts only (public Actions log, P-78); the epics and IG's instrument names go in the
+    email detail, under the existing daily alert cap."""
+    unnamed = [x for x in items if not (epic_of(x) and str(epic_of(x)) in epic2tk)]
+    if not unnamed:
+        return
+    log.warning(f"bridge: IG listed {len(items)} {what}(s), {len(items) - len(unnamed)} named through epic_lookup; "
+                f"{len(unnamed)} not named (details emailed)")
+    try:
+        from notify import alert_system_error
+        alert_system_error("WEB_BRIDGE", "Duplicate guard",
+                           f"{len(unnamed)} of {len(items)} IG {what}(s) not named through epic_lookup",
+                           f"IG holds these {what}(s) that epic_lookup cannot name, so the bridge cannot skip their "
+                           "instrument:\n" + "\n".join(f"epic={epic_of(x)!r} name={name_of(x)!r}" for x in unnamed),
+                           reserved=True)
+    except Exception as e:
+        log.warning(f"bridge: unnamed-{what} email failed ({type(e).__name__}: {e})")
+
+
 def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
     """Tickers we must not place another order on: a live working order, OR an open position.
 
@@ -216,6 +237,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
             rows = db.run("select distinct ticker from working_orders "
                           "where status in ('PENDING','WATCHING') and user_id = any(:ids)",
                           ids=account_scope.row_identities(owner))
+            if rows is None:   # P-175 (D): no result set is not "no rows"
+                raise IdentityUnresolved("working_orders read returned no result set; refusing to place this pass")
             from_table = {r[0] for r in (rows or [])}
             _note_source(sources, from_table, "working_orders row (PENDING/WATCHING)")
             skip |= from_table
@@ -236,6 +259,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
         wos = ig_shim.get_working_orders() or []
         w_epic2tk = ig_shim.tickers_for_epics(((w.get("workingOrderData") or {}).get("epic") for w in wos),
                                               every=True)
+        _flag_unnamed("working order", wos, lambda w: (w.get("workingOrderData") or {}).get("epic"),
+                      lambda w: (w.get("marketData") or {}).get("instrumentName"), w_epic2tk)
         at_ig = set().union(*w_epic2tk.values())
         if at_ig:
             log.info(f"bridge: skipping {len(at_ig)} instrument(s) IG already holds a working order for")
@@ -249,6 +274,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
         import ig_shim
         raw = ig_shim.get_open_positions() or []
         epic2tk = ig_shim.tickers_for_epics(((p.get("market") or {}).get("epic") for p in raw), every=True)
+        _flag_unnamed("open position", raw, lambda p: (p.get("market") or {}).get("epic"),
+                      lambda p: (p.get("market") or {}).get("instrumentName"), epic2tk)
         held = set().union(*epic2tk.values())
         if held:
             log.info(f"bridge: skipping {len(held)} instrument(s) already held as open positions")

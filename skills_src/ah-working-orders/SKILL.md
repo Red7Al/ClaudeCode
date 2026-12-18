@@ -41,7 +41,9 @@ Key behaviours (all in `ig_shim.py`):
 - `update_working_order` — a **re-signal at new levels AMENDS** the existing order, never
   duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe).
 - `delete_working_order` — cancels (e.g. on a direction change).
-- `get_working_orders` — `GET /workingorders` (v2) — what IG currently holds.
+- `get_working_orders` — `GET /workingorders` (v2) — what IG currently holds. Only a 200 with a `workingOrders` list
+  counts (an empty list is "none"); an HTTP 404 or a 200 without the list raises `ig_shim.IGReadUnproven`, never
+  "no orders" (P-175, 2026-12-18). `get_open_positions` (`GET /positions`, key `positions`) is read the same way.
 - `reconcile_working_orders` — detects fills, inserts the `positions` row, advances status.
 - `_log_working_order_to_db` / `_set_working_order_status` — persist lifecycle to Supabase.
 

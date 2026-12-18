@@ -27,6 +27,19 @@ def test_asks_only_for_the_epics_in_hand(monkeypatch):
                          {"e": ["EPIC1", "EPIC2"]})]
 
 
+def test_epics_not_in_epic_lookup_are_counted_in_one_counts_only_warning(monkeypatch, caplog):
+    """P-175 item C: an epic asked for and not answered was dropped without a word."""
+    monkeypatch.setattr("db_pool.get_db", lambda: _DB([("VOD.L", "EPIC1")]))
+    with caplog.at_level("WARNING"):
+        assert ig_shim.tickers_for_epics(["EPIC1", "EPIC9", "EPIC8"]) == {"EPIC1": "VOD.L"}
+    assert [r.getMessage() for r in caplog.records if "epic_lookup:" in r.getMessage()] == [
+        "epic_lookup: 2 of 3 epic(s) asked for are not in epic_lookup"]
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        ig_shim.tickers_for_epics(["EPIC1"], every=True)
+    assert "not in epic_lookup" not in caplog.text
+
+
 def test_a_shared_epic_keeps_the_last_row_as_the_whole_table_read_did(monkeypatch):
     """Rows come back in ctid (table) order; the whole-table read's dict kept the last one for a shared epic."""
     monkeypatch.setattr("db_pool.get_db", lambda: _DB([("FIRST", "SHARED"), ("LAST", "SHARED")]))

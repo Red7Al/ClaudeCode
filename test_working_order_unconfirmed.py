@@ -16,6 +16,8 @@ class _Sess:
     def get(self, path, version=None):
         if path.startswith("/confirms"):
             raise self.confirm_exc
+        if path == "/positions":     # IG's answer for a flat account (a 200 with no list is no longer "none", P-175)
+            return {"positions": []}
         return {"snapshot": {"bid": 99.0, "offer": 99.1, "decimalPlacesFactor": 2},
                 "instrument": {"currencies": [{"code": "GBP"}]}}
 

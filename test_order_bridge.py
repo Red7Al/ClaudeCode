@@ -75,16 +75,24 @@ def test_unreadable_ig_open_positions_refuse_the_pass_naming_the_cause(monkeypat
     assert "refusing to place" in str(ei.value)
 
 
-def test_a_position_whose_epic_is_unknown_is_not_silently_dropped_from_the_db_half(monkeypatch):
-    """An epic missing from epic_lookup cannot be resolved to a ticker, so it cannot be skipped -- but it
-    must not take the working-order half down with it."""
+def test_a_position_whose_epic_is_unknown_is_not_silently_dropped_from_the_db_half(monkeypatch, caplog):
+    """An epic missing from epic_lookup cannot be resolved to a ticker, so it cannot be skipped -- it must not take the
+    working-order half down with it, and (P-175 item C) it is no longer silent: one email, counts only in the log."""
+    import logging
     from hvf_web import order_bridge
     import ig_shim
 
     _stub_db(monkeypatch, [("PENDING.L",)], [])
     monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [{"market": {"epic": "XX.D.NOPE.IP"}}])
+    alerts = []
+    monkeypatch.setattr("notify.alert_system_error", lambda *a, **k: alerts.append(a))
 
-    assert order_bridge._already_working() == {"PENDING.L"}
+    with caplog.at_level(logging.INFO):
+        assert order_bridge._already_working() == {"PENDING.L"}
+    assert len(alerts) == 1 and "1 of 1" in alerts[0][2] and "not named" in alerts[0][2]
+    assert "XX.D.NOPE.IP" in alerts[0][3]
+    assert "IG listed 1 open position(s), 0 named through epic_lookup; 1 not named (details emailed)" in caplog.text
+    assert "XX.D.NOPE.IP" not in caplog.text
 
 
 # ---- 2026-11-14: the bridge asks IG itself for working orders before placing (an order IG holds that our table never recorded) ----

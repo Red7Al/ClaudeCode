@@ -31,8 +31,8 @@ MUTANTS = [
       '(p.get("market") or {}).get("epic") for p in raw), every=True)',
       '(p.get("market") or {}).get("epic") for p in raw), every=False)'),
     m("positions_read_swallows_every_http_error", "ig_shim.py",
-      "            return []   # No open positions — normal condition\n        raise",
-      "            return []   # No open positions — normal condition\n        return []"),
+      "resp is None or resp.status_code != 404:\n            raise\n",
+      "resp is None or resp.status_code != 404:\n            return []\n"),
     m("positions_lookup_swallows_db_error", "ig_shim.py",
       '        rows = db.run("select ticker, epic from epic_lookup where epic = any(:e) order by ctid", e=epics) or []\n    finally:',
       '        rows = db.run("select ticker, epic from epic_lookup where epic = any(:e) order by ctid", e=epics) or []\n'

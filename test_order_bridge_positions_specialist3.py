@@ -8,7 +8,7 @@ Fail CLOSED today (each must abort, place nothing, exit 1, name the cause):
   - the working_orders read fails part-way through its rows (one row read, then the connection drops);
   - the working_orders read succeeds but closing the connection fails;
   - the working_orders read raises and the pass never reaches IG (no read, no login).
-Fail OPEN today -- test-specialist FINDINGS, strict xfail so the day the code is fixed the marker must come off:
+Fail CLOSED since P-175 (2026-12-18; were strict-xfail findings, fixed by ig_shim.IGReadUnproven):
   - IG answers 404 to GET /positions (or /workingorders): read as "no positions" (no working orders), MET is placed;
   - IG answers 200 with a body that has no "positions" ("workingOrders") key: read as empty, MET is placed."""
 import logging
@@ -90,21 +90,23 @@ def _not_found(url):
     return s2._response(url, 404, b'{"errorCode": "error.service.not-found"}')
 
 
-@pytest.mark.xfail(strict=True, reason="test-specialist finding 2026-12-18: ig_shim.get_open_positions reads a 404 or a "
-                                       "body with no 'positions' key as a flat account, so the bridge places on it")
-@pytest.mark.parametrize("answer", [_not_found, _missing_key], ids=["404", "no_positions_key"])
-def test_an_open_positions_answer_that_is_not_a_positions_list_refuses_the_pass(monkeypatch, caplog, answer):
+@pytest.mark.parametrize("answer, cause", [
+    (_not_found, "IGReadUnproven: GET /positions answered HTTP 404"),
+    (_missing_key, "IGReadUnproven: GET /positions answered 200 without a 'positions' list")],
+    ids=["404", "no_positions_key"])
+def test_an_open_positions_answer_that_is_not_a_positions_list_refuses_the_pass(monkeypatch, caplog, answer, cause):
     rc, placed, asked = _run(monkeypatch, caplog, _RowsDb([]), positions=answer)
     assert asked == ["workingorders", "positions"]
     assert placed == [] and rc == 1, "IG did not say the account is flat; 'not held' is not proven"
+    assert f"IG open positions could not be read ({cause}" in caplog.text
 
 
-@pytest.mark.xfail(strict=True, reason="test-specialist finding 2026-12-18: ig_shim.get_working_orders reads a 404 or a "
-                                       "body with no 'workingOrders' key as no working orders, so the bridge places")
-@pytest.mark.parametrize("status,body", [(404, b'{"errorCode": "error.service.not-found"}'),
-                                         (200, b'{"errorCode": "error.public-api.failure"}')],
-                         ids=["404", "no_workingOrders_key"])
-def test_a_working_orders_answer_that_is_not_an_order_list_refuses_the_pass(monkeypatch, caplog, status, body):
+@pytest.mark.parametrize("status,body,cause", [
+    (404, b'{"errorCode": "error.service.not-found"}', "IGReadUnproven: GET /workingorders answered HTTP 404"),
+    (200, b'{"errorCode": "error.public-api.failure"}',
+     "IGReadUnproven: GET /workingorders answered 200 without a 'workingOrders' list")],
+    ids=["404", "no_workingOrders_key"])
+def test_a_working_orders_answer_that_is_not_an_order_list_refuses_the_pass(monkeypatch, caplog, status, body, cause):
     placed, asked = s2._bridge(monkeypatch, _flat)
     s2._logged_in(monkeypatch)
     import ig_shim
@@ -115,6 +117,8 @@ def test_a_working_orders_answer_that_is_not_an_order_list_refuses_the_pass(monk
             return s2._response(url, status, body)
         return _flat(url)
     monkeypatch.setattr(ig_shim.requests, "get", get)
-    rc = order_bridge.main()
-    assert asked == ["workingorders", "positions"]
+    with caplog.at_level(logging.ERROR):
+        rc = order_bridge.main()
+    assert asked == ["workingorders"], "the pass aborts at the working-orders read, before /positions"
     assert placed == [] and rc == 1, "IG did not say it holds no working order; 'not there' is not proven"
+    assert f"IG working orders could not be read ({cause}" in caplog.text

@@ -23,6 +23,9 @@
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
+# P-175   2026-12-18              get_open_positions / get_working_orders return a list only when IG answered 200 with a list
+#                                 at the key; a 404 or a 200 without it raises IGReadUnproven (was: read as "none").
+#                                 tickers_for_epics logs a counts-only warning for epics not in epic_lookup.
 # P-127   2026-12-14              (owner 2026-12-14) IG's block page refuses one runner, not every job: see "Login pause".
 # 1.23.0  2026-07-03  Alex Hind   (user 2026-07-03, #11) Per-user live routing for the LOCAL web server: acting_session
 #                                 (login) context manager swaps the module-global `session` to that login's own session
@@ -356,6 +359,14 @@ class IGLoginBlocked(requests.HTTPError):
         message = (f"IG logins paused since {block.get('since')} ({block.get('reason')}); "
                    f"next test login after {_probe_due(block)}")
         super().__init__(message, response=_PausedResponse(block, message))
+
+
+class IGReadUnproven(requests.HTTPError):
+    """IG answered a list read (GET /positions, GET /workingorders) with something that does not prove the list is
+    empty: HTTP 404, or a 200 whose body has no list at the expected key. IG answers a flat account with 200 and an
+    empty list, so "none" is not proven and no caller may treat it as none (P-175: a duplicate-order guard that read
+    this as "nothing held" could place a second order). An HTTPError, so handlers of IG errors still apply; .response
+    is IG's own response (status and errorCode readable)."""
 
 
 class IGRunnerDenied(IGLoginBlocked):
@@ -2101,6 +2112,9 @@ def tickers_for_epics(epics, every: bool = False) -> dict:
         rows = db.run("select ticker, epic from epic_lookup where epic = any(:e) order by ctid", e=epics) or []
     finally:
         db.close()
+    missing = len(epics) - len({str(e) for _, e in rows if e})
+    if missing:
+        log.warning(f"epic_lookup: {missing} of {len(epics)} epic(s) asked for are not in epic_lookup")
     if not every:
         return {str(e): t for t, e in rows if e}
     held_by = {}
@@ -2638,6 +2652,31 @@ def _lost_insert(ticker: str, epic: str):
 # Open Positions
 # ======================================================================================================================
 
+def _ig_list(path: str, version: str, key: str) -> list:
+    """The list IG holds at `key` of GET `path`, only when IG answered HTTP 200 with a JSON dict holding a list there
+    (an empty list is a flat account / no orders). Anything else is not proof of "none" and raises IGReadUnproven:
+    HTTP 404, and a 200 whose body is not a dict, lacks the key or holds a non-list (P-175). Other 4xx/5xx and
+    IGLoginBlocked propagate unchanged from IGSession.get. The message names the path, status and key names only."""
+    try:
+        data = session.get(path, version=version)
+    except requests.HTTPError as e:
+        resp = e.response
+        if isinstance(e, IGLoginBlocked) or resp is None or resp.status_code != 404:
+            raise
+        try:
+            body = resp.json()
+        except ValueError:      # IG's own refusal text was not JSON: there is no errorCode to name
+            body = None
+        code = body.get("errorCode") if isinstance(body, dict) else None
+        raise IGReadUnproven(f'GET {path} answered HTTP 404 (errorCode={code}); IG answers a flat account with 200 '
+                             f'and an empty list, so "none" is not proven', response=resp) from e
+    found = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        keys = sorted(str(k) for k in data) if isinstance(data, dict) else f"not a JSON object: {type(data).__name__}"
+        raise IGReadUnproven(f"GET {path} answered 200 without a '{key}' list (keys: {keys})")
+    return found
+
+
 def get_open_positions() -> list:
     """
     Return all currently open positions for the account.
@@ -2646,15 +2685,10 @@ def get_open_positions() -> list:
     but you NEVER return them"): this previously called GET /positions/otc, which is only valid for POST
     (create) / DELETE (close). A GET on it returns 404, and the 404 was being swallowed as "no positions",
     so every real open position was invisible on the IG Account page. GET /positions returns 200 with an
-    empty list for a flat account, so the 404 branch below is just defensive now.
+    empty list for a flat account, so only that answer means "none": a 404, or a 200 without a 'positions'
+    list, raises IGReadUnproven (P-175, 2026-12-18) instead of returning [].
     """
-    try:
-        data = session.get("/positions", version="2")
-        return data.get("positions", [])
-    except requests.HTTPError as e:
-        if e.response.status_code == 404:
-            return []   # No open positions — normal condition
-        raise
+    return _ig_list("/positions", "2", "positions")
 
 
 def get_position_by_deal(deal_id: str) -> Optional[dict]:
@@ -3574,14 +3608,9 @@ def detect_ig_scale(current: float, level: float) -> float:
 
 
 def get_working_orders() -> list:
-    """Return all working orders on the account (GET /workingorders v2)."""
-    try:
-        data = session.get("/workingorders", version="2")
-        return data.get("workingOrders", [])
-    except requests.HTTPError as e:
-        if e.response.status_code == 404:
-            return []   # no working orders — normal condition
-        raise
+    """Return all working orders on the account (GET /workingorders v2). Only a 200 with a 'workingOrders' list
+    counts; a 404 or a body without the list raises IGReadUnproven, never "no orders" (P-175)."""
+    return _ig_list("/workingorders", "2", "workingOrders")
 
 
 def _same_size(ig_size, size) -> bool:
