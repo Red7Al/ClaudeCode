@@ -88,7 +88,8 @@ def test_a_blocked_order_keeps_its_reason_on_the_order_page(wired, monkeypatch, 
     monkeypatch.setattr(ig_shim, "place_hvf_order_from_sig", _REAL_PLACE)
     with caplog.at_level(logging.INFO):
         r = _post({"entry": 280.5, "stop": 266.1, "target": 360.2})
-    assert r.get_json()["error"] == reason, r.get_json()
+    # By design (P-178 evidence follow-up): the page shows the reason AND the values it was tested against.
+    assert r.get_json()["error"].startswith(reason + " [rvol=1.8/1.7 "), r.get_json()
     assert wired == []
     text = _text(caplog, "ig_shim")
     assert "blocked by personal trading limits" in text

@@ -803,8 +803,13 @@ def main():
         else:
             log.error(f"Slack post failed: {resp.status_code} {resp.text}")
     else:
-        # Fallback — print to stdout (visible in GitHub Actions logs)
-        print(report)
+        # Fallback — print to stdout. In a GitHub Actions run the log is public and the report carries the owner's
+        # trades (P-178), so it is not printed there: say why, once.
+        from log_mask import in_actions
+        if in_actions():
+            log.warning("Daily report not printed: no Slack webhook is set and this Actions log is public.")
+        else:
+            print(report)
 
     try:   # record this run in the web app's Batch Activity (user 2026-08-11, P-12)
         from web_store import append_batch

@@ -1221,6 +1221,9 @@ LAST_EPIC_TERMS = _PerThread()
 LAST_EPIC_SEEN = _PerThread()
 # ticker -> the reason place_hvf_order_from_sig refused this thread's order on size; order_skip_reason() reads it.
 LAST_ORDER_SKIP = _PerThread()
+# P-178: longest limit evidence ("rvol=1.2/1.0 vs=...") appended to a placed order's working_orders.signal_summary.
+# A normal evidence string is under 200 chars (test_public_log_p178_evidence); 400 leaves room for long float reprs.
+ORDER_EVIDENCE_MAX_CHARS = 400
 # epic -> IG's minimum deal size, from this thread's last calculate_position_size for it ("Create an order"
 # checks a typed volume against it before anything is sent to IG).
 LAST_MIN_SIZE = _PerThread()
@@ -2537,8 +2540,9 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                 already = [normalized] if store else sent
                 if name_term and name_term.lower() not in [t.lower() for t in already]:
                     try:
-                        log.info(f"get_epic {ticker}: no ticker-name match — retrying IG search by name "
-                                 f"'{name_term}'")
+                        from log_mask import hide, hide_in
+                        log.info(f"get_epic {hide(ticker)}: no ticker-name match — retrying IG search by name "
+                                 f"'{hide_in(name_term, name_term)}'")
                         sent.append(name_term)
                         name_markets = session.get("/markets", params={"searchTerm": name_term},
                                                    version="1").get("markets", [])
@@ -4878,7 +4882,10 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     except Exception:
         _minq = WO_MIN_QUALITY
     if not isinstance(_q, (int, float)) or _q <= _minq:
-        log.info(f"{ticker}: HVF quality {_q} not > {_minq} — no working order (below quality floor).")
+        from log_mask import hide, in_actions
+        _why = f"{ticker}: HVF quality {_q} not > {_minq} — no working order (below quality floor)."
+        LAST_ORDER_SKIP[ticker] = _why
+        log.info(f"{hide(ticker)}: below the quality floor — no working order" if in_actions() else _why)
         return None
 
     # Personal trading-limit floors (user 2026-08-11): until today this automated path only enforced the
@@ -4933,10 +4940,12 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         # If a money path ends up on the bare code baseline, say so at ERROR. That is what happened
         # silently until 2026-09-04, and "it must have passed the filters" is not evidence.
         if _lim == trading_limits.limit_defaults():
-            from log_mask import hide
-            log.error("%s: no personal trading limits found for login %r (engine profile %r) -- "
+            from log_mask import hide, in_actions
+            # P-178: the login and profile names are personal; an Actions log is public. The cause is the same line.
+            log.error("%s: no personal trading limits found for login %s (engine profile %s) -- "
                       "gating on CODE DEFAULTS, not the account's saved criteria",
-                      hide(ticker), _login, (profile or {}).get("name"))
+                      hide(ticker), "<login>" if in_actions() else repr(_login),
+                      "<profile>" if in_actions() else repr((profile or {}).get("name")))
         _evidence = (f"rvol={sig.get('rvol')}/{_lim.get('min_rvol')} "
                      f"vs={sig.get('volume_score')}/{_lim.get('min_volume_score')} "
                      f"rr={sig.get('hvf_risk_reward')}/{_lim.get('min_risk_reward')} "
@@ -4945,12 +4954,15 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                      f"above_vwap={_above_vwap}/req={bool(_lim.get('require_above_vwap'))} "
                      f"atr={_atr_expanding}/req={bool(_lim.get('require_atr_expanding'))}")
         # PUBLIC LOG (P-178): in a GitHub Actions run the repository's logs are public, so the line names no
-        # instrument and no limit or signal value; a hand run keeps the full evidence. The blocked reason (with its
-        # values) is kept privately in LAST_ORDER_SKIP: the order page, and the bridge's unaccounted-trigger email.
+        # instrument and no limit or signal value; a hand run keeps the full evidence. The refusal, WITH the values it
+        # was tested against ("reason [evidence]"), is kept privately in LAST_ORDER_SKIP: the order page (WEB_MANUAL
+        # only) and the bridge's unaccounted-trigger email read it. The bridge email is the only place the values of
+        # a refused bridge order survive an Actions run, so they are stored there, not left only in the log.
         from log_mask import hide, in_actions
         if _reason:
-            LAST_ORDER_SKIP[ticker] = _reason
-            _detail = (": a personal limit refused it; the values are on the order page and in the alert email"
+            LAST_ORDER_SKIP[ticker] = f"{_reason} [{_evidence}]"
+            _detail = (": a personal limit refused it; the values are in the unordered-trigger email (bridge) or on the "
+                       "order page (manual order), not in this log"
                        if in_actions() else f" — {_reason}. [{_evidence}]")
             log.info(f"{hide(ticker)}: blocked by personal trading limits{_detail}")
             return None
@@ -4969,9 +4981,12 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     # the decision point — no missed-trade alert (the daily SNDK/AMD-class noise this
     # flag exists to remove); the HVF report still shows the funnel, labelled.
     if sig.get("hvf_tight_stop_intraday"):
-        log.info(f"{ticker}: HVF stop too tight for IG intraday "
-                 f"({sig.get('hvf_stop_pct')}% of price < {TIGHT_STOP_MIN_PCT}%) — no working order "
-                 f"(structurally untradeable; shown in report).")
+        from log_mask import hide, in_actions
+        _why = (f"{ticker}: HVF stop too tight for IG intraday "
+                f"({sig.get('hvf_stop_pct')}% of price < {TIGHT_STOP_MIN_PCT}%) — no working order "
+                f"(structurally untradeable; shown in report).")
+        LAST_ORDER_SKIP[ticker] = _why
+        log.info(f"{hide(ticker)}: stop too tight for IG intraday — no working order" if in_actions() else _why)
         return None
 
     # The pending order is directional — the funnel type must agree with the
@@ -4979,8 +4994,12 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     hvf_type = sig.get("hvf_type")
     if (hvf_type == "BULLISH" and direction != "BUY") or \
        (hvf_type == "BEARISH" and direction != "SELL"):
-        log.info(f"{ticker}: HVF {hvf_type} conflicts with consensus {direction} — "
-                 f"falling back to market-order path")
+        from log_mask import hide, in_actions
+        _why = (f"{ticker}: HVF {hvf_type} conflicts with consensus {direction} — "
+                f"falling back to market-order path")
+        LAST_ORDER_SKIP[ticker] = _why
+        log.info(f"{hide(ticker)}: funnel direction conflicts with the consensus — falling back to market-order path"
+                 if in_actions() else _why)
         return None
 
     sized = size_working_order(ticker, direction, entry, stop, target, profile, stress_mult)
@@ -5033,11 +5052,17 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                   f"R:R {sig.get('hvf_risk_reward','—')} quality {sig.get('hvf_quality','—')} | "
                   f"P:{sig.get('primary_count',0)} C:{sig.get('confirmation_count',0)} "
                   f"[{session_name}]")
+    # P-178: a PLACED order's pass evidence (the values and floors it passed on) goes into working_orders.signal_summary
+    # (unbounded text; reconcile_fills copies it on to positions/trade_log) so "why was this ordered" is answerable
+    # from the database, as the 2026-09-04 comment above requires, while the Actions log carries none of it.
+    # signal_str, WITHOUT the evidence, is what notify.working_order_placed posts (an alerts-channel message that is
+    # emailed to the global list): a personal limit never goes to that list. Capped so a bad value cannot bloat the row.
+    signal_db = f"{signal_str} | limits {_evidence[:ORDER_EVIDENCE_MAX_CHARS]}"
 
     result = place_working_order(
         user_id=profile["user_id"], ticker=ticker, direction=direction, size=size,
         entry_level=entry, stop_level=stop, limit_level=target,
-        session_name=session_name, signal_summary=signal_str,
+        session_name=session_name, signal_summary=signal_db,
         recipients=_profile_recipients(profile),
         paper_trade=profile.get("paper_trade", False), hvf_type=hvf_type,
         # Per-user IG working-order lifespan (user 2026-08-01): the web place path carries the acting

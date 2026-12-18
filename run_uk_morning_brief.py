@@ -58,6 +58,10 @@ def get_db():
 
 def post_slack(blocks: list):
     if not SLACK_URL:
+        from log_mask import in_actions
+        if in_actions():   # P-178: an Actions log is public; the brief names instruments and signals
+            log.warning("SLACK_SIGNALS not set — UK morning brief not printed: this Actions log is public")
+            return
         log.warning("SLACK_SIGNALS not set — printing to stdout instead")
         for b in blocks:
             if b.get("type") == "section":

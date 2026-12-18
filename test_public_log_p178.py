@@ -63,7 +63,8 @@ def test_a_blocked_personal_limits_line_names_no_instrument_and_no_value(monkeyp
 def test_the_blocked_reason_is_kept_privately_for_the_page_and_the_alert_email(monkeypatch, caplog):
     reason = "AAPL: RVOL 2.0 is below the personal floor of 9.0"
     _gate(monkeypatch, caplog, reason)
-    assert ig_shim.order_skip_reason("AAPL") == reason
+    kept = ig_shim.order_skip_reason("AAPL")
+    assert kept.startswith(reason + " [rvol=2.0/1.8 "), kept       # the reason, then the values it was tested against (P-178)
 
 
 def test_a_hand_run_keeps_the_full_evidence(monkeypatch, caplog):

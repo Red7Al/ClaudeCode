@@ -430,6 +430,8 @@ def run_bridge() -> dict:
         }
         summary["attempted"] += 1
         try:
+            from ig_shim import order_skip_reason
+            order_skip_reason(tk)   # forget an earlier trigger's refusal on this thread (mirrors server.py's place route)
             # A report trigger goes to IG now, as "Create an order" places it from the same row: a far one
             # deferred as WATCHING would never be promoted (reconcile_fills.py header) and would block the
             # ticker from every later pass.
@@ -439,7 +441,6 @@ def run_bridge() -> dict:
                 summary["placed"] += 1
                 log.info(f"bridge: {hide(tk)} -> working order ({wo.get('status', 'ok')})")
             elif r.get("_sig"):
-                from ig_shim import order_skip_reason
                 unordered[tk] = order_skip_reason(tk) or "no order placed"
         except Exception as e:
             log.warning(f"bridge: {hide(tk)} failed: {hide_in(e, tk)}")
