@@ -2609,10 +2609,11 @@ def _lost_insert(ticker: str, epic: str):
     """Step 3's insert wrote nothing: read the row that won and decide. Its epic equal to this search's is used; a
     different one is refused and kept, with an alert; no usable row, or an unreadable one, is refused naming why. The
     unconfirmed epic is never returned without the row confirming it."""
+    from log_mask import hide, hide_in      # a public Actions log: the refusal text is unchanged, only the log line is masked
     try:
         rows, hold = _epic_row(ticker)
     except Exception as exc:
-        log.error(f"get_epic {ticker}: the insert wrote nothing and epic_lookup could not be read back "
+        log.error(f"get_epic {hide(ticker)}: the insert wrote nothing and epic_lookup could not be read back "
                   f"({type(exc).__name__})")
         return _no_epic(ticker, f"the insert wrote nothing and epic_lookup could not be read back to confirm the search "
                                 f"result {epic} ({type(exc).__name__}), so it was not used")
@@ -2621,14 +2622,14 @@ def _lost_insert(ticker: str, epic: str):
     if not rows:
         why = (f"the insert of the search result {epic} wrote nothing and no epic_lookup row with an epic was found, "
                "so it was not used")
-        log.error(f"get_epic {ticker}: {why}")
+        log.error(f"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}")
         return _no_epic(ticker, why)
     if rows[0][0] == epic:
-        log.info(f"get_epic {ticker}: another process cached the same epic {epic} during this search; using it")
+        log.info(f"get_epic {hide(ticker)}: another process cached the same epic {hide(epic)} during this search; using it")
         return epic
     why = (f"{_IDENTITY}epic_lookup holds {rows[0][0]} for this ticker but this search proved {epic}; two answers for "
            "one ticker are not ordered on")
-    log.error(f"get_epic {ticker}: {why}")
+    log.error(f"get_epic {hide(ticker)}: {hide_in(why, ticker, epic, rows[0][0])}")
     _epic_alert(ticker, f"two IG epics for {ticker}", why)
     return _no_epic(ticker, why)
 

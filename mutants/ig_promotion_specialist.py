@@ -12,8 +12,10 @@ MUTANTS = [
     # --- get_epic Step 3: the live order path --------------------------------------------------------------------------
     m("lost_insert_still_ordered", IG, "    if not cache_epic(ticker, epic, description, market_type):\n",
       "    if not cache_epic(ticker, epic, description, market_type) and False:\n"),
-    m("lost_insert_reason_dropped", IG, "        log.error(f\"get_epic {ticker}: {why}\")\n        return _no_epic(ticker, why)\n",
-      "        log.error(f\"get_epic {ticker}: {why}\")\n        return None\n"),
+    m("lost_insert_reason_dropped", IG, "        log.error(f\"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}\")\n        return _no_epic(ticker, why)\n",
+      "        log.error(f\"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}\")\n        return None\n"),
+    m("lost_insert_log_unmasked", IG, "log.error(f\"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}\")\n        return _no_epic",
+      "log.error(f\"get_epic {ticker}: {why}\")\n        return _no_epic"),
     m("lost_insert_reason_without_the_epic", IG, "insert of the search result {epic} wrote nothing", "insert wrote nothing"),
     m("none_rows_read_as_written", IG, "    if len(rows or []) != 1:\n        return False\n",
       "    if rows is not None and len(rows) != 1:\n        return False\n"),
