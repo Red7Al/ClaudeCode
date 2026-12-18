@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 
 import pg8000.native
 
+from log_mask import in_actions
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("run_query")
 
@@ -25,6 +27,19 @@ SUPABASE_HOST = "aws-0-eu-west-1.pooler.supabase.com"
 
 def get_db():
     return _pool_get_db()
+
+
+HIDDEN = "  rows not printed: public Actions log"
+
+
+def _show_rows(rows) -> bool:
+    """True when the rows may be printed. In a GitHub Actions run the log is public (P-178): the owner's instruments,
+    entries, stops, P&L and signal summaries (now ending with his personal limits) are not printed, only the count above
+    and one line saying why. A hand run prints everything."""
+    if in_actions() and rows:
+        print(HIDDEN)
+        return False
+    return True
 
 
 def main():
@@ -44,7 +59,9 @@ def main():
     )
     print(f"\nOPEN POSITIONS ({len(rows)})")
     print("-" * 60)
-    if rows:
+    if not _show_rows(rows):
+        pass
+    elif rows:
         for r in rows:
             ticker, direction, size, open_price, stop_loss, take_profit, paper, session, opened_at, sig = r
             tag = "[PAPER]" if paper else "[LIVE] "
@@ -66,7 +83,9 @@ def main():
     )
     print(f"\nTRADES OPENED TODAY ({len(rows)})")
     print("-" * 60)
-    if rows:
+    if not _show_rows(rows):
+        pass
+    elif rows:
         for r in rows:
             ticker, direction, size, open_price, stop_loss, paper, session, opened_at, sig = r
             tag = "[PAPER]" if paper else "[LIVE] "
@@ -87,7 +106,9 @@ def main():
     )
     print(f"\nTRADES CLOSED TODAY ({len(rows)})")
     print("-" * 60)
-    if rows:
+    if not _show_rows(rows):
+        pass
+    elif rows:
         for r in rows:
             ticker, direction, size, open_price, close_price, pnl, reason, paper, closed_at = r
             tag    = "[PAPER]" if paper else "[LIVE] "
@@ -109,7 +130,9 @@ def main():
     )
     print(f"\nDAILY P&L SUMMARY")
     print("-" * 60)
-    if rows:
+    if not _show_rows(rows):
+        pass
+    elif rows:
         for r in rows:
             name, total_pnl, trade_count, win_count, loss_count, loss_hit = r
             pnl_str = f"+£{total_pnl:.2f}" if total_pnl >= 0 else f"-£{abs(total_pnl):.2f}"
@@ -174,7 +197,9 @@ def main():
     )
     print(f"\nTODAY'S SIGNAL LOG — {len(rows)} scans (sorted by signal strength)")
     print("-" * 60)
-    if rows:
+    if not _show_rows(rows):
+        pass
+    elif rows:
         for r in rows:
             (ticker, session, primaries, confs, direction, triggered,
              pa_verdict, options_bias, bb_dir, cot_bias,
@@ -205,6 +230,11 @@ def main():
     # ── Ticker spotlight (comma-separated list supported) ─────────────────────────────────────────────────────────────
     spotlight_env = os.environ.get("SPOTLIGHT_TICKER", "")
     spotlights    = [t.strip().upper() for t in spotlight_env.split(",") if t.strip()]
+
+    if spotlights and in_actions():
+        print(f"\nSPOTLIGHT: {len(spotlights)} ticker(s) requested")
+        print(HIDDEN)
+        spotlights = []
 
     for spotlight in spotlights:
         print(f"\nSPOTLIGHT: {spotlight}")
