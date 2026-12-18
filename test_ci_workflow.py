@@ -68,3 +68,19 @@ def test_ci_supplies_placeholders_and_never_real_credentials(wf):
         assert m, f"{var} is not set for the test step"
         assert "placeholder" in m.group(1), f"{var} does not look like a placeholder: {m.group(1)!r}"
         assert "secrets." not in m.group(1), f"{var} must never come from a real secret in this job"
+
+
+def test_the_path_filter_covers_every_tracked_py_js_sh_file():
+    """P-181: the filter had '**.py' only, so a push changing only the page script (hvf_web/app.js) or a shell
+    script ran no tests. Every tracked .py, .js and .sh file must trigger the workflow (the same matcher the
+    A4 audit uses for 'CI green' claims)."""
+    import subprocess
+
+    import audit_rules
+
+    pats = audit_rules._ci_patterns(str(WORKFLOW))
+    tracked = subprocess.run(["git", "ls-files", "*.py", "*.js", "*.sh"], capture_output=True, text=True,
+                             encoding="utf-8", check=True).stdout.split()
+    assert any(f.endswith(".js") for f in tracked) and any(f.endswith(".sh") for f in tracked), tracked
+    missed = [f for f in tracked if not audit_rules._triggers_ci(f, pats)]
+    assert missed == [], f"these tracked files would not run CI when changed alone: {missed}"

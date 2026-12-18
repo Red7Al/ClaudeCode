@@ -1,7 +1,7 @@
-name: Offline Python Regression Tests (2026-11-01)
+name: Offline Python Regression Tests (2026-12-18)
 
-# Runs the OFFLINE Python regression suite on every push that touches detection
-# code. A red run means a change altered behaviour — investigate before trusting
+# Runs the OFFLINE Python regression suite on every push that touches code (.py, .js, .sh; P-181)
+# or detection inputs. A red run means a change altered behaviour — investigate before trusting
 # any scan output. Also manually triggerable. No schedule: block (GitHub-native
 # cron is banned — scheduling stays on cron-job.org).
 #
@@ -21,6 +21,8 @@ on:
     branches: [main]
     paths:
       - '**.py'
+      - '**.js'
+      - '**.sh'
       - 'requirements*.txt'
       - 'price_action.py'
       - 'test_hvf_method.py'

@@ -49,7 +49,7 @@ deduped, corrective action)                close digest
 | US Squeeze Watch | 30 14,16,18,20 | US_OPEN instrument watch |
 | US/UK/AUS Monitors | */5 in session | Rescan for new entries, route Squeeze to working orders, reconcile fills |
 | Data Quality Audit | 15 22 | Yahoo-vs-IG price + identity audit (rotating UK universe) |
-| Squeeze regression tests | on push | trading-hvf-tests.yml — every push touching detection code |
+| Squeeze regression tests | on push | trading-hvf-tests.yml — every push touching .py, .js or .sh files (and requirements, fixtures, config; .js and .sh added 2026-12-18, P-181) |
 
 ## Reconciliation hooks (see memory/reconciliation_register.md)
 
