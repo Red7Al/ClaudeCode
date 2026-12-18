@@ -318,3 +318,42 @@ def test_a_hand_run_passed_line_keeps_its_evidence(monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         _REAL_PLACE(_base_sig(), PROFILE, "WEB_BRIDGE", 1.0)
     assert "AAPL: PASSED personal trading limits [rvol=2.0/1.8 " in _text(caplog, "ig_shim")
+
+
+# -- ig_shim._refuse_on_gate: a no-market refusal quotes the instrument in its own reason (security, 2026-12-18) -------
+
+def _no_market_refusal(monkeypatch, caplog, session="WEB_MANUAL"):
+    """The REAL gate and the REAL config_store.no_market_reason: only the market lookup is stubbed (no market known)."""
+    import config_store
+    import notify
+    mails = []
+    monkeypatch.setattr(config_store, "monitor_enabled", lambda session_name: True)
+    monkeypatch.setattr(config_store, "market_of_ticker", lambda tk: None)
+    monkeypatch.setattr(notify, "alert_missed_trade", lambda *a, **kw: mails.append((a, kw)))
+    ig_shim.order_skip_reason("ZZQX.L")
+    with caplog.at_level(logging.INFO):
+        out = ig_shim.place_hvf_order_from_sig(_base_sig(ticker="ZZQX.L", index=None), PROFILE, session, 1.0)
+    return out, _text(caplog, "ig_shim"), mails
+
+
+def test_a_no_market_refusal_line_names_no_instrument_even_inside_its_reason(monkeypatch, caplog):
+    out, text, _ = _no_market_refusal(monkeypatch, caplog)
+    assert out is None
+    assert "not in any scanned market" in text, text      # the cause is still in the public line
+    _no("ZZQX", text)
+    # the private record (order page) keeps the instrument
+    assert "ZZQX.L" in (ig_shim.order_skip_reason("ZZQX.L") or "")
+
+
+def test_a_no_market_refusal_email_keeps_the_instrument(monkeypatch, caplog):
+    out, text, mails = _no_market_refusal(monkeypatch, caplog, session="WEB_BRIDGE")
+    assert out is None and len(mails) == 1, mails
+    (tk, _dir, why, *_), _kw = mails[0]
+    assert tk == "ZZQX.L" and "ZZQX.L" in why       # the account holder's email names it
+    _no("ZZQX", text)
+
+
+def test_a_hand_run_no_market_line_keeps_the_instrument(monkeypatch, caplog):
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")
+    _, text, _ = _no_market_refusal(monkeypatch, caplog)
+    assert "ZZQX.L: market of ZZQX.L unknown" in text, text

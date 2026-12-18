@@ -29,7 +29,11 @@ MUTANTS = [
     m("evidence_unavailable_error_unmasked", IG, "evidence unavailable — no order: {hide_in(e, ticker)}\")",
       "evidence unavailable — no order: {e}\")"),
     # --- ig_shim: trade filters, sizing, epic search -------------------------------------------------------------------
-    m("trade_filter_line_names_ticker", IG, "        log.info(f\"{hide(ticker)}: {why}.\")", "        log.info(f\"{ticker}: {why}.\")"),
+    m("trade_filter_line_names_ticker", IG, "        log.info(f\"{hide(ticker)}: {hide_in(why, ticker)}.\")",
+      "        log.info(f\"{ticker}: {hide_in(why, ticker)}.\")"),
+    # security 2026-12-18: config_store.no_market_reason quotes the instrument inside `why`
+    m("no_market_reason_unmasked", IG, "        log.info(f\"{hide(ticker)}: {hide_in(why, ticker)}.\")",
+      "        log.info(f\"{hide(ticker)}: {why}.\")"),
     m("size_fail_names_ticker", IG, "size calc failed for {hide(ticker)}: {hide_in(e, ticker)}\")",
       "size calc failed for {ticker}: {hide_in(e, ticker)}\")"),
     m("size_fail_error_unmasked", IG, "size calc failed for {hide(ticker)}: {hide_in(e, ticker)}\")",

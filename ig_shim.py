@@ -1310,8 +1310,9 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
         log.error(f"<instrument>: order refused, market gate failed closed"
                   f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
     else:
-        from log_mask import hide
-        log.info(f"{hide(ticker)}: {why}.")
+        from log_mask import hide, hide_in
+        # `why` can quote the instrument itself (config_store.no_market_reason: "market of <ticker> unknown ...").
+        log.info(f"{hide(ticker)}: {hide_in(why, ticker)}.")
     from config_store import NO_MARKET_NEEDLE
     if (failed_closed or NO_MARKET_NEEDLE in why) and email:
         try:
