@@ -2194,7 +2194,14 @@ def api_thread(ticker):
     6/7'): the lead short tweet + every numbered long-report part (1/n..n/n). One render = low mem."""
     key = f"thread:{ticker}"
     if key not in _PNG_CACHE:
-        _PNG_CACHE[key] = _thread_stored(ticker)
+        try:
+            _PNG_CACHE[key] = _thread_stored(ticker)
+        except Exception as e:
+            # P-180: an unreadable store is a failure, not "no thread for this instrument". It is answered 503
+            # with its cause (type only: the message can carry connection details) and is NOT cached.
+            log.warning(f"thread store unreadable for {ticker}: {type(e).__name__}: {e}")
+            return jsonify({"ticker": ticker, "parts": [],
+                            "error": f"the thread store could not be read ({type(e).__name__})"}), 503
     return jsonify({"ticker": ticker, "parts": _PNG_CACHE[key]})
 
 
@@ -2202,7 +2209,7 @@ _THREAD_STORE_KEY = "thread_by_ticker"
 
 
 def _thread_stored(ticker: str) -> list:
-    """The precomputed X-thread parts for one instrument, or [] if none were stored.
+    """The precomputed X-thread parts for one instrument, or [] if none were stored. Raises if the store cannot be read.
 
     THIS ENDPOINT USED TO BUILD THE TEXT ITSELF AND THAT IS WHY IT WAS DEAD. It called
     _generate_x_drafts and publish_long_report_for, and both reach numpy — which is SIGSYS-killed on
@@ -2221,11 +2228,7 @@ def _thread_stored(ticker: str) -> list:
     A missed precompute leaves the card STALE, never wrong — the job refuses to store an empty result
     over a good copy.
     """
-    try:
-        doc = _stored_doc(_THREAD_STORE_KEY) or {}
-    except Exception as e:
-        log.warning(f"thread precompute unavailable for {ticker}: {e}")
-        return []
+    doc = _stored_doc(_THREAD_STORE_KEY) or {}      # raises when the store cannot be read: api_thread answers 503
     parts = ((doc.get("records") or {}).get(ticker)) or []
     if not parts:
         # Not an error: only instruments carrying a _card get a thread (422 of 1,773 on 2026-09-20).

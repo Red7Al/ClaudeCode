@@ -3854,7 +3854,7 @@ def test_a_card_with_no_lead_tweet_says_so_rather_than_showing_a_bare_chart():
     preamble = textwrap.dedent("""
         let html = null;
         global.SEL = "ABC";
-        global.CARD_TICKER = "ABC"; global.CARD_BARS = {bars: []}; global.CARD_LEAD = "";
+        global.CARD_TICKER = "ABC"; global.CARD_BARS = {bars: []}; global.CARD_LEAD = ""; global.CARD_ERR = null;
         global.priceChartSvg = () => "<svg/>";
         global.document = {documentElement: {classList: {contains: () => false}},
                            getElementById: () => ({classList: {remove: () => {}},
@@ -3871,7 +3871,7 @@ def test_the_card_renders_the_lead_tweet_above_the_chart():
         let html = null;
         global.SEL = "ABC";
         global.CARD_TICKER = "ABC"; global.CARD_BARS = {bars: []};
-        global.CARD_LEAD = "Breakout: $ABC (ABC plc).";
+        global.CARD_LEAD = "Breakout: $ABC (ABC plc)."; global.CARD_ERR = null;
         global.priceChartSvg = () => "<svg id='chart'/>";
         global.document = {documentElement: {classList: {contains: () => false}},
                            getElementById: () => ({classList: {remove: () => {}},
@@ -4639,3 +4639,55 @@ def test_every_records_load_repaints_the_universe_count():
     for at in loads:
         line = js[at: js.index("\n", at)]
         assert "_paintUniverseCount()" in line, line[:120]
+
+
+# ---- P-180: a failed thread fetch names its real cause; only a real "no parts" says "not a publishable setup" ----
+def _run_thread(scenario: str, bars_first: bool = False) -> dict:
+    source = "\n".join([_real_esc(), _extract("priceChartSvg"), _extract("renderPostCard"), _extract("loadThread")])
+    preamble = _PANEL_PREAMBLE.replace("const els = {pw: mk(), xcard: mk()};",
+                                       "const els = {pw: mk(), xcard: mk(), tweetbox: mk()};") + f"""
+    els.tweetbox.textContent = "";
+    global.fetch = async () => {{ {scenario} }};
+    """
+    call = "(CARD_TICKER='ABC', loadThread({ticker: 'ABC'})).then(()=>({box:els.tweetbox.textContent,card:els.xcard.html,logged}))"
+    if bars_first:       # the chart arrived first: its late renderPostCard must not claim "not publishable"
+        call = ("(async()=>{CARD_TICKER='ABC'; CARD_BARS=BARS; await loadThread({ticker:'ABC'}); renderPostCard();"
+                "return {box:els.tweetbox.textContent,card:els.xcard.html,logged};})()")
+    return run_js_async(preamble, source, call)
+
+
+@pytest.mark.parametrize("scenario, cause", [
+    ('return {ok: false, status: 503, json: async () => ({error: "the thread store could not be read (RuntimeError)"})};',
+     "the server answered HTTP 503: the thread store could not be read (RuntimeError)"),
+    ('return {ok: false, status: 500, json: async () => { throw new Error("html"); }};',
+     "the server answered HTTP 500"),
+    ('throw new TypeError("Failed to fetch");', "no response from the server: Failed to fetch"),
+    ('return {ok: true, status: 200, json: async () => JSON.parse("<html>")};',
+     "the server's reply could not be read: "),
+    ('return ok({parts: ["lead", {replace() { throw new Error("bad part"); }}]});',
+     "the page failed while drawing: bad part"),
+], ids=["http-json", "http-html", "no-response", "unreadable", "drawing"])
+@pytest.mark.parametrize("bars_first", [False, True], ids=["thread-last", "chart-first"])
+def test_a_failed_thread_names_its_cause_and_never_says_not_publishable(scenario, cause, bars_first):
+    out = _run_thread(scenario, bars_first)
+    assert cause in out["box"] and out["box"].startswith("Thread unavailable"), out
+    assert "The X post card could not be loaded" in out["card"] and cause in out["card"], out
+    assert "not a publishable" not in out["box"] + out["card"], out
+    assert len(out["logged"]) == 1 and cause in out["logged"][0] and "ABC" in out["logged"][0], out["logged"]
+
+
+def test_a_thread_with_no_parts_still_says_not_publishable():
+    out = _run_thread('return ok({ticker: "ABC", parts: []});')
+    assert out["box"] == "(no thread \u2014 not a publishable setup)" and "not a publishable setup" in out["card"], out
+    assert out["logged"] == []
+
+
+def test_a_thread_with_parts_fills_the_box_and_the_card():
+    out = _run_thread('return ok({ticker: "ABC", parts: ["Lead <b>", "1/2 body"]});')
+    assert "Lead" in out["card"] and "could not be loaded" not in out["card"], out
+    assert out["logged"] == []
+
+
+def test_a_late_thread_failure_for_the_previous_instrument_never_reaches_this_panel():
+    out = _run_thread('SEL = "OTHER"; throw new TypeError("Failed to fetch");')
+    assert out["box"] == "" and out["card"] == "" and out["logged"] == [], out

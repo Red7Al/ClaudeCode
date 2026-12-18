@@ -54,14 +54,29 @@ def test_a_ticker_with_no_stored_thread_returns_empty_not_an_error(monkeypatch):
     assert server._thread_stored("NONE") == []
 
 
-def test_an_unreachable_store_degrades_instead_of_raising(monkeypatch):
-    """A Supabase blip must make the card empty, never 500 the request."""
+def test_an_unreachable_store_is_a_503_naming_the_cause_and_is_not_cached(monkeypatch):
+    """P-180: a Supabase blip used to answer 200 with no parts, which the page showed as "not a publishable
+    setup" and the server cached for the life of the process. It is now HTTP 503 with the cause, uncached."""
     def _boom(key):
         raise RuntimeError("store down")
-    monkeypatch.setattr("web_store.load_json_store", _boom, raising=False)
+    monkeypatch.setattr(server, "_stored_doc", _boom)   # _stored_doc itself serves the IONOS file when it can
     server._PNG_CACHE.pop("thread:ABC", None)
 
-    assert server._thread_stored("ABC") == []
+    with pytest.raises(RuntimeError, match="store down"):
+        server._thread_stored("ABC")
+    r = server.app.test_client().get("/api/thread/ABC")
+    assert r.status_code == 503
+    body = r.get_json()
+    assert body["parts"] == [] and "could not be read (RuntimeError)" in body["error"]
+    assert "store down" not in body["error"], "the message can carry connection details; only the type is sent"
+    assert "thread:ABC" not in server._PNG_CACHE
+
+
+def test_a_ticker_with_no_thread_is_still_a_normal_200_with_no_parts(monkeypatch):
+    monkeypatch.setattr("web_store.load_json_store", lambda key: {"records": {}}, raising=False)
+    server._PNG_CACHE.pop("thread:NONE", None)
+    r = server.app.test_client().get("/api/thread/NONE")
+    assert r.status_code == 200 and r.get_json() == {"ticker": "NONE", "parts": []}
 
 
 def test_the_request_path_imports_nothing_numpy_bearing():

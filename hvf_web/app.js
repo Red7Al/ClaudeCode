@@ -213,9 +213,13 @@ function priceChartSvg(d,dark){
 // nightly by run_thread_precompute, so no numpy on the request path), and the chart is the very SVG
 // priceChartSvg already draws for #pw. Two sources arriving independently, so each stores what it has
 // and asks to render; whichever lands second completes the card.
-let CARD_BARS=null, CARD_LEAD=null, CARD_TICKER=null;
+let CARD_BARS=null, CARD_LEAD=null, CARD_TICKER=null, CARD_ERR=null;
 function renderPostCard(){
   const box=document.getElementById("xcard"); if(!box||CARD_TICKER!==SEL)return;
+  if(CARD_ERR){      // the thread could not be fetched (P-180): say what failed, never "not a publishable setup"
+    box.classList.remove("sqh-loading");
+    box.innerHTML='<div class="muted" style="font-size:12px"><b style="color:var(--bear)">\u26a0 The X post card could not be loaded:</b> '+_esc(CARD_ERR)+'.</div>';
+    return;}
   if(CARD_BARS===null&&CARD_LEAD===null)return;                 // nothing has arrived yet
   box.classList.remove("sqh-loading");
   // A card with no lead tweet is not a publishable setup -- say so rather than render a bare chart that
@@ -239,7 +243,7 @@ function renderPostCard(){
 // panel that simply has no chart. `stage` is how far it got when it failed.
 async function loadPriceChart(ticker,days){
   const box=document.getElementById("pw"); if(!box)return;
-  CARD_TICKER=ticker; CARD_BARS=null; CARD_LEAD=null;
+  CARD_TICKER=ticker; CARD_BARS=null; CARD_LEAD=null; CARD_ERR=null;
   let stage="no response from the server";
   try{
     const r=await fetch(`/api/pricebars/${encodeURIComponent(ticker)}?days=${days}`);
@@ -262,6 +266,35 @@ async function loadPriceChart(ticker,days){
     return;
   }
   renderPostCard();   // outside the try: a card fault is never a chart fault
+}
+// The X thread (P-180). A failed fetch used to show "Thread unavailable." with no cause, and a server error
+// answered as JSON with no parts read as "(no thread -- not a publishable setup)". Each failure now names its
+// stage and cause on the thread box AND on the post card, and is logged to the console.
+async function loadThread(r){
+  let stage="no response from the server";
+  try{
+    const x=await fetch(`/api/thread/${r.ticker}`);
+    if(!x.ok){const b=await x.json().catch(()=>null);
+      stage=`the server answered HTTP ${x.status}`;throw new Error(b&&b.error?String(b.error):"");}
+    stage="the server's reply could not be read";
+    const j=await x.json();
+    const el=document.getElementById("tweetbox"); if(!el||SEL!==r.ticker)return;
+    stage="the page failed while drawing";
+    el.classList.remove("sqh-loading");
+    const parts=j.parts||[];
+    CARD_LEAD=parts[0]||"";  renderPostCard();   // part 0 is the lead tweet -- the card's header panel
+    if(!parts.length){el.textContent="(no thread \u2014 not a publishable setup)";return;}
+    el.innerHTML=parts.map((p,i)=>`<div style="padding:6px 0;border-top:${i?'1px solid var(--line)':'none'}">${(p||'').replace(/</g,'&lt;').replace(/(https?:\/\/\S+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>')}</div>`).join("");
+  }catch(e){
+    if(SEL!==r.ticker)return;   // a late failure for an instrument no longer open
+    const detail=e&&e.message!==undefined?e.message:String(e);
+    const why=detail?`${stage}: ${detail}`:stage;
+    console.error(`thread ${r.ticker}: ${why}`,e);
+    const el=document.getElementById("tweetbox");
+    if(el){el.classList.remove("sqh-loading");el.textContent="Thread unavailable: "+why+".";}
+    // The card's header comes from this same call, so the failure must ANNOUNCE itself on the card too.
+    if(CARD_TICKER===SEL){CARD_ERR=why;renderPostCard();}
+  }
 }
 // WHOLE CALENDAR DAYS (2026-10-08). It rounded elapsed TIME, so every count jumped by one at midday UTC:
 // a 21 Sep trigger read 18 days on the evening of 8 Oct, when 17 had passed. Dates are YYYY-MM-DD,
@@ -729,19 +762,7 @@ function showDetail(t){
     <div class="card"><h4>On X</h4><div id="xlinks" class="sqh-loading">⏳ Data loading…</div></div>
     <div class="card"><h4>X thread (all pages)</h4><div class="tweet sqh-loading" id="tweetbox">⏳ Data loading…</div></div>`;
   loadPriceChart(r.ticker,days);
-  fetch(`/api/thread/${r.ticker}`).then(x=>x.json()).then(j=>{
-    const el=document.getElementById("tweetbox"); if(!el||SEL!==r.ticker)return;
-    el.classList.remove("sqh-loading");
-    const parts=j.parts||[];
-    CARD_LEAD=parts[0]||"";  renderPostCard();   // part 0 is the lead tweet — the card's header panel
-    if(!parts.length){el.textContent="(no thread — not a publishable setup)";return;}
-    el.innerHTML=parts.map((p,i)=>`<div style="padding:6px 0;border-top:${i?'1px solid var(--line)':'none'}">${(p||'').replace(/</g,'&lt;').replace(/(https?:\/\/\S+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>')}</div>`).join("");
-  }).catch(()=>{const el=document.getElementById("tweetbox");if(el){el.classList.remove("sqh-loading");el.textContent="Thread unavailable.";}
-    // The card's header comes from this same call, so a failure here must ANNOUNCE itself on the card
-    // too rather than leave it spinning on "Data loading" for ever.
-    const cb=document.getElementById("xcard");
-    if(cb&&CARD_TICKER===SEL){cb.classList.remove("sqh-loading");
-      cb.innerHTML='<div class="muted" style="font-size:12px"><b style="color:var(--bear)">⚠ The X post card could not be loaded.</b></div>';}});
+  loadThread(r);
   fetch(`/api/fundamentals/${r.ticker}`).then(x=>x.json()).then(j=>{
     const el=document.getElementById("fundbox"); if(!el||SEL!==r.ticker)return;
     el.classList.remove("sqh-loading");
