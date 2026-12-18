@@ -4980,8 +4980,10 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                                order={"ticker": ticker, "epic": epic, "direction": direction, "otype": "STOP/LIMIT",
                                       "size": size if size > 0 else None, "entry": entry, "stop": stop,
                                       "limit": None, "target": target})
-        except Exception:
-            pass
+        except Exception as e:
+            from log_mask import hide
+            log.error(f"{hide(ticker)}: the skipped-order alert FAILED ({type(e).__name__}) -- the account holder "
+                      f"was not emailed that this order was not placed; the reason is in LAST_ORDER_SKIP")
         return None
 
     signal_str = (f"HVF {hvf_type} {sig.get('hvf_signal','')} "

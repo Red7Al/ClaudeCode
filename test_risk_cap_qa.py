@@ -186,7 +186,7 @@ def test_size_working_order_returns_zero_with_the_cap_reason(monkeypatch):
     assert out["reason"].startswith("CVX: over the risk cap") and "£20.60" in out["reason"]
 
 
-def _bridge_place(monkeypatch, size_override=None):
+def _bridge_place(monkeypatch, size_override=None, alert_raises=None):
     import config_store
     import order_metrics
     import trading_limits
@@ -200,7 +200,11 @@ def _bridge_place(monkeypatch, size_override=None):
     monkeypatch.setattr(trading_limits, "user_limits", lambda n: {"min_rvol": 1.7})
     placed, alerts = [], []
     monkeypatch.setattr(ig_shim, "place_working_order", lambda **k: placed.append(k) or {"deal_id": "D1"})
-    monkeypatch.setattr(notify, "alert_missed_trade", lambda tk, d, reason, *a, **k: alerts.append(reason))
+    def _alert(tk, d, reason, *a, **k):
+        if alert_raises is not None:
+            raise alert_raises
+        alerts.append(reason)
+    monkeypatch.setattr(notify, "alert_missed_trade", _alert)
     for name in ("working_order_placed", "send_investment_case_email"):
         monkeypatch.setattr(notify, name, lambda *a, **k: None, raising=False)
     sig = {"ticker": "CVX", "direction": "BUY", "hvf_type": "BULLISH", "hvf_signal": "TRIGGERED",
@@ -220,6 +224,46 @@ def test_the_bridge_places_nothing_and_records_the_cap_reason(monkeypatch):
     assert out is None and placed == []
     assert alerts and alerts[0].startswith("CVX: over the risk cap")
     assert ig_shim.order_skip_reason("CVX").startswith("CVX: over the risk cap")
+
+
+_ALERT_FAIL = RuntimeError("smtp down for alex@example.com")
+
+
+@pytest.mark.usefixtures("empty_database")
+def test_a_failed_skip_alert_still_returns_none_and_keeps_the_reason(monkeypatch):
+    out, placed, alerts = _bridge_place(monkeypatch, alert_raises=_ALERT_FAIL)
+    assert out is None and placed == []
+    assert ig_shim.order_skip_reason("CVX").startswith("CVX: over the risk cap")
+
+
+@pytest.mark.usefixtures("empty_database")
+def test_a_failed_skip_alert_is_logged_with_its_cause(monkeypatch, caplog):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with caplog.at_level("ERROR", logger="ig_shim"):
+        _bridge_place(monkeypatch, alert_raises=_ALERT_FAIL)
+    errs = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errs) == 1
+    assert "RuntimeError" in errs[0] and "not emailed" in errs[0]
+    assert "alex@example.com" not in errs[0] and "over the risk cap" not in errs[0]
+
+
+@pytest.mark.usefixtures("empty_database")
+def test_a_failed_skip_alert_log_hides_the_instrument_in_actions(monkeypatch, caplog):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with caplog.at_level("ERROR", logger="ig_shim"):
+        _bridge_place(monkeypatch, alert_raises=_ALERT_FAIL)
+    errs = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errs) == 1 and errs[0].startswith("<instrument>:") and "CVX" not in errs[0]
+
+
+@pytest.mark.usefixtures("empty_database")
+def test_a_failed_skip_alert_log_is_unchanged_by_the_line_mask(monkeypatch, caplog):
+    import log_mask
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with caplog.at_level("ERROR", logger="ig_shim"):
+        _bridge_place(monkeypatch, alert_raises=_ALERT_FAIL)
+    msg = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"][0]
+    assert log_mask.mask_line(msg) == msg
 
 
 @pytest.mark.usefixtures("empty_database")
