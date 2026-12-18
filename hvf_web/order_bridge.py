@@ -29,6 +29,7 @@ import logging
 import os
 from typing import Optional
 
+from log_mask import hide, hide_in
 import account_scope          # which working_orders rows belong to which trading account
 
 log = logging.getLogger("order_bridge")
@@ -109,23 +110,23 @@ def _candidates(login: str = None) -> list:
             trig, lb = sig.get("trig_date"), last_bar.get(tk)
             if not (isinstance(trig, str) and len(trig) == 10):
                 # One bad row skips its own trigger, never the pass (2026-10-31 code review).
-                log.warning(f"bridge: report trigger {tk} has an unreadable trigger date {trig!r} -- not ordered")
+                log.warning(f"bridge: report trigger {hide(tk)} has an unreadable trigger date {trig!r} -- not ordered")
                 continue
             try:
                 age = _trading_days_since(trig)
             except (TypeError, ValueError):
-                log.warning(f"bridge: report trigger {tk} has an unreadable trigger date {trig!r} -- not ordered")
+                log.warning(f"bridge: report trigger {hide(tk)} has an unreadable trigger date {trig!r} -- not ordered")
                 continue
             if lb is None:
                 by_weekday.append(tk)
             if age > BRIDGE_MAX_TRIGGER_AGE_TRADING_DAYS:
-                aged.append(f"{tk} {trig} ({age}d)")
+                aged.append(f"{hide(tk)} {trig} ({age}d)")
                 continue
             if lb is not None and lb > trig:      # the instrument has traded a session since its trigger bar
-                aged.append(f"{tk} {trig} (bar {lb})")
+                aged.append(f"{hide(tk)} {trig} (bar {lb})")
                 continue
-            log.info(f"bridge: report trigger {tk} {sig['direction']} triggered {sig['trig_date']} "
-                     f"entry {sig['hvf_h3_level']} -> order engine")
+            log.info(f"bridge: report trigger {hide(tk)} {sig['direction']} triggered {sig['trig_date']} "
+                     f"-> order engine")
             out.append(dict(r, _sig=sig))
             continue
         if not r.get("has_signal") or r.get("status") != "READY":
@@ -138,7 +139,7 @@ def _candidates(login: str = None) -> list:
         out.append(r)
     if by_weekday:
         log.warning(f"bridge: {len(by_weekday)} report trigger(s) judged by weekdays, no last-bar date in the "
-                    f"summary: {', '.join(by_weekday)}")
+                    f"summary: {', '.join(hide(t) for t in by_weekday)}")
     if aged:
         log.warning(f"bridge: {len(aged)} report trigger(s) past their trigger day and next trading day, not "
                     f"ordered (owner 2026-10-31): {', '.join(aged)}")
@@ -316,7 +317,7 @@ def _ordered_triggers(sigs: list, owner: str = None) -> set:
         for tk, direction, placed, filled in rows or []:
             if tk == s["ticker"] and direction == s["direction"] and (
                     str(placed)[:10] >= s["trig_date"] or (filled is not None and str(filled)[:10] >= s["trig_date"])):
-                log.info(f"bridge: report trigger {tk} {s['trig_date']} already ordered (placed {str(placed)[:16]}, "
+                log.info(f"bridge: report trigger {hide(tk)} {s['trig_date']} already ordered (placed {str(placed)[:16]}, "
                          f"filled {str(filled)[:16] if filled is not None else '-'}) -- a trigger is ordered once")
                 done.add(tk)
                 break
@@ -343,7 +344,8 @@ def _alert_unaccounted(unordered: dict, sigs: dict) -> list:
     bad = sorted(t for t in unordered if t not in recorded)
     if bad:
         lines = [f"{t} {sigs[t].get('direction')} triggered {sigs[t].get('trig_date')}: {unordered[t]}" for t in bad]
-        log.error("bridge: report trigger(s) with no order and no recorded reason: " + "; ".join(lines))
+        log.error(f"bridge: {len(bad)} report trigger(s) with no order and no recorded reason "
+                  f"(listed in the alert email)")
         try:
             from notify import alert_system_error
             alert_system_error("WEB_BRIDGE", "Order Bridge", f"{len(bad)} report trigger(s) unaccounted for",
@@ -435,11 +437,12 @@ def run_bridge() -> dict:
                                           watch=False if r.get("_sig") else None)
             if wo:
                 summary["placed"] += 1
-                log.info(f"bridge: {tk} -> working order ({wo.get('status', 'ok')})")
+                log.info(f"bridge: {hide(tk)} -> working order ({wo.get('status', 'ok')})")
             elif r.get("_sig"):
-                unordered[tk] = "no order placed"
+                from ig_shim import order_skip_reason
+                unordered[tk] = order_skip_reason(tk) or "no order placed"
         except Exception as e:
-            log.warning(f"bridge: {tk} failed: {e}")
+            log.warning(f"bridge: {hide(tk)} failed: {hide_in(e, tk)}")
             if r.get("_sig"):
                 unordered[tk] = f"raised: {e}"
     if unordered:

@@ -1307,7 +1307,8 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
         log.error(f"<instrument>: order refused, market gate failed closed"
                   f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
     else:
-        log.info(f"{ticker}: {why}.")
+        from log_mask import hide
+        log.info(f"{hide(ticker)}: {why}.")
     from config_store import NO_MARKET_NEEDLE
     if (failed_closed or NO_MARKET_NEEDLE in why) and email:
         try:
@@ -2458,7 +2459,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
         LAST_EPIC_TERMS[ticker] = sent
     for _term in _terms:
         sent.append(_term)
-        log.info(f"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...")
+        from log_mask import hide_in
+        log.info(hide_in(f"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...", ticker, _term))
         data = session.get("/markets", params={"searchTerm": _term}, version="1")
         markets = data.get("markets", [])
         if markets:
@@ -2468,7 +2470,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # The evidence search goes on to the company name; without a name there is nothing else to try.
     name_still_to_try = not store and bool(y_name)
     if not markets and not name_still_to_try:
-        log.warning(f"No IG market found for ticker: {ticker} (tried {_terms})")
+        from log_mask import hide_in
+        log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {_terms})", ticker, *_terms))
         return _no_epic(ticker, "IG's market search returned no market for any search term tried")
     seen = list(markets)
     if not store:
@@ -2563,7 +2566,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                     except Exception:
                         pass
                     if not seen:
-                        log.warning(f"No IG market found for ticker: {ticker} (tried {sent})")
+                        from log_mask import hide_in
+                        log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {sent})", ticker, *sent))
                         return _no_epic(ticker, "IG's market search returned no market for any search term tried")
                     log.error(f"get_epic {ticker}: no candidate matches Yahoo name '{y_name}' "
                               f"(ticker + name search) — refusing")
@@ -4822,7 +4826,8 @@ def size_working_order(ticker: str, direction: str, entry, stop, target, profile
             log.info(f"{ticker}: working-order stop widened to IG minimum "
                      f"(distance {adj_stop_distance}) → stop level {stop}")
     except Exception as e:
-        log.warning(f"Working-order size calc failed for {ticker}: {e}")
+        from log_mask import hide, hide_in
+        log.warning(f"Working-order size calc failed for {hide(ticker)}: {hide_in(e, ticker)}")
         if epic and not LAST_SIZE_ERROR.get(ticker) and not LAST_SIZE_SKIP.get(epic):
             LAST_SIZE_ERROR[ticker] = f"{type(e).__name__}: {e}"   # e.g. IG price/balance read failed after the epic resolved
     return {"size": size, "epic": epic, "entry": entry, "stop": stop, "target": target,
@@ -4928,9 +4933,10 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         # If a money path ends up on the bare code baseline, say so at ERROR. That is what happened
         # silently until 2026-09-04, and "it must have passed the filters" is not evidence.
         if _lim == trading_limits.limit_defaults():
+            from log_mask import hide
             log.error("%s: no personal trading limits found for login %r (engine profile %r) -- "
                       "gating on CODE DEFAULTS, not the account's saved criteria",
-                      ticker, _login, (profile or {}).get("name"))
+                      hide(ticker), _login, (profile or {}).get("name"))
         _evidence = (f"rvol={sig.get('rvol')}/{_lim.get('min_rvol')} "
                      f"vs={sig.get('volume_score')}/{_lim.get('min_volume_score')} "
                      f"rr={sig.get('hvf_risk_reward')}/{_lim.get('min_risk_reward')} "
@@ -4938,14 +4944,22 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                      f"mcap={sig.get('mcap')}/{_lim.get('min_instrument_value')} "
                      f"above_vwap={_above_vwap}/req={bool(_lim.get('require_above_vwap'))} "
                      f"atr={_atr_expanding}/req={bool(_lim.get('require_atr_expanding'))}")
+        # PUBLIC LOG (P-178): in a GitHub Actions run the repository's logs are public, so the line names no
+        # instrument and no limit or signal value; a hand run keeps the full evidence. The blocked reason (with its
+        # values) is kept privately in LAST_ORDER_SKIP: the order page, and the bridge's unaccounted-trigger email.
+        from log_mask import hide, in_actions
         if _reason:
-            log.info(f"{ticker}: blocked by personal trading limits — {_reason}. [{_evidence}]")
+            LAST_ORDER_SKIP[ticker] = _reason
+            _detail = (": a personal limit refused it; the values are on the order page and in the alert email"
+                       if in_actions() else f" — {_reason}. [{_evidence}]")
+            log.info(f"{hide(ticker)}: blocked by personal trading limits{_detail}")
             return None
-        log.info(f"{ticker}: PASSED personal trading limits [{_evidence}]")
+        log.info(f"{hide(ticker)}: PASSED personal trading limits" + ("" if in_actions() else f" [{_evidence}]"))
     except Exception as e:
         # This is the last checkpoint before the IG-facing path. An unavailable metric source cannot be
         # treated as evidence that every configured personal floor passed.
-        log.warning(f"{ticker}: personal trading-limit evidence unavailable — no order: {e}")
+        from log_mask import hide, hide_in
+        log.warning(f"{hide(ticker)}: personal trading-limit evidence unavailable — no order: {hide_in(e, ticker)}")
         return None
 
     # Tight-stop skip (backlog #9b): a funnel whose stop is closer than

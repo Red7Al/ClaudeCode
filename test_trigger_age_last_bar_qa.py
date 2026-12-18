@@ -495,3 +495,10 @@ def test_the_bridge_reads_the_sites_pair_and_the_other_reader_is_unchanged():
     for s in list(tp["jobs"].values())[0]["steps"]:
         if "fetch_ionos_evening.sh" in str(s.get("run")):
             assert "IONOS_SRC_DIR" not in (s.get("env") or {}), "the thread precompute keeps the evening folder"
+
+
+@pytest.fixture(autouse=True)
+def _hand_run_log(monkeypatch):
+    """These tests read what a HAND run logs (the instrument and values named). In a GitHub Actions run the public log
+    names neither (P-178): test_public_log_p178.py covers that side with GITHUB_ACTIONS=true."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")

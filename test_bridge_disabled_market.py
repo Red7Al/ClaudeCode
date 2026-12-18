@@ -112,7 +112,8 @@ def test_a_commodity_report_trigger_is_refused_by_the_engine_gate(monkeypatch, c
     assert _gate_lines(caplog, "ZS=F") == [
         "ZS=F: blocked by trade filters (Config) — market Commodities is disabled (Markets Admin)."]
     assert _gate_lines(caplog, "HWDN.L") == []
-    assert unaccounted == [{"ZS=F": "no order placed"}]
+    # the bridge now carries the engine's private reason into the unaccounted-trigger email (P-178)
+    assert unaccounted == [{"ZS=F": "blocked by trade filters (Config) — market Commodities is disabled (Markets Admin)"}]
 
 
 def test_a_commodity_report_trigger_never_reaches_the_engine_through_the_real_report_gate(monkeypatch, caplog):
@@ -240,3 +241,10 @@ def test_trade_allowed_deny_list_is_exact_match_not_substring(monkeypatch):
     assert config_store.trade_allowed(market="FTSE 100") == (True, "")
     assert config_store.trade_allowed(market="FX Majors") == (True, "")
     assert config_store.trade_allowed(market=None) == (True, "")
+
+
+@pytest.fixture(autouse=True)
+def _hand_run_log(monkeypatch):
+    """These tests read what a HAND run logs (the instrument and values named). In a GitHub Actions run the public log
+    names neither (P-178): test_public_log_p178.py covers that side with GITHUB_ACTIONS=true."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")

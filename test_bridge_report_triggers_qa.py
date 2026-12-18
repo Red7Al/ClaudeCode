@@ -428,3 +428,10 @@ def test_cents_scaled_buy_through_its_stop_is_not_placed(monkeypatch):
     # IG quotes in cents (x100 by detect_ig_scale): stop 95 USD = 9500; offer 9450 is through it
     assert _place(monkeypatch, "BUY", 100.0, 95.0, 130.0, bid=9440, offer=9450) == []
     assert len(_place(monkeypatch, "BUY", 100.0, 95.0, 130.0, bid=9590, offer=9600)) == 1
+
+
+@pytest.fixture(autouse=True)
+def _hand_run_log(monkeypatch):
+    """These tests read what a HAND run logs (the instrument and values named). In a GitHub Actions run the public log
+    names neither (P-178): test_public_log_p178.py covers that side with GITHUB_ACTIONS=true."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")

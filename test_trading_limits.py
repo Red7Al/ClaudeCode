@@ -379,3 +379,10 @@ def test_landing_on_the_code_baseline_is_reported_at_error(monkeypatch, caplog):
 
     assert any("CODE DEFAULTS" in r.getMessage() for r in caplog.records), \
         "an order gated on the baseline must be reported loudly"
+
+
+@pytest.fixture(autouse=True)
+def _hand_run_log(monkeypatch):
+    """These tests read what a HAND run logs (the instrument and values named). In a GitHub Actions run the public log
+    names neither (P-178): test_public_log_p178.py covers that side with GITHUB_ACTIONS=true."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")

@@ -334,3 +334,10 @@ def test_the_refusal_email_does_not_claim_limits_that_were_never_checked(outage_
     low = dict(SIG, index="Commodities", hvf_quality=5)     # below WO_MIN_QUALITY: never an order, gate or no gate
     assert ig_shim.place_hvf_order_from_sig(low, {"name": "Owner"}, "WEB_BRIDGE") is None
     assert all("passed your limits" not in text for _, text, _ in outage_mail), outage_mail
+
+
+@pytest.fixture(autouse=True)
+def _hand_run_log(monkeypatch):
+    """These tests read what a HAND run logs (the instrument and values named). In a GitHub Actions run the public log
+    names neither (P-178): test_public_log_p178.py covers that side with GITHUB_ACTIONS=true."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")
