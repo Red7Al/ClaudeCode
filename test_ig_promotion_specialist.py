@@ -240,6 +240,28 @@ def test_a_lost_insert_logs_no_ticker_or_epic_in_an_actions_run(monkeypatch, cap
         assert "PRU" not in line and "KA.D" not in line, line
 
 
+@pytest.mark.parametrize("db", [lambda: _Row(read_fail=TimeoutError("boom")), lambda: _Row(),
+                                lambda: _Row(row=(PRU, "x", None)), lambda: _Row(row=(OTHER, "x", None))],
+                         ids=["readback-fails", "no-row", "equal-epic", "different-epic"])
+def test_a_lost_insert_line_through_the_installed_actions_formatter_shows_no_ticker_or_epic(monkeypatch, caplog, db):
+    """Test specialist 2026-12-18 (b2d3d2c): what a handler WRITES, not only getMessage -- the real log_mask formatter
+    installed as in an Actions job (db_pool's install_if_actions skips under pytest, so install() is called here and
+    Formatter.format restored by monkeypatch). Each line still says what happened."""
+    import logging
+    import log_mask
+    monkeypatch.setattr(logging.Formatter, "format", logging.Formatter.format)
+    log_mask.install()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    _lost(monkeypatch, db())
+    with caplog.at_level(logging.INFO, logger=ig_shim.log.name):
+        ig_shim.get_epic("PRU.L")
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s %(funcName)s %(message)s")
+    lines = [fmt.format(r) for r in caplog.records if r.funcName == "_lost_insert"]
+    assert len(lines) == 1, caplog.text
+    assert "PRU" not in lines[0] and "KA.D" not in lines[0] and "get_epic <instrument>: " in lines[0], lines[0]
+    assert any(w in lines[0] for w in ("read back", "wrote nothing", "same epic", "two answers")), lines[0]
+
+
 def test_a_lost_insert_to_a_row_on_hold_is_refused_with_the_hold(monkeypatch):
     _lost(monkeypatch, _Row(row=(PRU, "x", "wrong company")))
     assert ig_shim.get_epic("PRU.L") is None

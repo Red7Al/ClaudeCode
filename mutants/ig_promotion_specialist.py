@@ -16,6 +16,11 @@ MUTANTS = [
       "        log.error(f\"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}\")\n        return None\n"),
     m("lost_insert_log_unmasked", IG, "log.error(f\"get_epic {hide(ticker)}: {hide_in(why, ticker, epic)}\")\n        return _no_epic",
       "log.error(f\"get_epic {ticker}: {why}\")\n        return _no_epic"),
+    # Test specialist third review (b2d3d2c): one unmask mutant per remaining _lost_insert log line, not only no-row.
+    m("lost_insert_readback_log_unmasked", IG, "log.error(f\"get_epic {hide(ticker)}: the insert wrote nothing and",
+      "log.error(f\"get_epic {ticker}: the insert wrote nothing and"),
+    m("lost_insert_same_epic_log_unmasked", IG, "cached the same epic {hide(epic)} during", "cached the same epic {epic} during"),
+    m("lost_insert_other_epic_left_in_log", IG, "{hide_in(why, ticker, epic, rows[0][0])}", "{hide_in(why, ticker, epic)}"),
     m("lost_insert_reason_without_the_epic", IG, "insert of the search result {epic} wrote nothing", "insert wrote nothing"),
     m("none_rows_read_as_written", IG, "    if len(rows or []) != 1:\n        return False\n",
       "    if rows is not None and len(rows) != 1:\n        return False\n"),
