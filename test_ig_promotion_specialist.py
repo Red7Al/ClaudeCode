@@ -309,3 +309,77 @@ def test_the_wrong_looking_email_ships_off_and_the_refusal_is_still_logged(world
     base._found(world, monkeypatch, name_ok=False)
     _, text = base._promote(caplog)
     assert world.emails == [] and "refused by rule: {'failed rule': 1}" in text and "no email was sent" in text
+
+
+# --- second review of cb34463 (test-specialist 2026-12-18) -------------------------------------------------------------
+def test_the_live_search_prefers_a_confirmed_pair_over_an_equal_other_code(monkeypatch):
+    """get_epic's scoring (LIVE path): NBIS / UD.D.YNDX.DAILY.IP is ig_shim._IDENTITY_CONFIRMED's own row, not a pin, so
+    it is reached by a search. The other candidate is CONSTRUCTED to tie on everything but the confirmed pair. Listed
+    FIRST, so without the confirmed-pair score max() would take it."""
+    other = {"epic": "UD.D.NBISX.DAILY.IP", "instrumentName": "Nebius Group NV", "expiry": "DFB",
+             "instrumentType": "SHARES", "bid": 1180.0, "offer": 1181.0}
+    confirmed = {**other, "epic": "UD.D.YNDX.DAILY.IP", "instrumentName": "Nebius Group NV (24 Hours)"}
+    db = _RaceDb([["NBIS"]])
+    _wire(monkeypatch, db)
+    monkeypatch.setattr(ig_shim, "_yahoo_name", lambda t: "Nebius Group N.V.")
+    monkeypatch.setattr(ig_shim.session, "get", lambda path, params=None, version=None: {"markets": [other, confirmed]})
+    assert ig_shim.get_epic("NBIS") == "UD.D.YNDX.DAILY.IP"
+
+
+def test_promotion_uses_the_run_start_taken_before_main_ran(monkeypatch):
+    """Rows main() checks are stamped after the start; a start taken after main would leave every one of them out."""
+    t0 = dt.datetime(2026, 12, 18, 0, 30, tzinfo=dt.timezone.utc)
+    t1 = dt.datetime(2026, 12, 18, 3, 14, tzinfo=dt.timezone.utc)
+    clock, seen = {"now": t0}, []
+
+    def main():                         # the run takes time: the clock is at t1 when it returns
+        clock["now"] = t1
+        return 0
+    monkeypatch.setattr(job, "public_log_only", lambda: None)
+    monkeypatch.setattr(job, "_now", lambda: clock["now"])
+    monkeypatch.setattr(job, "main", main)
+    monkeypatch.setattr(job, "promote", lambda start: seen.append(start) or 0)
+    assert job.run() == 0 and seen == [t0]
+
+
+def test_the_whole_run_with_promotion_writing_prints_no_instrument(world, monkeypatch, capsys):  # noqa: F811
+    """End to end through run() and the REAL public-log filter, with the write switch and the email ON, so ig_shim's own
+    loggers fire (Epic cached, the removed-row refusal, the shared-epic warning). The Actions log is public: no ticker,
+    epic or name may reach stdout/stderr. Rows CONSTRUCTED; the removed row is _removed's."""
+    import logging
+    base._found(world, monkeypatch)                                                       # written: ig_shim logs it
+    base._found(world, monkeypatch, ticker="AAPL", epic="UC.D.AAPLUS.DAILY.IP", ig_name="Aviva PLC",
+                our_name="Apple Inc.")                                                    # wrong-looking: emailed
+    base._found(world, monkeypatch, ticker="GOOGL", epic="UB.D.GOOGLUS.DAILY.IP", ig_name="Alphabet Inc",
+                our_name="Alphabet Inc.")
+    base._lookup(world, "PYPL", "UB.D.GOOGLUS.DAILY.IP")                                  # shared epic
+    world.con.execute("insert into epic_lookup_removed values ('CTY.L','KA.D.CTYX.DAILY.IP','wrong','2026-12-01',null,null)")
+    base._found(world, monkeypatch, ticker="CTY.L", epic="KA.D.CTY.DAILY.IP", ig_name="City of London",
+                our_name="City of London")                                                # removed row: ig_shim logs it
+    monkeypatch.setattr(job, "main", lambda: 0)
+    root = logging.getLogger()
+    saved, level = root.handlers[:], root.level
+    try:
+        code = job.run()
+        out = capsys.readouterr()
+    finally:
+        logging.captureWarnings(False)
+        root.handlers[:], root.level = saved, level
+    said = out.out + out.err
+    assert code == 0 and "Promotion (writing)" in said and "written: 1" in said, said
+    assert ("PRU.L", PRU, "Prudential", "SHARES") in world.stored() and len(world.emails) == 1
+    for secret in ("PRU", "AAPL", "GOOG", "PYPL", "CTY", "KA.D", "UC.D", "UB.D", "Aviva", "Alphabet", "Prudential",
+                   "City of London"):
+        assert secret not in said, secret
+
+
+# MEASURED 2026-12-18: TCAP.L and CAP.PA are in run_hvf_report.UNIVERSE. Their epics here are CONSTRUCTED (the code form
+# IG uses for a London and a Paris share; not read from IG). The lost-insert reasons quote the epic, and notify's CAP
+# needle "cap" (and SPREAD_VS_STOP's "still") match inside it, so the account holder's email gets the trade-cap advice.
+@pytest.mark.xfail(strict=True, reason="test-specialist finding 2026-12-18: a needle inside a quoted epic wins the class")
+@pytest.mark.parametrize("epic", ["KA.D.TCAP.DAILY.IP", "ED.D.CAPFR.DAILY.IP"])
+def test_a_lost_insert_reason_quoting_an_epic_keeps_the_no_epic_class(epic):
+    import notify
+    why = f"the insert of the search result {epic} wrote nothing and no epic_lookup row with an epic was found, so it was not used"
+    reason = ig_shim._missing_epic_alert(why, "Check epic_lookup / config.EPIC_MAP")
+    assert notify._classify_missed_trade(f"[working order] {reason}")[0] == "NO_EPIC"

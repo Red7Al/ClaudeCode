@@ -88,7 +88,7 @@ MUTANTS = [
         m("flags_not_checked", JOB, "    if failed:\n        return \"failed rule\"", "    if False:\n        return \"failed rule\""),
         m("mixed_types_allowed", JOB, "    if len(expected) > 1:", "    if False:"),
         m("verdict_not_rechecked", JOB, "    if verdict != \"PROVEN\":", "    if False:"),
-        m("any_code_promoted", JOB, "    if not ig_shim.epic_body_match(ticker, epic):", "    if False:"),
+        m("any_code_promoted", JOB, "    if not ig_shim.epic_code_confirmed(ticker, epic):", "    if False:"),
         m("us_body_not_own_code", "ig_shim.py", "\"us\" if mid == body + \"US\" else None", "None"),
         m("hk_zeros_kept", "ig_shim.py", "body = f\"{int(hk.group(1))}HK\"", "pass"),
         m("different_epic_allowed", JOB, "    if stored:\n        return (\"already stored\"",
@@ -109,7 +109,12 @@ MUTANTS = [
         m("expired_proof_promoted", JOB, "PROVEN_SQL = \"verdict = 'proven' and checked_at >= :since\"",
           "PROVEN_SQL = \"verdict = 'proven' and :since is not null\""),
         m("older_runs_promoted", JOB, "and checked_at >= :run_start", "and :run_start is not null"),
-        m("cache_overwrites", "ig_shim.py", "on conflict (ticker) do nothing returning ticker",
+        # Re-anchored 2026-12-18 (test-specialist) after cb34463: the mutant is the OLD Step 3, an unconditional overwrite.
+        m("cache_overwrites", "ig_shim.py",
+          "on conflict (ticker) do update set epic = excluded.epic,\n"
+          "                 description = coalesce(nullif(epic_lookup.description, ''), excluded.description),\n"
+          "                 market_type = coalesce(nullif(epic_lookup.market_type, ''), excluded.market_type)\n"
+          "               where epic_lookup.epic = '' returning ticker",
           "on conflict (ticker) do update set epic=excluded.epic returning ticker"),
         m("lost_race_counted_written", JOB, "                refusal = \"row not written\"", "                _unused = \"row not written\""),
         m("no_email", JOB, "        if wrong:\n            _alert_wrong", "        if False:\n            _alert_wrong"),
