@@ -44,7 +44,7 @@ def main(argv) -> int:
             try:
                 rc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider",
                                      "-m", "not live_state", *m["tests"]], cwd=tmp, env=env,
-                                    capture_output=True, text=True).returncode
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace").returncode
             finally:
                 path.write_text(original, encoding="utf-8")
             results.append((m["id"], {0: "SURVIVED", 1: "KILLED"}.get(rc, f"ERROR (pytest exit {rc})")))

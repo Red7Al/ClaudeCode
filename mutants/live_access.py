@@ -1,6 +1,8 @@
 """Mutants for the P-24 safeguard 1 live-access gate (db_pool.live_access and its call sites). Test specialist 2026-12-05.
 Run: ./.venv/Scripts/python.exe mutation_check.py mutants/live_access.py
-Each mutant opens one hole in the gate (or changes what an order PUT sends); a test must turn red."""
+Each mutant opens one hole in the gate (or changes what an order PUT sends); a test must turn red.
+Re-anchored 2026-12-18 on the P-160 trade_email.py/notify.py (each refused exit now records the email first); the
+two *_record_only mutants are new: the refusal is recorded but the send goes ahead."""
 T = ["test_live_access.py", "test_order_put_transport.py"]
 
 
@@ -65,11 +67,17 @@ MUTANTS = [
     m("secrets_switch_copied", "app_secrets.py", "            if is_process_switch(k):", "            if False:"),
     m("email_gate_deleted", "trade_email.py", '        db_pool.live_access("email", write=True)', "        pass  # "),
     m("email_gate_is_read", "trade_email.py", 'db_pool.live_access("email", write=True)', 'db_pool.live_access("email", write=False)'),
-    m("email_allowed_lets_the_refusal_escape", "trade_email.py", "    except db_pool.LiveAccessRefused as refused:\n        log.warning(f\"email not sent", "    except ZeroDivisionError as refused:\n        log.warning(f\"email not sent"),
-    m("simple_email_ungated", "trade_email.py", "        if not email_allowed(subject):\n            return False\n        try:", "        try:"),
+    m("email_allowed_lets_the_refusal_escape", "trade_email.py", "    except db_pool.LiveAccessRefused as refused:\n        import log_mask\n        log.warning(f\"email not sent", "    except ZeroDivisionError as refused:\n        import log_mask\n        log.warning(f\"email not sent"),
+    m("simple_email_ungated", "trade_email.py",
+      "        if not email_allowed(subject):\n            return done(\"refused\", \"db_pool.live_access refused email\")\n", ""),
+    m("simple_email_refusal_record_only", "trade_email.py",
+      "            return done(\"refused\", \"db_pool.live_access refused email\")\n",
+      "            done(\"refused\", \"db_pool.live_access refused email\")\n"),
     m("trade_email_ungated", "trade_email.py",
-      "        if not email_allowed(subject):      # first thing after the subject exists: no charts are built for a refused send\n            return False\n", ""),
-    m("alert_email_ungated", "notify.py", "    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection\n        return False\n", ""),
+      "        if not email_allowed(subject):      # first thing after the subject exists: no charts are built for a refused send\n            record_email(\"trade\", subject, rcpts, \"refused\", \"db_pool.live_access refused email\")\n            return False\n", ""),
+    m("alert_email_ungated", "notify.py", "    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection\n        return withheld(\"refused\", \"alert not emailed -- live access refused\")\n", ""),
+    m("alert_refusal_record_only", "notify.py", "        return withheld(\"refused\", \"alert not emailed -- live access refused\")\n",
+      "        withheld(\"refused\", \"alert not emailed -- live access refused\")\n"),
     m("gmail_pwd_change_ungated", "hvf_web/web_users.py",
       "        if not trade_email.email_allowed(subject):      # P-24: the same gate as every other email\n            return\n", ""),
     m("gmail_reset_code_ungated", "hvf_web/web_users.py",
@@ -89,6 +97,6 @@ MUTANTS = [
     # test-specialist re-review mutants (scratchpad mutants_ts.py): the gate reads db_pool's own .env, and sits before the count read
     m("ts_dotenv_usecwd", "db_pool.py", "path = dotenv.find_dotenv()", "path = dotenv.find_dotenv(usecwd=True)"),
     m("ts_alert_gate_after_count", "notify.py",
-      "    import trade_email\n    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection\n        return False\n    import hashlib\n    import json\n    import config_store\n",
-      "    import hashlib\n    import json\n    import config_store\n    _x = config_store.get_value('k', '')\n    import trade_email\n    if not trade_email.email_allowed(subject):\n        return False\n"),
+      "    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection\n        return withheld(\"refused\", \"alert not emailed -- live access refused\")\n    import hashlib\n    import json\n    import config_store\n",
+      "    import hashlib\n    import json\n    import config_store\n    _x = config_store.get_value('k', '')\n    if not trade_email.email_allowed(subject):      # before the count is read: that read is a database connection\n        return withheld(\"refused\", \"alert not emailed -- live access refused\")\n"),
 ]

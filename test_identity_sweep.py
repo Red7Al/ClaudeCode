@@ -761,7 +761,9 @@ def test_only_yahoos_quote_not_found_is_no_name_any_other_http_error_is_unreacha
     monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
     monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
     monkeypatch.delenv("HVF_WEB_TIER", raising=False)
-    monkeypatch.setattr(yf.config.debug, "hide_exceptions", True)     # yfinance's default
+    # setitem on the store behind the proxy: pytest 9.2.0 undoes setattr on yfinance 1.7.0's NestedConfig with a
+    # delattr that raises, which also leaves every other patch of the test in place (test specialist 2026-12-18)
+    monkeypatch.setitem(yf.config.debug.data, "hide_exceptions", True)     # yfinance's default
     assert ig_shim._yahoo_name("HAB.DE") == ""
     assert yf.config.debug.hide_exceptions is True
     assert ("HAB.DE" in ig_shim._YNAME_CACHE) is cached
@@ -793,7 +795,7 @@ def test_the_yfinance_switch_is_put_back_to_what_it_was_not_to_the_default(monke
     monkeypatch.setattr(ig_shim, "_YNAME_CACHE", {})
     monkeypatch.setattr(ig_shim, "_YNAME_WHY", {})
     monkeypatch.delenv("HVF_WEB_TIER", raising=False)
-    monkeypatch.setattr(yf.config.debug, "hide_exceptions", before)
+    monkeypatch.setitem(yf.config.debug.data, "hide_exceptions", before)
     assert ig_shim._yahoo_name("HAB.DE") == ""
     assert yf.config.debug.hide_exceptions is before
     assert ig_shim._YNAME_WHY["HAB.DE"].startswith(ig_shim._WHY_UNREACHABLE) and "HAB.DE" not in ig_shim._YNAME_CACHE

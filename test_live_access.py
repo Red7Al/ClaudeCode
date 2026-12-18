@@ -325,6 +325,24 @@ def test_nothing_set_send_simple_email_sends_nothing(gate):
     assert trade_email.send_simple_email("s", "t") is False and sent == []
 
 
+@pytest.mark.parametrize("mode", [None, "read"])
+def test_a_refused_trade_email_builds_no_case_and_no_charts(gate, mode):
+    """send_trade_email asks the gate ITSELF, before the investment case and the charts (price data, matplotlib), not
+    only through send_simple_email (test specialist 2026-12-18: with its own gate deleted nothing was sent, so the
+    mutant survived). The control proves these stubs are the two steps a permitted send runs."""
+    trade_email, sent = _providers(gate)
+    built = []
+    gate.setattr(trade_email, "_investment_case", lambda *a, **k: built.append("case") or ("text", "<p>html</p>"))
+    gate.setattr(trade_email, "build_charts", lambda *a, **k: built.append("charts") or [])
+    if mode:
+        gate.setenv("HVF_LIVE", mode)
+    assert trade_email.send_trade_email("DCC.L", "BUY", {}, {"level": 1}, recipients=["a@b.c"]) is False
+    assert built == [] and sent == []
+    gate.setenv("HVF_LIVE", "1")
+    assert trade_email.send_trade_email("DCC.L", "BUY", {}, {"level": 1}, recipients=["a@b.c"]) is True
+    assert built == ["case", "charts"] and len(sent) == 1
+
+
 def test_an_allowed_process_still_sends_email(gate):
     trade_email, sent = _providers(gate)
     gate.setenv("HVF_LIVE", "1")
