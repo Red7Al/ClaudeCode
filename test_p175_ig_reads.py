@@ -191,4 +191,7 @@ def test_a_working_orders_read_with_no_result_set_aborts_the_pass(monkeypatch, c
     import test_order_bridge_positions_specialist3 as s3
     rc, placed, asked = s3._run(monkeypatch, caplog, s3._RowsDb(None))
     assert rc == 1 and placed == [] and asked == []
-    assert "working_orders read returned no result set; refusing to place this pass" in caplog.text
+    assert ("working_orders lookup failed (working_orders read returned no result set); refusing to place this pass"
+            in caplog.text), caplog.text
+    # P-202 P3: the refusal is stated once, not wrapped inside itself
+    assert "refusing to place this pass); refusing to place this pass" not in caplog.text, caplog.text

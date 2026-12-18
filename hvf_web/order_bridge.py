@@ -238,7 +238,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
                           "where status in ('PENDING','WATCHING') and user_id = any(:ids)",
                           ids=account_scope.row_identities(owner))
             if rows is None:   # P-175 (D): no result set is not "no rows"
-                raise IdentityUnresolved("working_orders read returned no result set; refusing to place this pass")
+                # Plain RuntimeError: the except below wraps it in IdentityUnresolved, so the wording is not doubled.
+                raise RuntimeError("working_orders read returned no result set")
             from_table = {r[0] for r in (rows or [])}
             _note_source(sources, from_table, "working_orders row (PENDING/WATCHING)")
             skip |= from_table

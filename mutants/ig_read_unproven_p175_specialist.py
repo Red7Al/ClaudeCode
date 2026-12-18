@@ -31,4 +31,7 @@ MUTANTS = [
       "f\"{len(unnamed)} not named (details emailed) {[epic_of(x) for x in unnamed]}\")"),
     m("missing_count_off", "ig_shim.py", "    if missing:\n        log.warning(f\"epic_lookup: {missing}",
       "    if False:\n        log.warning(f\"epic_lookup: {missing}"),
+    m("no_result_wording_doubled", "hvf_web/order_bridge.py",
+      "                raise RuntimeError(\"working_orders read returned no result set\")",
+      "                raise IdentityUnresolved(\"working_orders read returned no result set; refusing to place this pass\")"),
 ]
