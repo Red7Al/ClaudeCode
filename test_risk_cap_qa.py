@@ -267,6 +267,26 @@ def test_a_failed_skip_alert_log_is_unchanged_by_the_line_mask(monkeypatch, capl
 
 
 @pytest.mark.usefixtures("empty_database")
+def test_a_failed_skip_alert_through_the_real_actions_formatter_shows_no_instrument_or_error_text(monkeypatch, caplog):
+    """Test specialist 2026-12-18: the line as a GitHub Actions log writes it -- log_mask.install()ed, a stamp format --
+    not only getMessage(). An error whose own words quote the instrument (as a real one can) must not reach the public
+    log: a traceback (log.exception / exc_info=True) would print "RuntimeError: CVX ..." mid-line, which the line
+    mask does not recognise. Kills mutants/p104_skip_alert_log.py log_exception_traceback and exc_info_true."""
+    import logging
+    import log_mask
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(logging.Formatter, "format", logging.Formatter.format)   # restored after the test
+    log_mask.install()
+    with caplog.at_level("ERROR", logger="ig_shim"):
+        _bridge_place(monkeypatch, alert_raises=RuntimeError("CVX epic UC.D.CVXUS.CASH.IP: smtp down for alex@example.com"))
+    recs = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(recs) == 1 and recs[0].exc_info is None
+    out = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s").format(recs[0])
+    assert "<instrument>: the skipped-order alert FAILED (RuntimeError)" in out and "not emailed" in out
+    assert "CVX" not in out and "smtp down" not in out and "alex@" not in out and "<email>" not in out
+
+
+@pytest.mark.usefixtures("empty_database")
 def test_create_an_order_with_the_owners_size_still_places_at_that_size(monkeypatch):
     out, placed, alerts = _bridge_place(monkeypatch, size_override=0.04)
     assert out and out.get("deal_id") == "D1" and len(placed) == 1
