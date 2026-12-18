@@ -453,17 +453,16 @@ table first exists, re-run `build_data_dictionary.py`.
 **Promotion into `epic_lookup` (`promote()`, after every run; asks IG nothing).** The write switch
 `run_ig_listing_evidence.PROMOTE_WRITE` is **off**: it reports what it would write and writes nothing; switching it on
 is instrument-master's decision. It considers only rows with outcome `found` and verdict `proven` checked in that same
-run, and adds a row only when none exists (`ig_shim.cache_epic`; an existing row is never changed). Each refusal is
+run, and adds a row only when none exists, or fills a row whose epic is empty (`ig_shim.cache_epic`; a row that has an epic is never changed; `get_epic`'s Step 3 uses the same writer: when the insert wrote nothing it reads the row back, uses an equal epic, and refuses a different one, keeping the row and alerting). Each refusal is
 counted by rule: `not scanned`; `order hold`; `removed row` / `removed table unreadable` (refused whatever
 `EPIC_REMOVED_ENFORCE` says, and nothing at all is written while that block is off); `failed rule` (a stored price,
 market, type or name result is not true); `mixed IG types` (its markets expect different types); `identity verdict`
-(asked again); `code is not the ticker's` (IG's epic body is neither the ticker's code nor that code + `US`, so most
-suffixed tickers other than `.L` and `.HK` need a person); `already stored`; `different epic`; `shared epic` (another
+(asked again); `code is not the ticker's` (IG's epic body is neither the ticker's code nor that code + `US`, and the pair is not a verified pin, a hand-confirmed pair or a heuristic pin -- `ig_shim.epic_code_confirmed`; so most
+suffixed tickers other than `.L` and `.HK` need a person; counted and logged, not emailed); `already stored`; `different epic`; `shared epic` (another
 ticker has it stored, pinned, hand-confirmed or in any evidence row; no exceptions); `same company` (its other symbol, `_SUCCESSOR_SYMBOLS`, already has an epic); `newer evidence differs`;
 `later attempt failed`; `row not written`. The wrong-looking ones (`failed rule`, `identity verdict`,
-`code is not the ticker's`, `different epic`, `shared epic`, `same company`, `newer evidence differs`) go in one email a run, which also names promotable
-tickers with no market cap or sector (the log has only their counts; with nothing wrong-looking the names are not
-listed anywhere). The job fails when a table it must check cannot be read.
+`different epic`, `shared epic`, `same company`, `newer evidence differs`): the email for them is OFF (`run_ig_listing_evidence.WRONG_ALERT_EMAIL = False`, owner 2026-12-17: logs first): the run only logs their count. Switched on, it is one email a run, which also names promotable
+tickers with no market cap or sector (the log has only their counts). The job fails when a table it must check cannot be read.
 
 **First night, and enabling the schedule.** The cron-job.org job is created switched OFF
 (`setup_cronjobs.CREATE_DISABLED`; mode `create-missing`). Cron Watch skips a disabled job, so check the first run

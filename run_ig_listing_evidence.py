@@ -38,8 +38,10 @@ PROVEN_SQL = "verdict = 'proven' and checked_at >= :since"      # a proof lasts 
 PROMOTE_WRITE = False           # OFF: promote() writes nothing. Switching it on is instrument-master's decision.
 QUEUE_FIRST_DAYS = 2            # a ticker an order was refused for this recently is checked first
 # Refusals that say the code may be another instrument's: emailed. Every other refusal is only counted.
-WRONG_LOOKING = {"failed rule", "identity verdict", "code is not the ticker's", "different epic", "shared epic",
-                 "same company", "newer evidence differs"}
+WRONG_LOOKING = {"failed rule", "identity verdict", "different epic", "shared epic", "same company",
+                 "newer evidence differs"}
+CODE_FORM = "code is not the ticker's"   # counted and logged, not emailed (data-quality): a person confirms it
+WRONG_ALERT_EMAIL = False       # OFF: _alert_wrong logs and counts, sends nothing (owner 2026-12-17: logs first)
 REMOVED_UNREADABLE = "epic_lookup_removed could not be read"    # how ig_shim._removed_epic_refusal starts that answer
 
 # Owner 2026-11-21 "Asia last": non-Asian groups, then ASX, then Asia. A market not named here goes just before ASX.
@@ -312,8 +314,8 @@ def _promotion_refusal(row: dict, markets: list):
                                        price_match=bool(row["price_ok"]))
     if verdict != "PROVEN":
         return "identity verdict", verdict
-    if not ig_shim.epic_body_match(ticker, epic):
-        return "code is not the ticker's", "a person must confirm it"
+    if not ig_shim.epic_code_confirmed(ticker, epic):
+        return CODE_FORM, "a person must confirm it"
     stored = ig_shim.stored_epic(ticker, {ticker: r[0] for r in stored_rows})
     if stored:
         return ("already stored", "") if stored == epic else ("different epic", f"{stored} is stored or pinned")
@@ -394,6 +396,9 @@ def promote(run_start: datetime) -> int:
 
 def _alert_wrong(wrong: list, backfills) -> None:
     """One email a run for the refusals that look wrong. `backfills`: _missing_backfills, None when not reached."""
+    if not WRONG_ALERT_EMAIL:
+        log.info(f"{len(wrong)} wrong-looking refusals; WRONG_ALERT_EMAIL is off, so no email was sent")
+        return
     from notify import alert_system_error
     detail = "\n".join(wrong)
     no_cap, no_sector = backfills or (None, None)

@@ -73,7 +73,7 @@ NOTES = {
         "Carries NO RVOL, VolumeScore, Quality or R:R columns. Those are resolved at read time from the "
         "squeeze_history trigger that caused the order (server._attach_setup_metrics)."),
     "epic_lookup": ("Ticker -> IG epic, with the IG instrument description.",
-                    "ig_shim.cache_epic: on demand, and the evidence job's promotion (write switch off); verified "
+                    "ig_shim.cache_epic (inserts a row, or fills one with an empty epic): on demand, and the evidence job's promotion (write switch off); verified "
                     "nightly by the data-quality audit.",
                     "The identity check here is what catches an epic mapped to the WRONG COMPANY."),
     "ig_listing_evidence": (

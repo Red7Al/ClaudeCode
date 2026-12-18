@@ -64,6 +64,7 @@ def world(monkeypatch):
     monkeypatch.setattr("db_pool.get_db", lambda: db)
     monkeypatch.setattr(ig_shim, "EPIC_REMOVED_ENFORCE", True)
     monkeypatch.setattr(job, "PROMOTE_WRITE", True)
+    monkeypatch.setattr(job, "WRONG_ALERT_EMAIL", True)     # the email tests; the shipped default is off
     monkeypatch.setattr(job, "_now", lambda: NOW)
     monkeypatch.setattr(web_store, "read_json_store", lambda k: (True, {"PRU.L": "Financials"}))
     monkeypatch.setattr(notify, "alert_system_error", lambda *a, **k: emails.append((a, k)))
@@ -201,7 +202,7 @@ def test_a_proven_row_on_another_code_goes_to_a_person(world, monkeypatch, caplo
     _found(world, monkeypatch, ticker=ticker, epic=epic, ig_name=ig_name, our_name=our_name)
     _, text = _promote(caplog)
     assert "refused by rule: {\"code is not the ticker's\": 1}" in text and world.stored() == []
-    assert ticker in world.emails[0][0][3]
+    assert world.emails == []       # counted and logged, not emailed (data-quality 2026-12-18)
 
 
 @pytest.mark.parametrize("ticker,epic,match", [
@@ -292,7 +293,8 @@ def test_with_the_removed_block_off_no_clean_row_is_written(world, monkeypatch, 
 
 def test_one_email_a_run_and_nothing_about_an_instrument_in_the_public_log(world, monkeypatch, caplog):
     _found(world, monkeypatch, ig_name="Aviva PLC")
-    _found(world, monkeypatch, ticker="CTY.L", epic="KA.D.CLIG.DAILY.IP", ig_name="City of London", our_name="City of London")
+    _found(world, monkeypatch, ticker="CTY.L", epic="KA.D.CLIG.DAILY.IP", ig_name="City of London", our_name="City of London",
+           name_ok=False)
     _found(world, monkeypatch, ticker="AAPL", epic="UC.D.AAPLUS.DAILY.IP", ig_name="Apple Inc", our_name="Apple Inc.")
     _, text = _promote(caplog)
     assert len(world.emails) == 1

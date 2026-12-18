@@ -2262,15 +2262,19 @@ def stored_epic(ticker: str, cached: dict) -> Optional[str]:
 
 
 def cache_epic(ticker: str, epic: str, description: str, market_type: str) -> bool:
-    """THE writer of a new epic_lookup row (get_epic's Step 3 and the evidence job's promotion). Insert only: an
-    existing row is never changed. True when exactly this one row was written, False when the ticker already had a row.
-    A database error raises."""
+    """THE writer of an epic_lookup row (get_epic's Step 3 and the evidence job's promotion). Inserts a new row, or fills
+    a row whose epic is empty (its description and market type are kept when it has them). A row that already has an
+    epic is never changed. True when exactly this one row was written or filled, False when the ticker already had an
+    epic. A database error raises."""
     db = get_db()
     try:
         rows = db.run(
             """insert into epic_lookup (ticker, epic, description, market_type)
                values (:v_ticker, :v_epic, :v_desc, :v_mtype)
-               on conflict (ticker) do nothing returning ticker""",
+               on conflict (ticker) do update set epic = excluded.epic,
+                 description = coalesce(nullif(epic_lookup.description, ''), excluded.description),
+                 market_type = coalesce(nullif(epic_lookup.market_type, ''), excluded.market_type)
+               where epic_lookup.epic = '' returning ticker""",
             v_ticker=ticker, v_epic=epic, v_desc=description, v_mtype=market_type   # key = ORIGINAL ticker (.L kept)
         )
     finally:
@@ -2279,6 +2283,14 @@ def cache_epic(ticker: str, epic: str, description: str, market_type: str) -> bo
         return False
     log.info(f"Epic cached: {ticker} → {epic}")
     return True
+
+
+def epic_code_confirmed(ticker: str, epic: str) -> bool:
+    """The code-form rule, waived where the pair is already confirmed: IG's code carries the ticker's own code
+    (epic_body_match), or the pair is a verified pin or a heuristic pin (EWG.L, NBIS, MGM have codes of another form).
+    Waives ONLY the code form: never an order hold, a removed row, a shared epic, the same company or a different epic."""
+    return bool(epic_body_match(ticker, epic) or _is_verified_epic(ticker, epic)
+                or _EPIC_HEURISTIC_PINS.get(ticker) == epic)
 
 
 def epic_body_match(ticker: str, epic: str) -> Optional[str]:
@@ -2466,6 +2478,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
             s += 4                      # exact ticker in epic body
         elif match == "us":
             s += 2 if not is_uk else -8 # US listing of the same ticker
+        elif epic_code_confirmed(ticker, epic_str):
+            s += 4                      # a pinned or verified pair whose code has another form (EWG.L, NBIS, MGM)
         if m.get("expiry") == "DFB":
             s += 2                      # rolling daily bet, what we trade
         if is_uk and epic_str.startswith("KA.D."):
@@ -2587,12 +2601,36 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # Step 3 — Write back to Supabase cache. A row that appeared while IG was being searched wins, and this call is
     # refused: two different answers for one ticker are not ordered on.
     if not cache_epic(ticker, epic, description, market_type):
-        why = (f"epic_lookup already has a row for this ticker (cached by another process during this search, or a row "
-               f"with no epic), so the search result {epic} was not used")
+        return _lost_insert(ticker, epic)
+    return epic
+
+
+def _lost_insert(ticker: str, epic: str):
+    """Step 3's insert wrote nothing: read the row that won and decide. Its epic equal to this search's is used; a
+    different one is refused and kept, with an alert; no usable row, or an unreadable one, is refused naming why. The
+    unconfirmed epic is never returned without the row confirming it."""
+    try:
+        rows, hold = _epic_row(ticker)
+    except Exception as exc:
+        log.error(f"get_epic {ticker}: the insert wrote nothing and epic_lookup could not be read back "
+                  f"({type(exc).__name__})")
+        return _no_epic(ticker, f"the insert wrote nothing and epic_lookup could not be read back to confirm the search "
+                                f"result {epic} ({type(exc).__name__}), so it was not used")
+    if hold:
+        return _no_epic(ticker, hold)
+    if not rows:
+        why = (f"the insert of the search result {epic} wrote nothing and no epic_lookup row with an epic was found, "
+               "so it was not used")
         log.error(f"get_epic {ticker}: {why}")
         return _no_epic(ticker, why)
-
-    return epic
+    if rows[0][0] == epic:
+        log.info(f"get_epic {ticker}: another process cached the same epic {epic} during this search; using it")
+        return epic
+    why = (f"{_IDENTITY}epic_lookup holds {rows[0][0]} for this ticker but this search proved {epic}; two answers for "
+           "one ticker are not ordered on")
+    log.error(f"get_epic {ticker}: {why}")
+    _epic_alert(ticker, f"two IG epics for {ticker}", why)
+    return _no_epic(ticker, why)
 
 
 # ======================================================================================================================
