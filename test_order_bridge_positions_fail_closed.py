@@ -89,3 +89,39 @@ def test_a_flat_account_still_places(monkeypatch):
     monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [])
 
     assert order_bridge._already_working("Alex") == set()
+
+
+def test_an_unreadable_working_orders_table_refuses_the_pass_places_nothing_and_never_calls_ig(monkeypatch, caplog):
+    """P-194: the real run_bridge over the real MET report trigger with the real duplicate guard. The step that fails is
+    the working_orders read (the database raises). The pass must REFUSE on its own account -- nothing placed, the pass
+    aborted with the cause named, exit 1, and no IG call at all -- so the mutant `table_fail_open` dies by this
+    assertion and not by conftest's 'reached the outside world' teardown guard."""
+    import test_bridge_report_triggers as trg
+    real_working = order_bridge._already_working
+    placed = trg._wire(monkeypatch, [trg.MET_SCAN], {"MET": [trg.MET_SETUP]})
+    monkeypatch.setattr(order_bridge, "_already_working", real_working)
+    _profile(monkeypatch)
+    ig_calls = []
+    for name in ("get_working_orders", "get_open_positions"):
+        monkeypatch.setattr(ig_shim, name, lambda *a, _n=name, **k: ig_calls.append(_n) or [])
+    for verb in ("get", "post", "put", "delete", "request"):
+        monkeypatch.setattr(ig_shim.requests, verb, lambda *a, _v=verb, **k: ig_calls.append("requests." + _v))
+
+    class _DeadDb:
+        def run(self, sql, **k):
+            assert "from working_orders" in sql, sql
+            raise ConnectionError("pool exhausted")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _DeadDb())
+
+    summary = order_bridge.run_bridge()
+
+    assert placed == [], "an order went to the engine although the working_orders table was never read"
+    assert summary.get("placed") == 0 and summary.get("attempted") == 0, summary
+    assert "working_orders lookup failed (pool exhausted); refusing to place this pass" in summary.get("aborted", ""), summary
+    assert "ABORTED before placing any order - working_orders lookup failed (pool exhausted)" in caplog.text
+    assert ig_calls == [], f"the refused pass still talked to IG: {ig_calls}"
+    assert order_bridge.main() == 1

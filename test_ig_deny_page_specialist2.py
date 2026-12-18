@@ -2,7 +2,8 @@
 survived the earlier tests. The REAL IGSession and pause code run; HTTP, clock and email are test_ig_login_pause's."""
 import json
 
-from test_ig_deny_page import _accepts, _answers, _at, _deny_record, _pause, block  # noqa: F401
+import ig_shim
+from test_ig_deny_page import SINGLE, _accepts, _answers, _at, _deny_record, _pause, _subjects, block  # noqa: F401
 from test_ig_login_pause import T0, ig  # noqa: F401
 
 MIN = 60
@@ -39,3 +40,16 @@ def test_an_accepted_login_keeps_the_block_pages_for_the_three_in_150_minutes_co
     assert _pause(block) is None
     assert _at(block, monkeypatch, 20, 4) == "refused"
     assert _pause(block) is not None, "the third block page within 150 minutes pauses every job"
+
+
+def test_the_single_block_page_email_is_counted_in_its_own_bucket_not_the_allowance_bucket(block, monkeypatch):
+    """P-194 (mutant single_email_shares_allowance_bucket survived): the day's emailed-record entries are
+    "bucket/signature". A single block page must be recorded under ig_shim.DENY_EMAIL_BUCKET, never under the
+    request-limit pause emails' ALLOWANCE_EMAIL_BUCKET, or the two would share one per-bucket cap."""
+    assert ig_shim.DENY_EMAIL_BUCKET != ig_shim.ALLOWANCE_EMAIL_BUCKET
+    assert _at(block, monkeypatch, 0, 1) == "refused"
+    assert _subjects(block) == [SINGLE]
+    days = [k for k in block["store"] if k.startswith("alert_emails:")]
+    assert len(days) == 1, days
+    sent = json.loads(block["store"][days[0]])["sent"]
+    assert [e.split("/")[0] for e in sent] == [ig_shim.DENY_EMAIL_BUCKET], sent
