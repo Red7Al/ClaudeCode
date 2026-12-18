@@ -36,8 +36,8 @@ def git(repo, *args):
 
 
 def commit(repo, message):
-    """Commit and return the short SHA, re-rolled until audit_rules.SHA reads it as one: it takes a token with no
-    letter (or no digit) for a number, and about 1 commit in 27 has an all-digit short SHA."""
+    """Commit and return the short SHA, re-rolled until audit_rules.SHA reads it as one (only a token of letters
+    alone, about 1 commit in 1,000, is still read as a word; all-digit ids are read since P-179)."""
     git(repo, "commit", "-qm", message)
     for n in range(1, 50):
         sha = git(repo, "rev-parse", "--short=7", "HEAD")
@@ -182,3 +182,45 @@ def test_main_exit_codes(repo, tmp_path, capsys, monkeypatch):
     assert audit_rules.main(["--root", str(root), "--checks", "A4"]) == 0
     assert audit_rules.main(["--checks", "A1"]) == 2
     assert "A1 is not built" in capsys.readouterr().err
+
+
+# ---- P-179: an all-digit short commit id is a SHA too (about 1 commit in 27) ----
+def digit_commit(repo):
+    """Commit until the short id is all digits (a real all-digit id, as 6690746 in docs/STATUS.md is)."""
+    git(repo, "commit", "-qm", "digit commit\n\nclean 2956 passed")
+    for n in range(1, 400):
+        sha = git(repo, "rev-parse", "--short=7", "HEAD")
+        if sha.isdigit():
+            return sha
+        git(repo, "commit", "--amend", "-qm", "digit commit\n\nclean 2956 passed", "-m", f"re-roll {n}")
+    raise AssertionError("no all-digit short SHA in 399 tries")
+
+
+@pytest.fixture()
+def digit_repo(tmp_path):
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "trading-hvf-tests.yml").write_text(WORKFLOW, encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "code.py").write_text("x = 1\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    return tmp_path, digit_commit(tmp_path)
+
+
+def test_all_digit_sha_is_read_but_dates_and_file_names_are_not():
+    assert audit_rules.SHA.findall("pushed 6690746)") == ["6690746"]
+    assert audit_rules.SHA.findall("see `20261101.txt` and /20261201. and 20261101 and 33554432-x and v-33554432 and 1,23456789") == []
+
+
+def test_a4_all_digit_sha_is_checked_real_passes_unknown_fails(digit_repo):
+    root, sha = digit_repo
+    write_docs(root, STATUS_LINE.format(a=sha, n=2956).replace("push CI green: tests", "pushed"))
+    assert a4(root) == []
+    write_docs(root, STATUS_LINE.format(a="1234567", n=2956).replace("push CI green: tests", "pushed"))
+    found = a4(root)
+    assert len(found) == 1 and "1234567 is not a commit" in found[0][2]
+
+
+def test_a5_completed_with_all_digit_sha_passes(tmp_path):
+    line = "* P-02 INSTRUMENTS TAB: PRICE NOW BEFORE R:R -- owner 2026-11-02. DONE 6690746, deployed [Completed]\n"
+    assert audit_rules.check_a5(crdir(tmp_path, line), SERVER) == []

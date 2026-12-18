@@ -22,7 +22,13 @@ import sys
 import cr_triage
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHA = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,10}(?![0-9A-Za-z])")
+# A short commit id: 7-10 hex with a digit and a letter, OR (P-179) 7-10 digits alone (about 1 commit in 27 has an
+# all-digit short id and was skipped). An all-digit token is not read when it is a YYYYMMDD date or sits in a
+# file name / path / decimal (the neighbour is . - / ,): measured 2026-12-18, CLAUDE.md and docs/STATUS.md then hold
+# only real commits among such tokens.
+_DATE8 = r"20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?![0-9])"
+SHA = re.compile(r"(?<![0-9A-Za-z])(?:(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,10}"
+                 r"|(?<![.\-/,])(?!" + _DATE8 + r")[0-9]{7,10}(?![.\-/,]?[0-9A-Za-z]))(?![0-9A-Za-z])")
 EVIDENCE = re.compile(r"MEASURED|verified|evidence|SHIP|commit", re.I)
 MARKER_ANY = re.compile(r"\[(?:completed|in[\s-]?progress|not[\s-]?started|cancelled|canceled|requested|deferred)\b[^\]]*\]", re.I)
 PASSED = re.compile(r"(?<![\d,])(\d{1,3}(?:,\d{3})+|\d{3,6}) passed")
