@@ -77,7 +77,7 @@ def world(monkeypatch):
 def _found(db, monkeypatch, ticker="PRU.L", epic=PRU, ig_name="Prudential", our_name="Prudential plc", at=NOW, **over):
     """One evidence row, written by the job's own save()."""
     row = job._row(ticker, epic, "found", ig_name=ig_name, our_name=our_name, ig_type="SHARES", price_ok=True,
-                   market_ok=True, type_ok=True, name_ok=True)
+                   market_ok=True, type_ok=True, name_ok=True, listing_ok=True)
     row.update(verdict="proven")
     row.update(over)
     with monkeypatch.context() as m:
@@ -163,6 +163,8 @@ REFUSALS = {
     "market": ("failed rule", {"market_ok": False}),
     "type": ("failed rule", {"type_ok": False}),
     "name": ("failed rule", {"name_ok": False}),
+    "listing": ("failed rule", {"listing_ok": False}),
+    "listing, never recorded": ("failed rule", {"listing_ok": None}),
     "mixed types": ("mixed IG types", lambda db, m: db.universe.update({"Indices": ["PRU.L"]})),
     "verdict": ("identity verdict", {"ig_name": "Aviva PLC"}),
     "shared, stored": ("shared epic", lambda db, m: _lookup(db, "PRU", PRU)),
@@ -198,7 +200,7 @@ def test_each_rule_refuses_and_names_itself(world, monkeypatch, caplog, case):
 def test_a_proven_row_on_another_code_goes_to_a_person(world, monkeypatch, caplog, ticker, epic, ig_name, our_name):
     """CONSTRUCTED rows. The precondition matters: the name and market rules call each one PROVEN."""
     assert ig_shim.identity_verdict(ticker, epic, ig_name, our_name, ig_type="SHARES", expected_type="SHARES",
-                                    price_match=True) == "PROVEN"
+                                    price_match=True, listing_ok=True) == "PROVEN"
     _found(world, monkeypatch, ticker=ticker, epic=epic, ig_name=ig_name, our_name=our_name)
     _, text = _promote(caplog)
     assert "refused by rule: {\"code is not the ticker's\": 1}" in text and world.stored() == []

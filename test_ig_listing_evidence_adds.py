@@ -49,7 +49,7 @@ def test_no_held_row_comes_out_proven_even_when_type_and_price_pass(monkeypatch,
     t, epic, ig, ours, market = row
     expected = _job().IG_TYPES.get(market, "SHARES")
     assert ig_shim.identity_verdict(t, epic, ig, ours, ig_type=expected, expected_type=expected,
-                                    price_match=True) != "PROVEN"
+                                    price_match=True, listing_ok=True) != "PROVEN"
 
 
 def test_twenty_two_held_rows():
@@ -65,8 +65,8 @@ def test_the_job_gives_no_held_row_a_proven_verdict(monkeypatch, row):
     t, epic, ig, ours, market = row
     kind = _job().IG_TYPES.get(market, "SHARES")
     details = {"instrument": {"name": ig, "type": kind, "unit": "AMOUNT", "currencies": [{"code": "USD"}]},
-               "snapshot": {"bid": 100.0, "offer": 100.0, "marketStatus": "EDITS_ONLY"}}
-    _wire(monkeypatch, {f"/markets/{epic}": details}, yahoo=ours, closes=(100.0,))
+               "snapshot": {"bid": 10000.0, "offer": 10000.0, "marketStatus": "EDITS_ONLY"}}
+    _wire(monkeypatch, {f"/markets/{epic}": details}, yahoo=ours, closes=(98.0, 99.0, 100.0, 101.0, 100.0))
     got, stop = _job().collect(t, epic, market)
     assert stop is None and got["outcome"] == "listed" and got["verdict"] == "person", got["why"]
 

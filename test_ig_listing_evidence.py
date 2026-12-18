@@ -61,7 +61,7 @@ def _details(name="Prudential", kind="SHARES", bid=1180.0, offer=1181.0):
             "snapshot": {"bid": bid, "offer": offer, "marketStatus": "EDITS_ONLY"}}
 
 
-def _wire(monkeypatch, answers, yahoo="Prudential plc", closes=(1180.0,), cached=None):
+def _wire(monkeypatch, answers, yahoo="Prudential plc", closes=(1150.0, 1160.0, 1170.0, 1175.0, 1180.0), cached=None):
     """answers: search term -> list of markets, or an exception to raise."""
     db, alerts, asked = _Db(cached), [], []
 
@@ -139,7 +139,7 @@ def _job():
 EPIC = PRU["epic"]
 PATH = f"/markets/{EPIC}"
 OTHER = {**PRU, "instrumentName": "Aviva PLC"}
-RULES = ("price_ok", "market_ok", "type_ok", "name_ok")
+RULES = ("price_ok", "market_ok", "type_ok", "name_ok", "listing_ok")
 
 
 def test_a_stored_code_that_passes_all_four_rules_is_proven(monkeypatch):
@@ -150,7 +150,7 @@ def test_a_stored_code_that_passes_all_four_rules_is_proven(monkeypatch):
     assert (row["ig_name"], row["ig_type"], row["ig_currency"], row["ig_unit"], row["ig_status"]) == \
         ("Prudential", "SHARES", "GBP", "AMOUNT", "EDITS_ONLY")
     assert (row["bid"], row["offer"], row["closes"], row["matched_close"], row["price_scale"]) == \
-        (1180.0, 1181.0, "[1180.0]", 1180.0, 1)
+        (1180.0, 1181.0, "[1150.0, 1160.0, 1170.0, 1175.0, 1180.0]", 1180.0, 1)
     assert (row["our_name"], row["our_name_source"]) == ("Prudential plc", "Yahoo longName/shortName")
     assert all(row[r] for r in RULES) and row["why"] is None
 
@@ -160,7 +160,7 @@ def test_a_stored_code_that_passes_all_four_rules_is_proven(monkeypatch):
     (_details(bid=None, offer=None), "Prudential plc", EPIC, "price_ok"),
     (_details(kind="INDICES"), "Prudential plc", EPIC, "type_ok"),
     (_details(), "Prudential plc", "UA.D.PRUUS.DAILY.IP", "market_ok"),
-    (_details(name="Prudential Bank PLC"), "Prudential plc", EPIC, "name_ok"),    # one shared word is not strict
+    (_details(name="Aviva Bank PLC"), "Prudential plc", EPIC, "name_ok"),         # no word in common, though the code is its own
     (_details(), "", EPIC, "name_ok"),                                            # no name of our own
     (_details(name="PRU"), "PRU", EPIC, "name_ok"),                               # the symbol is not a name
 ])
@@ -173,7 +173,7 @@ def test_any_failed_rule_goes_to_a_person_and_says_which(monkeypatch, details, y
     assert [r for r in RULES if not row[r]] == [failed]
     assert row["why"].startswith("verdict ")
     assert {"price_ok": "; price:", "type_ok": "; type:", "market_ok": "; wrong market:",
-            "name_ok": "; name:"}[failed] in row["why"]
+            "name_ok": "; name:", "listing_ok": "; listing:"}[failed] in row["why"]
 
 
 def test_a_404_on_a_stored_code_is_evidence_for_a_person(monkeypatch):
@@ -461,7 +461,8 @@ def test_an_error_never_overwrites_evidence(monkeypatch, outcome):
 def test_the_columns_written_exist_and_the_job_is_scheduled():
     import ast
     import run_schema
-    sql = dict(run_schema.MIGRATIONS)["ig_listing_evidence: create"]
+    migrations = dict(run_schema.MIGRATIONS)
+    sql = migrations["ig_listing_evidence: create"] + migrations["ig_listing_evidence: add listing_ok"]
     assert all(f"{c} " in sql for c in _job().FIELDS + ["attempted_at", "checked_at"])
     assert "ig_listing_evidence: row level security" in dict(run_schema.MIGRATIONS)
     tree = ast.parse(open("setup_cronjobs.py", encoding="utf-8").read())
@@ -498,7 +499,7 @@ def test_a_name_search_of_only_other_markets_does_not_alert(monkeypatch):
 ])
 def test_the_one_verdict(ticker, epic, ig, ours, kind, expected, price, verdict):
     assert ig_shim.identity_verdict(ticker, epic, ig, ours, ig_type=kind, expected_type=expected,
-                                    price_match=price) == verdict
+                                    price_match=price, listing_ok=True) == verdict
 
 
 def test_without_the_evidence_nothing_is_proven():
@@ -573,7 +574,8 @@ def test_equal_names_are_possibly_copied_only_on_the_website(monkeypatch, web, v
     if web:
         monkeypatch.setenv("HVF_WEB_TIER", web)
     row = ("PRU.L", EPIC, "Prudential PLC", "Prudential plc")
-    assert ig_shim.identity_verdict(*row, ig_type="SHARES", expected_type="SHARES", price_match=True) == verdict
+    assert ig_shim.identity_verdict(*row, ig_type="SHARES", expected_type="SHARES", price_match=True,
+                                    listing_ok=True) == verdict
     assert ig_shim.identity_verdict(*row) == without_evidence
 
 

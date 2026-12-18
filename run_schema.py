@@ -696,6 +696,12 @@ MIGRATIONS = [
         "our_name_source text, price_ok boolean, market_ok boolean, type_ok boolean, name_ok boolean, terms text, "
         "why text, last_error text, PRIMARY KEY (ticker, epic))"
     ),
+    # The proof's listing rule (P-204): the code does not expire and IG's market status is not OFFLINE. Nullable: a row
+    # checked before this column existed has none, and a null is never proof (identity_verdict needs True).
+    (
+        "ig_listing_evidence: add listing_ok",
+        "ALTER TABLE ig_listing_evidence ADD COLUMN IF NOT EXISTS listing_ok boolean"
+    ),
     (
         "ig_listing_evidence: row level security",
         "ALTER TABLE ig_listing_evidence ENABLE ROW LEVEL SECURITY"

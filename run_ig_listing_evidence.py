@@ -59,7 +59,7 @@ IG_TYPES = {"FX": "CURRENCIES", "Crypto": "CURRENCIES", "Indices": "INDICES", "C
 
 FIELDS = ["ticker", "epic", "outcome", "verdict", "ig_name", "ig_type", "ig_currency", "ig_unit", "ig_status", "bid",
           "offer", "closes", "matched_close", "price_scale", "our_name", "our_name_source", "price_ok", "market_ok",
-          "type_ok", "name_ok", "terms", "why", "last_error"]
+          "type_ok", "name_ok", "listing_ok", "terms", "why", "last_error"]
 
 
 def _now() -> datetime:
@@ -164,29 +164,34 @@ def check_pair(ticker: str, epic: str, market: str, outcome: str) -> dict:
         raise ConnectionError(source)
     closes = ig_shim._last_close(ticker)
     bid, offer = snapshot.get("bid"), snapshot.get("offer")
-    matched = ig_shim._price_match({"bid": bid, "offer": offer}, closes)
+    currency = ",".join(str(c.get("code")) for c in instrument.get("currencies") or [])
+    matched, detail = ig_shim._price_match({"bid": bid, "offer": offer}, closes, currency=currency)
+    price_cause, scale = (detail, None) if matched is None else (None, detail)   # (close, scale) or (None, cause)
+    listing_cause = ig_shim.listing_refusal(epic, snapshot.get("marketStatus"))
     ig_name, ig_type = instrument.get("name"), instrument.get("type")
     expected = IG_TYPES.get(market, "SHARES")
     verdict = ig_shim.identity_verdict(ticker, epic, ig_name, name, ig_type=ig_type, expected_type=expected,
-                                       price_match=matched is not None)
+                                       price_match=price_cause is None, listing_ok=listing_cause is None)
     # Each rule's own result, from the same functions identity_verdict asks.
-    rules = {"price_ok": matched is not None,
+    rules = {"price_ok": price_cause is None,
              "market_ok": not ig_shim._wrong_market(ticker, epic, ig_name, name),
              "type_ok": ig_type == expected,
-             "name_ok": ig_shim.name_confirmed(ticker, epic, ig_name, name)}
-    failed = {"price_ok": f"price: bid {bid} offer {offer} against closes {closes}",
+             "name_ok": ig_shim.name_confirmed(ticker, epic, ig_name, name, proof=True),
+             "listing_ok": listing_cause is None}
+    failed = {"price_ok": f"price: {price_cause} (bid {bid} offer {offer}, closes {closes})",
               "market_ok": "wrong market: another market's listing or another company's code",
               "type_ok": f"type: IG says {ig_type}, {market} needs {expected}",
-              "name_ok": f"name: IG '{ig_name}' against '{name}' ({source})"}
+              "name_ok": f"name: IG '{ig_name}' against '{name}' ({source})",
+              "listing_ok": f"listing: {listing_cause}"}
     hold = ig_shim._epic_row(ticker)[1]           # THE order-hold decision: a held ticker is never proven
     proven = verdict == "PROVEN" and not hold
     why = "; ".join(([hold] if hold else []) + [f"verdict {verdict}"]
                     + [text for rule, text in failed.items() if not rules[rule]])
     row = _row(ticker, epic, outcome, ig_name=ig_name, ig_type=ig_type,
-               ig_currency=",".join(str(c.get("code")) for c in instrument.get("currencies") or []) or None,
+               ig_currency=currency or None,
                ig_unit=instrument.get("unit"), ig_status=snapshot.get("marketStatus"), bid=bid, offer=offer,
-               closes=json.dumps(closes), matched_close=matched[0] if matched else None,
-               price_scale=matched[1] if matched else None, our_name=name or None, our_name_source=source,
+               closes=json.dumps(closes), matched_close=matched,
+               price_scale=scale, our_name=name or None, our_name_source=source,
                why=None if proven else why, **rules)
     if proven:
         row["verdict"] = "proven"
@@ -321,7 +326,7 @@ def _promotion_refusal(row: dict, markets: list):
     removed = ig_shim._removed_epic_refusal(ticker, enforce=True)
     if removed:
         return ("removed table unreadable" if removed.startswith(REMOVED_UNREADABLE) else "removed row"), removed
-    failed = [c for c in ("price_ok", "market_ok", "type_ok", "name_ok") if not row[c]]
+    failed = [c for c in ("price_ok", "market_ok", "type_ok", "name_ok", "listing_ok") if not row[c]]
     if failed:
         return "failed rule", ", ".join(failed)
     expected = {IG_TYPES.get(m, "SHARES") for m in markets}
@@ -329,7 +334,7 @@ def _promotion_refusal(row: dict, markets: list):
         return "mixed IG types", f"{', '.join(markets)} need {', '.join(sorted(expected))}"
     verdict = ig_shim.identity_verdict(ticker, epic, row["ig_name"] or "", row["our_name"] or "",
                                        ig_type=row["ig_type"], expected_type=expected.pop(),
-                                       price_match=bool(row["price_ok"]))
+                                       price_match=bool(row["price_ok"]), listing_ok=bool(row["listing_ok"]))
     if verdict != "PROVEN":
         return "identity verdict", verdict
     if not ig_shim.epic_code_confirmed(ticker, epic):
@@ -373,7 +378,7 @@ def promote(run_start: datetime) -> int:
     order = list(_markets_by_ticker().items())
     markets = {t: [first] + [m for m, names in UNIVERSE.items() if t in names and m != first] for t, first in order}
     columns = ["ticker", "epic", "ig_name", "our_name", "ig_type", "price_ok", "market_ok", "type_ok", "name_ok",
-               "checked_at"]
+               "listing_ok", "checked_at"]
     rows = [dict(zip(columns, r)) for r in _db_run(
         f"select {', '.join(columns)} from ig_listing_evidence where outcome = 'found' and epic <> '' and {PROVEN_SQL} "
         f"and checked_at >= :run_start order by ticker, epic", since=_proof_since(), run_start=run_start)]

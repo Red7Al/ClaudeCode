@@ -1697,7 +1697,69 @@ def _name_variants(name: str) -> list:
 _STRICT_NOISE = re.compile(r"\((?:24 hours|au|asx|fr)\)| - us\b|/the\b|\bincorporated\b", re.I)
 
 
-def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str, strict: bool = False) -> bool:
+# proof=True (strict mode only; used by name_confirmed, never on the order path). Data-quality's five normalisations
+# (2026-12-18, measured on the evidence rows): S1 abbreviations, S2 trust words, S3 initials run together, S4 whole legal
+# phrases, S5 an IG venue tag that agrees with the ticker's suffix is dropped and one that does not refuses the pair.
+# "(WI)" (when issued) is deliberately NOT a venue tag: it stays, so both names must carry it.
+_PROOF_PHRASES = ("public limited company", "aktiengesellschaft", "societe anonyme", "societe europeenne",
+                  "societe en commandite par actions", "sa/nv")
+_PROOF_ABBREVIATIONS = {"cos": "companies", "cie": "compagnie", "mkts": "markets", "invmt": "investment", "glb": "global"}
+_PROOF_TRUST_WORDS = frozenset({"investment", "investments", "fund", "reit", "tr"})
+_PROOF_VENUES = {"lse": (".L",), "de": (".DE",), "xetra": (".DE",), "ger": (".DE",), "nl": (".AS",),
+                 "france": (".PA",), "fr": (".PA",), "euronext dublin": (".IR",), "us": ("",), "nasdaq": ("",),
+                 "24 hours": None, "reit": None, "au": (".AX",), "asx": (".AX",)}    # None: agrees with any suffix
+_PROOF_PAREN = re.compile(r"\([^)]*\)")
+_PROOF_DASH_VENUE = re.compile(r"\s-\s(lse|us)\s*$", re.I)
+
+
+def _ticker_suffix(ticker: str) -> str:
+    """The Yahoo exchange suffix ('.L', '.DE'); '' for a plain or class-share ticker (BRK.B)."""
+    m = re.search(r"\.([A-Z]{1,3})$", ticker)
+    return "." + m.group(1) if m and (len(m.group(1)) > 1 or ticker.endswith((".L", ".T"))) else ""
+
+
+def _venue_disagrees(venue: str, suffix: str) -> bool:
+    agrees = _PROOF_VENUES.get(venue.strip().lower())
+    return agrees is not None and suffix not in agrees
+
+
+def _proof_venue(name: str, suffix: str) -> tuple:
+    """(the name without its venue tags, True when a tag names another exchange than `suffix`)."""
+    wrong = any(_venue_disagrees(m.group(0)[1:-1], suffix) for m in _PROOF_PAREN.finditer(name))
+    name = _PROOF_PAREN.sub(lambda m: " " if m.group(0)[1:-1].strip().lower() in _PROOF_VENUES else m.group(0), name)
+    tail = _PROOF_DASH_VENUE.search(name)
+    if tail:
+        wrong = wrong or _venue_disagrees(tail.group(1), suffix)
+        name = name[:tail.start()]
+    return name, wrong
+
+
+def _proof_words(words: list) -> list:
+    """One variant's words after S1, S2, S4 and the legal-form and stop-word drop; single letters run together (S3)."""
+    text = " ".join(words)
+    for phrase in _PROOF_PHRASES:
+        text = text.replace(phrase, " ")
+    kept = [w for w in (_PROOF_ABBREVIATIONS.get(w, w) for w in text.split())
+            if w not in _NAME_LEGAL and w not in _NAME_STOPWORDS and w not in _PROOF_TRUST_WORDS]
+    out, run = [], False
+    for w in kept:
+        single = len(w) == 1 and w.isalpha()
+        if single and run:
+            out[-1] += w
+        else:
+            out.append(w)
+        run = single
+    return out
+
+
+def _proof_variants(name: str, suffix: str) -> tuple:
+    """(the name's variants as proof words, True when its venue tag disagrees with `suffix`)."""
+    name, wrong = _proof_venue(name or "", suffix)
+    return [_proof_words(ws) for ws in _name_variants(_STRICT_NOISE.sub(" ", name))], wrong
+
+
+def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str, strict: bool = False,
+                           proof: bool = False) -> bool:
     """
     True when an IG instrument name and a Yahoo company name plausibly refer to
     the SAME company for this ticker. Shared by get_epic verification and the
@@ -1709,7 +1771,12 @@ def instrument_names_match(ticker: str, ig_name: str, yahoo_name: str, strict: b
       Machines" -> IBM; false-positive fix 2026-06-12)
     Accents and transliterations are folded first (Ströer = Stroeer, L'Oréal = L'Oreal).
     strict=True: ONLY the two core names being equal once legal forms, stopwords and IG's noise are dropped.
+    proof=True (with strict): the same after the five proof normalisations above. The default is the order-path rule.
     """
+    if strict and proof:
+        suffix = _ticker_suffix(ticker)
+        (iv, wrong), (yv, _) = _proof_variants(ig_name, suffix), _proof_variants(yahoo_name, suffix)
+        return not wrong and any(a and a == b for a in iv for b in yv)
     if strict:
         iv, yv = (_name_variants(_STRICT_NOISE.sub(" ", n or "")) for n in (ig_name, yahoo_name))
 
@@ -1923,6 +1990,10 @@ def _set_name_why(ticker: str, name: str, why: str) -> None:
 # .PA 11 EC). A suffix not listed is not judged on its family.
 _SUFFIX_FAMILY = {".L": ("KA.D.",), ".T": ("AJ.D.",), ".HK": ("AC.D.",), ".DE": ("ED.D.",),
                   ".AX": ("AA.D.", "AB.D.", "AF.D."), ".AS": ("EG.D.",), ".BR": ("EA.D.",), ".PA": ("EC.D.",)}
+# IG's country code that ends a share's code body for each suffix (measured by data-quality 2026-12-18 on the evidence
+# rows: a German share ends GY, a UK share LN, and FP, NA, BB for the others).
+# Read only by epic_body_match(country=True), i.e. by the proof, never by an order.
+_SUFFIX_COUNTRY = {".L": "LN", ".DE": "GY", ".PA": "FP", ".AS": "NA", ".BR": "BB"}
 _US_FAMILIES = tuple(f"S{c}.D." for c in "ABCDEFGHI") + tuple(f"U{c}.D." for c in "ABCD")
 
 
@@ -1992,14 +2063,25 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
 _SHARE_FAMILIES = tuple(f for families in _SUFFIX_FAMILY.values() for f in families) + _US_FAMILIES
 
 
-def name_confirmed(ticker: str, epic: str, ig_name: str, yahoo_name: str) -> bool:
+def name_confirmed(ticker: str, epic: str, ig_name: str, yahoo_name: str, proof: bool = False) -> bool:
     """The name rule: the same core name (strict), from two sources -- or waived, by a pin or _IDENTITY_CONFIRMED pair,
-    or by a heuristic pin outside the share families (FX, indices: there is no company to name)."""
+    or by a heuristic pin outside the share families (FX, indices: there is no company to name).
+    proof=True (only the evidence verdict and the evidence job ask): the strict match also takes the proof
+    normalisations, and the code being the ticker's own with the lenient name match is enough too (data-quality
+    2026-12-18). Without it the sweep's answers are unchanged (a plain-US code with a differing name is NAME_REVIEW)."""
     if _is_verified_epic(ticker, epic) or (_EPIC_HEURISTIC_PINS.get(ticker) == epic
                                            and not epic.startswith(_SHARE_FAMILIES)):
         return True
-    return not _names_unusable(ig_name, yahoo_name) \
-        and instrument_names_match(ticker, ig_name, yahoo_name, strict=True)
+    if _names_unusable(ig_name, yahoo_name):
+        return False
+    if not proof:
+        return instrument_names_match(ticker, ig_name, yahoo_name, strict=True)
+    if instrument_names_match(ticker, ig_name, yahoo_name, strict=True, proof=True):
+        return True
+    # The code is the ticker's own (with IG's country code for a suffix, or a plain US share's) and the names share a word.
+    own_code = (any(ticker.endswith(sfx) for sfx in _SUFFIX_COUNTRY) or _is_plain_us(ticker)) \
+        and epic_body_match(ticker, epic, country=True)
+    return bool(own_code) and instrument_names_match(ticker, ig_name, yahoo_name)
 
 
 def _names_unusable(ig_name: str, yahoo_name: str) -> bool:
@@ -2011,25 +2093,26 @@ def _names_unusable(ig_name: str, yahoo_name: str) -> bool:
 
 
 def identity_verdict(ticker: str, epic: str, ig_name: str, yahoo_name: str, ig_type: str = None,
-                     expected_type: str = None, price_match: bool = None) -> str:
+                     expected_type: str = None, price_match: bool = None, listing_ok: bool = None) -> str:
     """THE verdict on a (ticker, epic) pair. 'WRONG' (_wrong_market), 'UNVERIFIED' (_names_unusable, or a name that is
     only the symbol: never OK), 'OK' (confirmed pair or the same core name) or 'NAME_REVIEW'. Only the
     evidence job gives IG's type, the expected type and whether the price matched, and only then can the answer be
     'PROVEN' (else 'NOT_PROVEN', or one of the failures above); there a pin or confirmation waives the name rule, a
-    missing name included."""
+    missing name included. PROVEN also needs listing_ok True (a code that does not expire, on a market not OFFLINE);
+    None is not True."""
     if is_placeholder_name(yahoo_name, ticker):
         yahoo_name = ""
     if _wrong_market(ticker, epic, ig_name, yahoo_name):
         return "WRONG"
-    evidence = not (ig_type is None and expected_type is None and price_match is None)
+    evidence = not (ig_type is None and expected_type is None and price_match is None and listing_ok is None)
     unusable = _names_unusable(ig_name, yahoo_name)
-    if unusable and not (evidence and name_confirmed(ticker, epic, ig_name, yahoo_name)):
+    if unusable and not (evidence and name_confirmed(ticker, epic, ig_name, yahoo_name, proof=evidence)):
         return "UNVERIFIED"
-    if not name_confirmed(ticker, epic, ig_name, yahoo_name):
+    if not name_confirmed(ticker, epic, ig_name, yahoo_name, proof=evidence):
         return "NAME_REVIEW"
     if not evidence:
         return "OK"
-    return "PROVEN" if ig_type and ig_type == expected_type and price_match else "NOT_PROVEN"
+    return "PROVEN" if ig_type and ig_type == expected_type and price_match and listing_ok is True else "NOT_PROVEN"
 
 
 # THE switch for automatic order_hold writing (the identity sweep and get_epic's wrong-name cache hit). OFF until the
@@ -2082,8 +2165,58 @@ def _price_matches(market: dict, close) -> bool:
     return _price_match(market, close) is not None
 
 
-def _price_match(market: dict, close) -> Optional[tuple]:
-    """(close, scale) that IG's mid price matched, else None. IG's price for a search result sits within 8% of ONE of the ticker's recent closes (`close` is a float or a
+PROOF_MIN_CLOSES = 5          # the proof needs a full run of stored closes
+PROOF_MAX_SPREAD = 1.5        # ... that agree: highest / lowest close. MEASURED 2026-12-18 on 459 share rows with 2 or more
+#                               closes, genuine series reach 1.264; the one inconsistent series (one close 100x another) is 100.
+PROOF_BAND = (0.92, 1.08)     # IG's mid over the latest close, after the scale (the same 8% as the order-path check)
+
+
+def _proof_scale(currency: str) -> int:
+    """IG quotes a share in pence when its first currency is GBP (scale 1) and in cents or the like otherwise (100).
+    MEASURED 2026-12-18 over 300 proven rows: GBP first 243 at scale 1; USD 38, EUR 14, NOK 5 at scale 100."""
+    return 1 if str(currency or "").split(",")[0].strip() == "GBP" else 100
+
+
+def _proof_price(market: dict, closes, currency: str) -> tuple:
+    """(latest close, scale) or (None, the cause) -- the stricter price test a proof needs (see _price_match)."""
+    px = [float(p) for p in (market.get("bid"), market.get("offer")) if p]
+    closes = [float(c) for c in (closes if isinstance(closes, (list, tuple)) else [closes]) if c]
+    if not px:
+        return None, "IG gives no price"
+    if not str(currency or "").strip():
+        return None, "IG gives no currency, so the price scale is unknown"
+    if len(closes) < PROOF_MIN_CLOSES:
+        return None, f"{len(closes)} stored closes, {PROOF_MIN_CLOSES} needed"
+    if min(closes) <= 0 or max(closes) == min(closes):
+        return None, "the stored closes are a flat series" if min(closes) > 0 else "a stored close is not above zero"
+    if max(closes) / min(closes) > PROOF_MAX_SPREAD:
+        return None, f"the stored closes disagree (highest {max(closes)} is more than {PROOF_MAX_SPREAD}x lowest {min(closes)})"
+    scale, mid = _proof_scale(currency), sum(px) / len(px)
+    if not PROOF_BAND[0] <= mid / closes[-1] / scale <= PROOF_BAND[1]:
+        return None, f"IG's mid {mid:g} is not within 8% of the latest close {closes[-1]:g} at scale {scale}"
+    return closes[-1], scale
+
+
+_EXPIRING_CODE = re.compile(r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MONTH\d*|\d+)", re.I)
+
+
+def listing_refusal(epic: str, market_status: str) -> Optional[str]:
+    """Why this listing cannot be proven, else None: a code that expires (its fourth part is a month or a number --
+    MEASURED 2026-12-18: DAILY, CFD, CASH, TODAY, USS on non-expiring codes; DEC, SEP, Month3 on expiring ones; IG's own
+    `expiry` field was not read: its encoding for a share is UNVERIFIED), a code with no fourth part, or a market IG
+    reports OFFLINE."""
+    parts = str(epic or "").split(".")
+    if len(parts) < 4 or not parts[3]:
+        return "the code has no expiry part, so it cannot be shown not to expire"
+    if _EXPIRING_CODE.fullmatch(parts[3]):
+        return "the code expires"
+    return "the market is OFFLINE" if market_status == "OFFLINE" else None
+
+
+def _price_match(market: dict, close, currency: str = None) -> Optional[tuple]:
+    """(close, scale) that IG's mid price matched, else None. With `currency` (only the evidence job's check_pair gives
+    it) it is the proof's test instead and returns (None, cause) on failure: see _proof_price.
+    The order-path test, without `currency`: IG's mid price matched, else None. IG's price for a search result sits within 8% of ONE of the ticker's recent closes (`close` is a float or a
     list of them), in the same units or x100 either way (pence/cents). P-05 2026-11-11 MEASURED over the 39 removed
     wrong-instrument epics that had IG prices and stored closes: 0 accepted by the last close, 0 by any of the last 5;
     the nearest sat 11.5% (M&M.NS) and 13.2% (3382.T, best of 5) from a close, outside the 8% band. MEASURED 2026-10-26: 13 scanned tickers sat on another instrument's code that the name check let
@@ -2091,6 +2224,8 @@ def _price_match(market: dict, close) -> Optional[tuple]:
     ISHG on SHY's code (1.10 after /100). Apache's own code was 5,173.5 (0.997 after /100). False when IG gives no
     price or there is no close: nothing then confirms the instrument, so it is not used (2026-11-21: it used to read
     "no evidence" as a pass; the China A50 index IX.D.XINHUA.DFB.IP has no price)."""
+    if currency is not None:
+        return _proof_price(market, close, currency)
     bid, offer = market.get("bid"), market.get("offer")
     px = [float(p) for p in (bid, offer) if p]
     if not px or not close:
@@ -2312,9 +2447,12 @@ def epic_code_confirmed(ticker: str, epic: str) -> bool:
                 or _EPIC_HEURISTIC_PINS.get(ticker) == epic)
 
 
-def epic_body_match(ticker: str, epic: str) -> Optional[str]:
+def epic_body_match(ticker: str, epic: str, country: bool = False) -> Optional[str]:
     """Whether IG's code carries the ticker's own code: 'exact' (KA.D.LAND. for LAND.L), 'us' (UC.D.AAPLUS. for AAPL),
-    else None. One definition: get_epic's scoring and the promotion step."""
+    else None. One definition: get_epic's scoring and the promotion step.
+    country=True (only name_confirmed asks; get_epic and the promotion step never do, so their answers are unchanged):
+    a suffixed ticker's own code, punctuation ignored, is 'exact' bare or 'country' when IG's country code for its suffix
+    (_SUFFIX_COUNTRY) follows it (data-quality measured both forms on the German rows)."""
     normalized = _lse_normalized(ticker)
     body = normalized.replace(".", "").replace("-", "")
     hk = re.fullmatch(r"0*(\d+)\.HK", normalized)
@@ -2322,7 +2460,15 @@ def epic_body_match(ticker: str, epic: str) -> Optional[str]:
         body = f"{int(hk.group(1))}HK"  # IG writes Hong Kong codes without the leading zeros: 0836.HK is AC.D.836HK
     parts = str(epic or "").split(".")
     mid = parts[2] if len(parts) > 2 else ""
-    return "exact" if mid == body else "us" if mid == body + "US" else None
+    answer = "exact" if mid == body else "us" if mid == body + "US" else None
+    suffix = next((s for s in _SUFFIX_COUNTRY if ticker.endswith(s)), None)
+    if answer or not country or not suffix:
+        return answer
+    alnum = (re.sub(r"[^A-Z0-9]", "", x.upper()) for x in (mid, ticker[:-len(suffix)]))
+    code, own = alnum
+    if not own:
+        return None
+    return "exact" if code == own else "country" if code == own + _SUFFIX_COUNTRY[suffix] else None
 
 
 def get_epic(ticker: str, store: bool = True) -> Optional[str]:

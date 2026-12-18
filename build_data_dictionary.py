@@ -83,7 +83,8 @@ NOTES = {
         "`error` says nothing about whether IG lists it; `not_found` means only that the terms in `terms` returned no "
         "market. `last_error` is a later failed attempt. `ig_status` is IG's marketStatus read overnight, when markets "
         "are shut: not proof either way that it can be traded. Nothing blocks an order on this table yet. A current proven "
-        "'found' row is what promotion would copy into epic_lookup."),
+        "'found' row is what promotion would copy into epic_lookup. `listing_ok`: the code does not expire and IG's market "
+        "status is not OFFLINE; null (a row checked before the column) is not proof."),
     "web_users": ("Logins, roles, per-user settings and encrypted per-user secrets.",
                   "hvf_web/web_users.py.",
                   "Supabase-primary with a local compatibility copy. Writes FAIL CLOSED when Supabase is "

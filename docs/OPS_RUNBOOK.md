@@ -424,12 +424,19 @@ scanned ticker, one row per (ticker, epic): the code in use (pin, heuristic pin 
 `refused`, with what IG returned in `why`). Read-only on IG; writes `ig_listing_evidence` (and, only with the
 promotion write switch on, new `epic_lookup` rows: below).
 
-`verdict` is `proven` only when `ig_shim.identity_verdict` answers PROVEN: `_wrong_market` passes; the strict name
-match against Yahoo's name passes (a missing or symbol-only name is UNVERIFIED; equal strings count as possibly
-copied only on the website, whose name is the scan's stored one); IG's instrument type is
-the one expected for our market (`IG_TYPES`: FX, Crypto, Indices, Commodities; all others SHARES); and IG's mid is within
-8% of one of the last 5 stored closes (`matched_close`, `price_scale`). A pin, a confirmed pair, or a heuristic pin
-outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
+`verdict` is `proven` only when `ig_shim.identity_verdict` answers PROVEN (P-204, 2026-12-18): `_wrong_market` passes;
+the name rule `name_confirmed(proof=True)` passes (the strict name match against Yahoo's name after the proof
+normalisations -- abbreviations, trust words, run-together initials, whole legal phrases, and an IG venue tag that agrees
+with the ticker's suffix -- or the code is the ticker's own, with IG's country code for its suffix (`_SUFFIX_COUNTRY`) or a
+plain US share's, and the names pass the lenient match; a missing or symbol-only name is UNVERIFIED; equal strings count
+as possibly copied only on the website, whose name is the scan's stored one); IG's instrument type is
+the one expected for our market (`IG_TYPES`: FX, Crypto, Indices, Commodities; all others SHARES); IG's mid is within
+8% of the LATEST of at least 5 stored closes that are not a flat series and whose highest is at most 1.5x the lowest, at
+the scale IG's first currency fixes (GBP: 1, otherwise 100; `ig_shim._proof_price`; the cause of a refusal is in `why`;
+`matched_close`, `price_scale`); and `listing_ok`: the code does not expire (its fourth part is not a month or a number)
+and IG's market status is not OFFLINE (`ig_shim.listing_refusal`; a row checked before the column existed has none, and
+none is not proof). The order path (`get_epic`) uses none of this: its price check, name checks and code scoring are
+unchanged. A pin, a confirmed pair, or a heuristic pin outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
 `checked_at` is at most 8 days old. Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
 
 The Actions log is public: the job logs counts and error types only, and nothing from any other logger. Read `why` and
