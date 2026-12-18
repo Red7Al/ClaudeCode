@@ -3798,7 +3798,8 @@ def _stored_doc(store_key: str):
     The proof is a one-row revision probe, asked at most every _REVISION_TTL seconds, instead of the whole
     document per request (thread_by_ticker, 0.86 MB, was fetched on EVERY instrument detail view; MEASURED
     2026-10-22). If the database cannot be read the file is served as it is (owner 2026-10-08: the site keeps
-    serving from IONOS when Supabase refuses); with neither, None."""
+    serving from IONOS when Supabase refuses); with neither, raises (P-180: not None, which callers
+    read as 'no row' and api_thread cached as an empty thread). Database readable but no row: None."""
     import web_store
     now = _time.time()
     hit = _REVISION_CACHE.get(store_key)
@@ -3806,8 +3807,11 @@ def _stored_doc(store_key: str):
     held = _STORED_DOC_CACHE.get(store_key)
 
     def as_is(ex):
+        doc = file_doc if file_doc is not None else (held or (None, None))[1]
+        if doc is None:
+            raise RuntimeError(f"{store_key}: database unreadable ({ex}) and no IONOS file or held copy")
         log.warning(f"{store_key} unreadable from the database ({ex}); serving the IONOS file")
-        return file_doc if file_doc is not None else (held or (None, None))[1]
+        return doc
 
     if hit and now - hit[0] < _REVISION_TTL:
         rev = hit[1]
