@@ -234,12 +234,16 @@ def test_a_pinned_ticker_is_not_given_another_epic(world, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("ticker,twin", [("MMC", "MRSH"), ("MRSH", "MMC"), ("FI", "FISV"), ("FISV", "FI")])
-@pytest.mark.parametrize("how", ["stored", "proven"])
+@pytest.mark.parametrize("how", ["stored", "proven", "proven, listing never recorded", "proven, listing failed"])
 def test_one_company_under_two_symbols_gets_one_epic(world, monkeypatch, caplog, ticker, twin, how):
+    """A twin's proof without listing_ok true (a legacy row, or the listing rule failed) still refuses: the same-company
+    check reads PROVEN_ANY_SQL, so the stricter PROVEN_SQL never weakens a refusal (test specialist, 2026-12-19)."""
     if how == "stored":
         _lookup(world, twin, "UB.D.TWIN.DAILY.IP")
     else:
-        _found(world, monkeypatch, ticker=twin, epic="UB.D.TWIN.DAILY.IP", at=START - timedelta(days=1))
+        listing = {"proven": True, "proven, listing never recorded": None, "proven, listing failed": False}[how]
+        _found(world, monkeypatch, ticker=twin, epic="UB.D.TWIN.DAILY.IP", at=START - timedelta(days=1),
+               listing_ok=listing)
     _found(world, monkeypatch, ticker=ticker, epic=f"UB.D.{ticker}US.DAILY.IP", ig_name="Same Co",
            our_name="Same Co")
     _, text = _promote(caplog)

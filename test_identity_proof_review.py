@@ -75,6 +75,12 @@ def test_a_dated_fourth_part_of_another_form_is_refused(fourth):
     assert got is not None and (repr(fourth) in got or "expires" in got)
 
 
+def test_the_allow_list_is_exactly_the_measured_forms():
+    """An unmeasured form (DFB, SPOT, ...) added to the allow-list would be proven without a measurement: adding one needs
+    the measurement and this line changed with it (test specialist, 2026-12-19: the add-DFB mutant survived otherwise)."""
+    assert sorted(ig_shim._NON_EXPIRING_CODES) == ["CASH", "CFD", "DAILY", "TODAY", "USS"]
+
+
 # ---- the proof name rule's edges ---------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("ig,ours", [("PLC", "Limited"), ("Public Limited Company", "Aktiengesellschaft"),
