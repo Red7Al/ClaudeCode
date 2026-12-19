@@ -2451,7 +2451,7 @@ def epic_body_match(ticker: str, epic: str, country: bool = False) -> Optional[s
     """Whether IG's code carries the ticker's own code: 'exact' (KA.D.LAND. for LAND.L), 'us' (UC.D.AAPLUS. for AAPL),
     else None. One definition: get_epic's scoring and the promotion step.
     country=True (only name_confirmed asks; get_epic and the promotion step never do, so their answers are unchanged):
-    a suffixed ticker's own code, punctuation ignored, is 'exact' bare or 'country' when IG's country code for its suffix
+    a suffixed ticker's own code, punctuation ignored, is 'stem' bare (ED.D.ZZZ. for ZZZ.DE) or 'country' when IG's country code for its suffix
     (_SUFFIX_COUNTRY) follows it (data-quality measured both forms on the German rows)."""
     normalized = _lse_normalized(ticker)
     body = normalized.replace(".", "").replace("-", "")
@@ -2468,7 +2468,7 @@ def epic_body_match(ticker: str, epic: str, country: bool = False) -> Optional[s
     code, own = alnum
     if not own:
         return None
-    return "exact" if code == own else "country" if code == own + _SUFFIX_COUNTRY[suffix] else None
+    return "stem" if code == own else "country" if code == own + _SUFFIX_COUNTRY[suffix] else None
 
 
 def get_epic(ticker: str, store: bool = True) -> Optional[str]:

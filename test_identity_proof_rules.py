@@ -134,7 +134,7 @@ def test_check_pair_stores_the_scale_the_rule_fixed(monkeypatch):
     ("ZZZ.DE", "ED.D.ZZZGY.DAILY.IP", "country"), ("ZZZ.L", "KA.D.ZZZLN.DAILY.IP", "country"),
     ("ZZZ.PA", "EC.D.ZZZFP.DAILY.IP", "country"), ("ZZZ.AS", "EG.D.ZZZNA.DAILY.IP", "country"),
     ("ZZZ.BR", "EA.D.ZZZBB.DAILY.IP", "country"),
-    ("ZZZ.DE", "ED.D.ZZZ.DAILY.IP", "exact"), ("ZZ-Z.L", "KA.D.ZZZLN.DAILY.IP", "country"),
+    ("ZZZ.DE", "ED.D.ZZZ.DAILY.IP", "stem"), ("ZZ-Z.L", "KA.D.ZZZLN.DAILY.IP", "country"),
     ("ZZZ.DE", "ED.D.ZZZLN.DAILY.IP", None),        # another suffix's country code
     ("ZZZ.DE", "ED.D.ZZYGY.DAILY.IP", None), ("ZZZ.DE", "ED.D.ZZZZGY.DAILY.IP", None),
     ("ZZZ.HK", "AC.D.ZZZGY.DAILY.IP", None),        # no country code listed for .HK
