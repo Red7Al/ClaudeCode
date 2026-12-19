@@ -61,6 +61,21 @@ def test_hand_run_prints_the_full_rows(monkeypatch, capsys):
     assert "rows not printed" not in out
 
 
+def test_hand_run_still_prints_the_spotlight(monkeypatch, capsys):
+    """Test specialist 2026-12-19: the spotlight block must stay on a hand run (a mutant hiding it always survived)."""
+    out = _run(monkeypatch, capsys, False, spotlight="ZZTOP.L")
+    assert "SPOTLIGHT: ZZTOP.L" in out and "ticker(s) requested" not in out
+
+
+def test_actions_run_hides_rows_whose_printing_would_raise(monkeypatch, capsys):
+    """A closed trade with no P&L (pnl None) makes the hand-run line raise; in Actions the row is never formatted, so
+    neither the row nor a traceback quoting it reaches the log."""
+    monkeypatch.setattr(_Conn, "run", lambda self, sql, **kw: [CLOSED[:5] + (None,) + CLOSED[6:]]
+                        if "close_price" in sql else [])
+    out = _run(monkeypatch, capsys, True)
+    assert "QQBOT" not in out and "TRADES CLOSED TODAY (1)" in out
+
+
 def test_actions_run_with_no_rows_still_says_none(monkeypatch, capsys):
     monkeypatch.setattr(_Conn, "run", lambda self, sql, **kw: [])
     out = _run(monkeypatch, capsys, True)

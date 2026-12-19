@@ -36,5 +36,7 @@ MUTANTS = [
     m("daily_report_printed_in_actions", DR, "        if in_actions():\n            log.warning(\"Daily report not printed", "        if False:\n            log.warning(\"Daily report not printed"),
     m("daily_report_never_printed", DR, "        else:\n            print(report)", "        else:\n            pass"),
     m("uk_brief_printed_in_actions", UK, "        if in_actions():   # P-178", "        if False:   # P-178"),
+    # Test specialist 2026-12-19: a hand run must still print the brief.
+    m("uk_brief_never_printed", UK, "                print(txt)", "                pass"),
     m("bridge_stale_reason_kept", BR, "            order_skip_reason(tk)   # forget an earlier trigger's refusal", "            pass   # forget an earlier trigger's refusal"),
 ]
