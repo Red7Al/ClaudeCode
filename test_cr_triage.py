@@ -139,3 +139,142 @@ def test_same_file_completed_twin_is_not_class_b(crdir):
 def test_tag_only_difference_is_a_duplicate_but_text_difference_is_not(crdir):
     (crdir / "20261101.txt").write_text(FILES["20261101.txt"].replace("blank sector", "wrong sector"), encoding="utf-8")
     assert cr_triage.triage(str(crdir), SERVER)["duplicates"] == 0
+
+
+# ---- --verify-closures (P-223). Line SHAPES are those of 20261201.txt P-135 closures; text is neutral. ----
+def _cr(tmp_path, a, b=None):
+    d = tmp_path / "CR"
+    d.mkdir(exist_ok=True)
+    (d / "A.txt").write_text(a, encoding="utf-8")
+    (d / "B.txt").write_text(b or "", encoding="utf-8")
+    return d
+
+
+def _verify(d):
+    return cr_triage.verify_closures(str(d), SERVER)[1]
+
+
+def _checks(d):
+    return sorted({f[2] for f in _verify(d)})
+
+
+KEEP_OPEN = "* P-01 neutral keeper text [In Progress]\n"
+KEEP_DONE = "* P-02 neutral done text [Completed]\n"
+DUP = "* P-03 neutral text [Cancelled - duplicate of B.txt:1; was Not Started (no marker)]\n"
+
+
+def test_good_closures_pass(tmp_path):
+    d = _cr(tmp_path, DUP + "* P-04 x [Completed - done by B.txt:2; was In Progress]\n"
+                       "* P-05 y [Cancelled - superseded by B.txt:1; was Deferred]\n", KEEP_OPEN + KEEP_DONE)
+    rows, fails = cr_triage.verify_closures(str(d), SERVER)
+    assert fails == [] and [r["ln"] for r in rows] == [1, 2, 3] and rows[0]["was"] == "Not Started"
+
+
+def test_a_wrong_status_reading(tmp_path):
+    # note after the marker: the real parser reads Not Started, so the closure would not show
+    d = _cr(tmp_path, "* P-03 x [Cancelled - duplicate of B.txt:1; was Deferred] trailing words\n"
+                      "* P-04 y [Completed - duplicate of B.txt:2; was Deferred]\n", KEEP_OPEN + KEEP_DONE)
+    # first line has no end marker so is not a candidate; second reads Completed but 'duplicate of' needs Cancelled
+    assert [(f[1], f[2]) for f in _verify(d)] == [(2, "a")]
+
+
+def test_b_missing_was_token(tmp_path):
+    d = _cr(tmp_path, "* P-03 x [Cancelled - duplicate of B.txt:1]\n", KEEP_OPEN)
+    assert _checks(d) == ["b"]
+
+
+def test_c_cited_line_missing_self_or_unknown_file(tmp_path):
+    d = _cr(tmp_path, "* P-03 x [Cancelled - duplicate of B.txt:9; was Deferred]\n"
+                      "* P-04 y [Cancelled - duplicate of A.txt:2; was Deferred]\n"
+                      "* P-05 z [Cancelled - duplicate of Z.txt:1; was Deferred]\n"
+                      "* P-06 w [Cancelled - duplicate of; was Deferred]\n", KEEP_OPEN)
+    msgs = [f[3] for f in _verify(d)]
+    assert [f[2] for f in _verify(d)] == ["c"] * 4
+    assert "does not exist" in msgs[0] and "own line" in msgs[1] and "not found" in msgs[2] and "no cited" in msgs[3]
+
+
+def test_d_chain_and_not_completed(tmp_path):
+    d = _cr(tmp_path, "* P-03 x [Completed - done by B.txt:1; was Not Started]\n"
+                      "* P-04 y [Cancelled - duplicate of B.txt:2; was Not Started]\n",
+            KEEP_OPEN + "* P-09 gone [Cancelled - duplicate of B.txt:1; was Not Started]\n")
+    assert [(f[1], f[2]) for f in _verify(d)] == [(1, "d"), (2, "d")]
+
+
+def test_exact_line_numbers_when_a_note_line_repeats_the_item_text(tmp_path):
+    # collect() maps by the first 50 characters, so the 2nd item lands on line 2 (the note); the verifier uses line 3
+    item = "* P-0%d " + "x" * 60
+    b = (item % 1) + " [Completed]\n    " + (item % 1)[2:] + " (note)\n" + (item % 1) + " [In Progress]\n"
+    d = _cr(tmp_path, "* P-03 y [Cancelled - duplicate of B.txt:3; was Deferred]\n", b)
+    rows, fails = cr_triage.verify_closures(str(d), SERVER)
+    assert fails == [] and rows[0]["cited_status"] == "In Progress" and rows[0]["cited_text"].endswith("[In Progress]")
+    items, _ = cr_triage.collect(str(d), cr_triage.load_parser(SERVER))
+    assert [i["ln"] for i in items if i["f"] == "B.txt"] == [1, 2]      # the old mapping: 2nd item on the note line
+
+
+def test_cli_exit_codes_and_list(tmp_path, capsys):
+    d = _cr(tmp_path, DUP + "* P-04 y [Cancelled - duplicate of B.txt:7; was Deferred]\n", KEEP_OPEN)
+    out = tmp_path / "out" / "list.tsv"
+    out.parent.mkdir()
+    assert cr_triage.main(["--dir", str(d), "--server", SERVER, "--verify-closures", "--list", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "FAIL A.txt:2 check c" in err and "does not exist" in err
+    rows = out.read_text(encoding="utf-8").splitlines()
+    assert rows[1].split("\t")[:2] == ["A.txt:1", "Not Started"] and "neutral keeper text" in rows[1]
+    (d / "A.txt").write_text(DUP, encoding="utf-8")
+    assert cr_triage.main(["--dir", str(d), "--server", SERVER, "--verify-closures"]) == 0
+
+
+def test_list_refuses_the_changerequests_folder_and_changes_no_file(tmp_path, capsys):
+    d = _cr(tmp_path, DUP, KEEP_OPEN)
+    before = {p.name: p.read_bytes() for p in d.iterdir()}
+    assert cr_triage.main(["--dir", str(d), "--server", SERVER, "--verify-closures", "--list", str(d / "x.tsv")]) == 2
+    assert "refusing" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == before
+    assert cr_triage.main(["--dir", str(d), "--server", SERVER, "--list", str(tmp_path / "y")]) == 2
+
+
+def test_skill_regex_matches_server_cr_tail():
+    tail = cr_triage.load_parser(SERVER).__globals__["_CR_TAIL"].pattern
+    assert tail in (HERE / "skills_src" / "ah-change-control" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _fails(d):
+    return [(f[1], f[2]) for f in cr_triage.verify_closures(str(d), SERVER)[1]]
+
+
+def test_c_boundaries_last_line_ok_zero_and_one_past_fail(tmp_path):
+    d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:2; was Deferred]\n"      # last line: ok
+                      "* P-2 x [Cancelled - duplicate of B.txt:3; was Deferred]\n"      # len+1: must fail
+                      "* P-3 x [Cancelled - duplicate of B.txt:0; was Deferred]\n",     # 0: must fail (no wrap to -1)
+            "* P-9 a [In Progress]\n* P-8 b [In Progress]\n")
+    assert _fails(d) == [(2, "c"), (3, "c")]
+
+
+def test_non_bullet_line_is_not_a_closure_candidate(tmp_path):
+    d = _cr(tmp_path, "prose [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    rows, fails = cr_triage.verify_closures(str(d), SERVER)
+    assert rows == [] and fails == []
+
+
+def test_list_refuses_inside_folder_upper_case_path(tmp_path):
+    d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    rows = cr_triage.verify_closures(str(d), SERVER)[0]
+    p = str(d / "x.tsv").upper()
+    with pytest.raises(RuntimeError):
+        cr_triage.write_closure_list(rows, p, str(d))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junction")
+def test_list_refuses_through_a_junction_into_the_folder(tmp_path):
+    d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    link = tmp_path / "lnk"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(d)], capture_output=True)
+    if made.returncode != 0:
+        pytest.skip("cannot create a junction here: " + made.stderr.decode(errors="replace").strip())
+    try:
+        rows = cr_triage.verify_closures(str(d), SERVER)[0]
+        with pytest.raises(RuntimeError):
+            cr_triage.write_closure_list(rows, str(link / "x.tsv"), str(d))
+        assert not (d / "x.tsv").exists()
+    finally:
+        os.rmdir(link)

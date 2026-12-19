@@ -522,6 +522,18 @@ only: not in `setup_cronjobs.JOBS`, no workflow.
 
 A `workflow_dispatch` / `workflow_call` input never appears as `${{ inputs.x }}` inside a `run:` script: that text is pasted into the shell before it runs, so whoever can dispatch the workflow runs commands with the job's secrets. Pass it through `env:` (`IN_X: ${{ inputs.x }}`), validate it with `bash .github/scripts/check_input.sh FIELD KIND "$IN_X"` (kinds `list`, `number`, `token`, `date`; the error names the field, never the value) and use it as a quoted variable. `test_workflow_input_injection.py` fails any workflow that breaks this.
 
+## Closing carried change requests (`cr_triage.py --verify-closures`, P-223; manual, read-only, never scheduled)
+
+Owner 2026-12-19: SMEs may close carried requests (20261101.txt and earlier) that a later line shows are done, superseded
+or duplicate, in batches of 25 or fewer, dry-run list first. A closure is a line ending `[Completed - done by <file:line>; was
+<old status>]` or `[Cancelled - superseded by|duplicate of <file:line>; was <old status>]`. Check with
+`./.venv/Scripts/python.exe cr_triage.py --verify-closures` (exit 1, one `FAIL file:line check x: cause` per failure):
+(a) the real `_cr_status` (lifted from `hvf_web/server.py`, never imported) reads Completed / Cancelled; (b) a `was Not Started|In
+Progress|Requested|Deferred` token; (c) the cited file:line exists (exact line number) and is not the line itself; (d) the cited
+line is Completed for `done by`, and not Cancelled for superseded/duplicate (no chains). `--list <path>` writes the dry-run TSV
+(file:line, old status, marker, cited line, its status and text); it refuses a path inside the ChangeRequests folder (links and junctions resolved, case ignored). Nothing
+is ever written to ChangeRequests by this tool.
+
 ## 7. Database size
 
 Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.

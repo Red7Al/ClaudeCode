@@ -24,10 +24,11 @@ The parser (`_cr_status` in hvf_web/server.py) decides a line's status two ways:
 - **Tail marker** — the usual one — via `_CR_TAIL`, which is **END-ANCHORED**:
 
   ```
-  \[(completed|in[\s-]?progress|not[\s-]?started|cancelled|canceled|requested|deferred)\]\s*(?:\([^)]*\)\s*)?$
+  \[(completed|in[\s-]?progress|not[\s-]?started|cancelled|canceled|requested|deferred)(?:\s+-[^\]]*)?\]\s*(?:\([^)]*\)\s*)?$
   ```
 
-  So the status is recognised **only when the line ENDS with `[Status]`**, optionally followed by
+  So the status is recognised **only when the line ENDS with `[Status]`** (or `[Status - short note]`, e.g.
+  `[Cancelled - duplicate of 20260731-ToDo-Claude.txt:309; was Not Started]`), optionally followed by
   ONE clean `(...)` group and nothing else. Anything else → the item silently reads **Not Started**.
 
 **THE RULE: the `[Status]` marker must be the LAST token on the line.** Put the requirement text and
@@ -63,9 +64,14 @@ intended status by replicating `_CR_TAIL` / `_cr_status` (or importing them) and
 
 ```python
 import re
-TAIL = re.compile(r"\[(completed|in[\s-]?progress|not[\s-]?started|cancelled|canceled|requested|deferred)\]\s*(?:\([^)]*\)\s*)?$", re.I)
+TAIL = re.compile(r"\[(completed|in[\s-]?progress|not[\s-]?started|cancelled|canceled|requested|deferred)(?:\s+-[^\]]*)?\]\s*(?:\([^)]*\)\s*)?$", re.I)
 # ...replicate _cr_status; assert cr_status(line) == "In Progress"
 ```
+
+Closing markers (`done by`, `superseded by`, `duplicate of`) are checked by
+`./.venv/Scripts/python.exe cr_triage.py --verify-closures [--list <path outside ChangeRequests>]`: the real
+`_cr_status` gives Completed (done by) or Cancelled, a `was <old status>` token, an exact cited `file:line` that
+exists and is not the line itself, and a cited line that is Completed (done by) or not Cancelled (no chains).
 
 ## 3a. End-to-end closure — no half-complete work
 

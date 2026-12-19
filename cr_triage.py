@@ -18,6 +18,7 @@ Rule (project-manager triage of 2026-12-04):
 hvf_web/server.py is NEVER imported: importing it can reach the real database and IG. Its parser is lifted by
 name out of the source text (ast.parse does not execute anything) and run in an isolated namespace. No IG, no
 database, no writes. Usage: ./.venv/Scripts/python.exe cr_triage.py [--dir ChangeRequests] [--server hvf_web/server.py]
+       cr_triage.py --verify-closures [--list PATH]   (exit 1 naming each failed check; PATH = dry-run TSV, outside ChangeRequests)
 """
 import argparse
 import ast
@@ -187,17 +188,104 @@ def report(res):
     return "\n".join(lines)
 
 
+# --- closure verifier (P-223, owner 2026-12-19): EXACT line numbers, the lifted parser, read-only ---------------
+CLOSE_KINDS = {"done by": "Completed", "superseded by": "Cancelled", "duplicate of": "Cancelled"}
+CLOSE_MARKER = re.compile(r"\[([^\]]*\b(?:done by|superseded by|duplicate of)\b[^\]]*)\]\s*(?:\([^)]*\)\s*)?$", re.I)
+CLOSE_CITE = re.compile(r"(\S+\.txt):(\d+)")
+CLOSE_WAS = re.compile(r"\bwas\s+(Not Started|In Progress|Requested|Deferred)\b", re.I)
+
+
+def _read_lines(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().splitlines()
+
+
+def verify_closures(cr_dir, server_path):
+    """(rows, failures). rows: one dict per closing marker with its EXACT 1-based line number; failures: (file, line,
+    check, cause) for checks a (status as the real _cr_status reads it), b (was-token), c (cited line exists, not itself),
+    d (cited line's status: Completed for done by, not Cancelled for superseded/duplicate: no chains)."""
+    status = load_parser(server_path).__globals__["_cr_status"]
+    files = {os.path.basename(p): _read_lines(p) for p in sorted(glob.glob(os.path.join(cr_dir, "*.txt")))}
+    rows, fails = [], []
+    for fn, lines in files.items():
+        for n, line in enumerate(lines, 1):
+            m = CLOSE_MARKER.search(line) if line.strip().startswith("*") else None
+            if not m:
+                continue
+            marker = m.group(1)
+            kind = next(k for k in CLOSE_KINDS if k in marker.lower())
+            row = dict(f=fn, ln=n, marker="[" + marker + "]", kind=kind, was="", cited="", cited_status="", cited_text="")
+            rows.append(row)
+            got, want = status(line), CLOSE_KINDS[kind]
+            if got != want:
+                fails.append((fn, n, "a", f"'{kind}' marker must read {want} but _cr_status reads {got}"))
+            w = CLOSE_WAS.search(marker)
+            if w:
+                row["was"] = w.group(1)
+            else:
+                fails.append((fn, n, "b", "no 'was <Not Started|In Progress|Requested|Deferred>' token in the marker"))
+            c = CLOSE_CITE.search(marker)
+            if not c:
+                fails.append((fn, n, "c", "no cited file.txt:line in the marker"))
+                continue
+            cf, cn = c.group(1), int(c.group(2))
+            row["cited"] = f"{cf}:{cn}"
+            if cf not in files:
+                fails.append((fn, n, "c", f"cited file {cf} not found in {cr_dir}"))
+            elif not 1 <= cn <= len(files[cf]):
+                fails.append((fn, n, "c", f"cited line {cf}:{cn} does not exist (file has {len(files[cf])} lines)"))
+            elif (cf, cn) == (fn, n):
+                fails.append((fn, n, "c", "the marker cites its own line"))
+            else:
+                text = files[cf][cn - 1]
+                row["cited_text"], row["cited_status"] = text.strip(), status(text)
+                if kind == "done by" and row["cited_status"] != "Completed":
+                    fails.append((fn, n, "d", f"cited {row['cited']} is {row['cited_status']}, 'done by' needs Completed"))
+                elif kind != "done by" and row["cited_status"] == "Cancelled":
+                    fails.append((fn, n, "d", f"cited {row['cited']} is Cancelled: a chain of closures"))
+    return rows, fails
+
+
+def write_closure_list(rows, path, cr_dir):
+    """Dry-run listing (TSV). Refuses a path inside the change-request folder: those files are never written."""
+    here, root = (os.path.normcase(os.path.realpath(x)) for x in (path, cr_dir))
+    try:
+        inside = os.path.commonpath([here, root]) == root
+    except ValueError:                                   # different drives: cannot be inside
+        inside = False
+    if inside:
+        raise RuntimeError(f"refusing to write the listing inside the change-request folder: {path}")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("file:line\told status\tproposed marker\tcited line\tcited status\tcited text\n")
+        for r in rows:
+            f.write("\t".join([f"{r['f']}:{r['ln']}", r["was"], r["marker"], r["cited"], r["cited_status"],
+                               r["cited_text"].replace("\t", " ")]) + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Read-only change-request triage")
     ap.add_argument("--dir", default=os.path.join(HERE, "ChangeRequests"))
     ap.add_argument("--server", default=os.path.join(HERE, "hvf_web", "server.py"))
+    ap.add_argument("--verify-closures", action="store_true", help="check every done-by/superseded-by/duplicate-of marker")
+    ap.add_argument("--list", metavar="PATH", help="with --verify-closures: write the dry-run listing (TSV) to PATH")
     a = ap.parse_args(argv)
     if not os.path.isdir(a.dir):
         print(f"cr_triage: change-request directory not found: {a.dir}", file=sys.stderr)
         return 2
+    if a.list and not a.verify_closures:
+        print("cr_triage: --list needs --verify-closures", file=sys.stderr)
+        return 2
     try:
+        if a.verify_closures:
+            rows, fails = verify_closures(a.dir, a.server)
+            if a.list:
+                write_closure_list(rows, a.list, a.dir)
+            for fn, n, chk, why in fails:
+                print(f"FAIL {fn}:{n} check {chk}: {why}", file=sys.stderr)
+            print(f"closures checked {len(rows)}; failures {len(fails)}")
+            return 1 if fails else 0
         print(report(triage(a.dir, a.server)))
-    except RuntimeError as ex:
+    except (RuntimeError, OSError) as ex:
         print(f"cr_triage: {ex}", file=sys.stderr)
         return 2
     return 0
