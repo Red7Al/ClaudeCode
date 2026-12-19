@@ -6,7 +6,8 @@ with ig_shim.get_epic(store=False) -- the one matcher, with no cache write, hold
 read the same way; otherwise 'not_found' (IG returned no market for the terms tried) or 'refused' (`why` says which check
 and what IG returned). verdict is 'proven' only when ig_shim.identity_verdict answers PROVEN and the ticker carries no
 order hold, else 'person'. 'error' did not complete: no verdict, and earlier evidence is kept. Any IG refusal or login
-pause fails the job, so Cron Watch reports it.
+pause fails the job, so Cron Watch reports it; an IG data refusal also sends one throttled email naming its HTTP status
+and errorCode.
 
 After the run, promote() checks again every proven 'found' row checked in that run and would copy it into epic_lookup,
 only where IG's code carries the ticker's own. It asks IG nothing and never changes an existing row. PROMOTE_WRITE is False: it counts and refuses, and writes nothing. The only
@@ -33,6 +34,9 @@ RUN_FROM = (0, 30)              # UTC: after the 23:00 Price History Audit (90-m
 NO_NEW_TICKER_FROM = (3, 14)    # UTC: the last ticker's calls end before 03:15, ahead of the 03:30 Morning Chain
 MAX_ERRORS_IN_A_ROW = 5
 PROOF_DAYS = 8
+BACKOFF_DAYS = 30               # a ticker whose last completed outcome was not_found or refused waits this long (P-212 (9))
+BACKOFF_OUTCOMES = ("not_found", "refused")
+REFUSED_PREFIX = "IG refused: "  # collect()'s stop reason for an IG data refusal (a login pause has another text)
 PROVEN_SQL = "verdict = 'proven' and checked_at >= :since"      # a proof lasts PROOF_DAYS (:since = _proof_since())
 
 PROMOTE_WRITE = False           # OFF: promote() writes nothing. Switching it on is instrument-master's decision.
@@ -105,24 +109,38 @@ def _refused_lately() -> set:
 
 
 def pending() -> list:
-    """(ticker, stored epic or None, market) for every scanned ticker: those an order was lately refused for first
-    (_refused_lately); within each group never attempted first, in market order, then the oldest attempt. A stored code
-    with no row of its own counts as never attempted."""
+    """(ticker, stored epic or None, market) for every scanned ticker except those backing off: those an order was
+    lately refused for first (_refused_lately); within each group never attempted first, in market order, then the
+    oldest attempt. A stored code with no row of its own counts as never attempted. Back-off (P-212 (9)): a ticker
+    whose last attempt completed as not_found or refused, less than BACKOFF_DAYS ago, is left out; after that it is
+    queued again by its attempt age, so the periodic re-check stays. An errored attempt (last_error set) is retried
+    the next night; a ticker an order was lately refused for is never left out."""
     markets = _markets_by_ticker()
     cached = {r[0]: r[1] for r in _db_run("select ticker, epic from epic_lookup where ticker = any(:t)",
                                            t=list(markets))}
     by_pair, by_ticker = {}, {}
-    for ticker, epic, at in _db_run("select ticker, epic, attempted_at from ig_listing_evidence"):
-        by_pair[ticker, epic] = at
-        by_ticker[ticker] = max(at, by_ticker.get(ticker, at))
+    for ticker, epic, at, outcome, error in _db_run(
+            "select ticker, epic, attempted_at, outcome, last_error from ig_listing_evidence"):
+        by_pair[ticker, epic] = (at, outcome, error)
+        if ticker not in by_ticker or at > by_ticker[ticker][0]:
+            by_ticker[ticker] = (at, outcome, error)
     never = datetime.min.replace(tzinfo=timezone.utc)
     todo = [(t, ig_shim.stored_epic(t, cached), m) for t, m in markets.items()]
 
-    def attempted(item):
+    def last(item):
         ticker, epic, _ = item
         return by_pair.get((ticker, epic)) if epic else by_ticker.get(ticker)
+
+    def attempted(item):
+        return (last(item) or (None,))[0]
     first = _refused_lately()
-    return sorted(todo, key=lambda i: (i[0] not in first, attempted(i) is not None, attempted(i) or never))
+    since = _now() - timedelta(days=BACKOFF_DAYS)
+
+    def backing_off(item):
+        at, outcome, error = last(item) or (None, None, None)
+        return item[0] not in first and outcome in BACKOFF_OUTCOMES and not error and at > since
+    return sorted((i for i in todo if not backing_off(i)),
+                  key=lambda i: (i[0] not in first, attempted(i) is not None, attempted(i) or never))
 
 
 def _our_name(ticker: str) -> tuple:
@@ -237,7 +255,7 @@ def collect(ticker: str, epic: str, market: str) -> tuple:
             return None, str(e)
         cause = _cause(e)
         if _must_stop(e):
-            stop = f"IG refused: {_kind(e)}"
+            stop = f"{REFUSED_PREFIX}{_kind(e)}"
         elif epic and _status(e) == 404:
             return _row(ticker, epic, "code_unknown", why=cause), None
         else:
@@ -409,6 +427,16 @@ def _alert_wrong(wrong: list, backfills) -> None:
     log.info(f"{len(wrong)} wrong-looking refusals passed to the alert email (this log cannot show delivery)")
 
 
+def _alert_refusal(stop: str) -> None:
+    """ONE email naming IG's data refusal (P-212 (8)): the HTTP status and errorCode only -- no ticker, deal id or
+    secret. The subject is fixed, so notify._email_alert sends it once a UTC day; a login pause is not this."""
+    from notify import alert_system_error
+    alert_system_error("IG Listing Evidence", "IG data refusal", "IG refused a data call mid-run; the run stopped",
+                       f"{stop[len(REFUSED_PREFIX):]}\nThe tickers not yet checked are queued again tomorrow night. "
+                       "IG logins were not paused by this.", email=True)
+    log.info("IG data refusal passed to the alert email (this log cannot show delivery)")
+
+
 def _closes_source() -> str:
     """Where this run's stored closes came from, for the public log."""
     if price_bars.mode() == "on" and price_bars._STATE["current"]:
@@ -432,7 +460,7 @@ def main() -> int:
     if note:
         log.error(f"{note.split(' (')[0]} - nothing checked")      # the detail can hold a message: not public
         return 1
-    counts, kinds, errors, code = {}, Counter(), 0, 0
+    counts, kinds, errors, code, refusal = {}, Counter(), 0, 0, None
     for ticker, epic, market in todo:
         if not _in_window(_now()):
             log.info("Stop time reached")
@@ -447,6 +475,7 @@ def main() -> int:
         if stop:
             log.error(f"Stopped: {stop}")
             code = 1
+            refusal = stop if stop.startswith(REFUSED_PREFIX) else None
             break
         if errors >= MAX_ERRORS_IN_A_ROW:
             log.error(f"Stopped: {errors} errors in a row (causes in last_error): {dict(kinds)}")
@@ -454,6 +483,8 @@ def main() -> int:
             break
     log.info(f"Recorded {sum(counts.values())} of {len(todo)} with {ig_shim.session.calls} IG GETs: {counts}; "
              f"proven within {PROOF_DAYS} days: {_proven_now()}; closes from {_closes_source()}")
+    if refusal:
+        _alert_refusal(refusal)
     return code
 
 

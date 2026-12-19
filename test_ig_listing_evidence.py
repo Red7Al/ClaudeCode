@@ -17,6 +17,19 @@ def _not_the_website(monkeypatch):
     monkeypatch.delenv("HVF_WEB_TIER", raising=False)
 
 
+_REAL_ALERT_REFUSAL = None
+
+
+@pytest.fixture(autouse=True)
+def _no_refusal_email(monkeypatch):
+    """A run that stops on an IG refusal would email through notify and read config_store: stub it. The tests of that
+    email put the real function back (_REAL_ALERT_REFUSAL) or stub notify.alert_system_error."""
+    global _REAL_ALERT_REFUSAL
+    import run_ig_listing_evidence as job
+    _REAL_ALERT_REFUSAL = _REAL_ALERT_REFUSAL or job._alert_refusal
+    monkeypatch.setattr(job, "_alert_refusal", lambda stop: None)
+
+
 class _Db:
     def __init__(self, cached=None):
         self.cached, self.sql = cached, []
@@ -337,7 +350,8 @@ def test_never_attempted_first_in_asia_last_order_then_oldest(monkeypatch):
         "NSE (India)": ["TCS.NS"], "Hong Kong": ["0005.HK"], "ASX": ["AX.AX"], "A new market": ["NEWM"],
         "FX": ["GBPUSD", "F1.L"], "FTSE 250": ["M.L"], "NASDAQ 100": ["NQ", "OLD"], "FTSE 100": ["F1.L", "F2.L"]})
     at = lambda d: datetime(2026, 11, d, tzinfo=UTC)
-    evidence = [("F1.L", "E1", at(25)), ("OLD", "", at(1)), ("F2.L", "OLDCODE", at(2))]
+    evidence = [("F1.L", "E1", at(25), "listed", None), ("OLD", "", at(1), "found", None),
+                ("F2.L", "OLDCODE", at(2), "listed", None)]
     monkeypatch.setattr(job, "_db_run", lambda sql, **k: [("F1.L", "E1"), ("F2.L", "NEWCODE")]
                         if "epic_lookup" in sql else [] if "missed_trade_log" in sql else evidence)
     got = job.pending()
@@ -345,6 +359,82 @@ def test_never_attempted_first_in_asia_last_order_then_oldest(monkeypatch):
     assert [t for t, _, _ in got] == ["F2.L", "NQ", "M.L", "GBPUSD", "NEWM", "AX.AX", "0005.HK", "TCS.NS",
                                       "OLD", "F1.L"]
     assert ("F2.L", "NEWCODE", "FTSE 100") in got
+
+
+def _queue(monkeypatch, evidence, now=datetime(2026, 12, 20, 1, 0, tzinfo=UTC), lately=()):
+    """pending() over a one-market universe of tickers N1.. with the given evidence rows
+    (ticker, epic, days ago, outcome, last_error); returns the queued tickers."""
+    from datetime import timedelta
+    job = _job()
+    import run_hvf_report
+    monkeypatch.setattr(run_hvf_report, "UNIVERSE", {"FTSE 100": ["N1", "N2", "N3", "N4", "N5", "N6", "N7"]})
+    rows = [(t, e, now - timedelta(days=d, hours=1), o, err) for t, e, d, o, err in evidence]
+    monkeypatch.setattr(job, "_db_run", lambda sql, **k: [] if "epic_lookup" in sql else rows)
+    monkeypatch.setattr(job, "_refused_lately", lambda: set(lately))
+    monkeypatch.setattr(job, "_now", lambda: now)
+    return [t for t, _, _ in job.pending()]
+
+
+def test_a_not_found_or_refused_ticker_waits_30_days_then_is_rechecked_oldest_first(monkeypatch):
+    evidence = [("N1", "", 29, "not_found", None), ("N2", "", 31, "refused", None), ("N3", "", 5, "refused", None),
+                ("N4", "", 40, "not_found", None)]
+    # N1 (29 days) and N3 (5 days) back off; N2 and N4 are due again, N4 first (older); never attempted N5-N7 before both
+    assert _queue(monkeypatch, evidence) == ["N5", "N6", "N7", "N4", "N2"]
+
+
+def test_errored_listed_and_found_rows_are_never_backed_off(monkeypatch):
+    evidence = [("N1", "", 3, "not_found", "ReadTimeout: x"),     # its last attempt did not complete: retry tonight
+                ("N2", "E2", 3, "listed", None), ("N3", "E3", 3, "found", None), ("N4", "", 3, "error", "boom")]
+    got = _queue(monkeypatch, evidence)
+    assert {"N1", "N2", "N3", "N4"} <= set(got)
+
+
+def test_a_ticker_an_order_was_lately_refused_for_skips_the_back_off(monkeypatch):
+    got = _queue(monkeypatch, [("N1", "", 2, "not_found", None)], lately=["N1"])
+    assert got[0] == "N1"
+
+
+def _refused_main(monkeypatch, capsys, stop):
+    sent = []
+    import notify
+    monkeypatch.setattr(notify, "alert_system_error", lambda *a, **k: sent.append((a, k)))
+    monkeypatch.setattr(_job(), "_alert_refusal", _REAL_ALERT_REFUSAL)
+    code, text = _main_with(monkeypatch, capsys, collect=lambda t, e, m: (
+        _job()._row(t, "", "error", why="x", last_error="x"), stop))
+    return code, text, sent
+
+
+def test_an_ig_data_refusal_sends_one_email_naming_status_and_code_only(monkeypatch, capsys):
+    code, text, sent = _refused_main(monkeypatch, capsys, "IG refused: HTTPError HTTP 403 error.public-api.exceeded-api-key-allowance")
+    assert code == 1 and len(sent) == 1
+    (session, component, summary, detail), kwargs = sent[0]
+    assert kwargs["email"] is True and "HTTP 403 error.public-api.exceeded-api-key-allowance" in detail
+    assert not set("ABCDE") & set((summary + detail).split()), "no ticker in the email"
+    assert "HTTP 403" not in text.split("Stopped")[0]
+
+
+def test_a_login_pause_stop_sends_no_refusal_email(monkeypatch, capsys):
+    code, _, sent = _refused_main(monkeypatch, capsys, "IG logins paused since 2026-12-19 00:40 UTC")
+    assert code == 1 and sent == []
+
+
+def test_the_refusal_email_is_throttled_to_once_a_utc_day(monkeypatch):
+    """The real alert path: the same subject twice is sent once (notify._email_alert's day count)."""
+    import json
+    import notify
+    import trade_email
+    import config_store
+    store, mails = {}, []
+    monkeypatch.setenv("RESEND_API_KEY", "k")
+    monkeypatch.setattr(trade_email, "email_allowed", lambda s: True)
+    monkeypatch.setattr(trade_email, "record_email", lambda *a, **k: "ref")
+    monkeypatch.setattr(trade_email, "send_simple_email", lambda **k: mails.append(k) or True)
+    monkeypatch.setattr(config_store, "get_value", lambda key, default="": store.get(key, default))
+    monkeypatch.setattr(config_store, "set_value", lambda key, v, updated_by="": store.__setitem__(key, v) or True)
+    monkeypatch.setattr(notify, "slack_enabled", lambda *a, **k: False)
+    for _ in range(2):
+        _REAL_ALERT_REFUSAL("IG refused: HTTPError HTTP 429 ")
+    assert len(mails) == 1 and "HTTP 429" in mails[0]["text"]
 
 
 def test_a_stored_code_is_the_pin_then_the_row():

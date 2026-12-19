@@ -437,7 +437,10 @@ The Actions log is public: the job logs counts and error types only, and nothing
 
 Order: tickers with a `missed_trade_log` row of class `NO_EPIC` or `WRONG_INSTRUMENT` in the last 2 days go first
 (an unreadable log keeps the normal order and logs the error type); then pairs never attempted (FTSE 100, NASDAQ 100, S&P 500, FTSE 250, DAX, Euronext, MidCap 400, FX,
-commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt.
+commodities, indices, bonds, crypto, then ASX, then Asia), then the oldest attempt. **Back-off (P-212 item 9):** a ticker whose last attempt COMPLETED as `not_found` or `refused`
+(`last_error` empty) less than 30 days ago (`BACKOFF_DAYS`) is left out of the queue; after 30 days it is queued again by
+its attempt age (oldest first), so the periodic re-check stays. `error` rows (and a row whose latest attempt errored),
+`listed`/`found` rows (they keep the 8-day proof life) and tickers an order was lately refused for are never left out.
 
 A ticker with an order hold is never `proven`. Closes come from the price bars file, rebuilt and fetched by the
 workflow (the database only if that fails; the run's last log line says which).
@@ -445,7 +448,7 @@ workflow (the database only if that fails; the run's last log line says which).
 Limits: at most one IG GET per 6 s; runs only 00:30-03:15 UTC (a dispatch outside that fails and calls nothing), so it
 starts after the 23:00 Price History Audit. The workflow's time limit (180 minutes) is longer than that window, so
 the script stops itself. It stops at the first 403, 429 or allowance refusal (the cause goes in that
-pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. The job fails (and, once its cron
+pair's `last_error`, so it goes to the back of the queue) and after 5 errors in a row. On a refusal it sends ONE email, subject "System alert: IG data refusal - ..." (the same subject is sent once per UTC day by `notify._email_alert`), naming the HTTP status and IG's errorCode only (no ticker, deal id or secret); a login pause sends none of its own and the IG login pause is not extended to data 403s. The job fails (and, once its cron
 job is enabled, Cron Watch reports it) outside the window, while IG logins are paused, on a failed login, on any IG
 refusal, and on 5 errors in a row. An error never overwrites earlier evidence. After the
 table first exists, re-run `build_data_dictionary.py`.
