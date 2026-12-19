@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 
+import clean_suite
+
 DEFN = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)|^([A-Z_][A-Z0-9_]{3,})\s*=")
 BASE = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
 
@@ -15,6 +17,7 @@ def git(*a):
 
 
 def main():
+    clean_suite.require_interpreter()
     # The working tree, not HEAD: uncommitted changes and new (untracked) files are what is being checked before a commit
     # (test specialist 2026-11-30: BASE..HEAD saw nothing of an uncommitted change).
     untracked = [f for f in git("ls-files", "-o", "--exclude-standard").split() if f.endswith(".py")]

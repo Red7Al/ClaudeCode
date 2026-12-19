@@ -602,3 +602,11 @@ run log, so never put an address in a workflow; one typed into `only` on a hand 
   any number. Use the project venv — on this machine the bare `python` is a system 3.14 with no pytest,
   and `python -m pytest ... | tail` will report **exit 0 while actually failing**, because the exit code
   comes from `tail`. Check `$?` on the pytest process itself.
+- **Test venv (2026-12-19).** On 2026-12-18 21:30 `Scripts\python.exe` and `pythonw.exe` vanished from three venvs in one
+  second (cause not found; the base Python was unchanged). `clean_suite.py`, `precheck_tests.py` and `mutation_check.py` now
+  start with `clean_suite.require_interpreter()` and fail with `venv launcher missing: <path>; rebuild with
+  tools/make_test_venv.ps1`. Rebuild (never deletes; the path must be new; installs only `pip install -r
+  requirements-dev.txt`, as CI does, so `constraints.txt` applies; then checks `python --version`, `import pytest` and
+  the pinned scramp): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_test_venv.ps1 <new venv path>`
+  (`-BasePython` defaults to the 3.13 interpreter under `AppData\Local\Programs\Python\Python313`; CI is 3.12 on Linux).
+  `pytest` and `pre-commit` are range-pinned in `requirements-dev.txt`, not exactly pinned in `constraints.txt`, exactly as CI.

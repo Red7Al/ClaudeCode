@@ -22,6 +22,24 @@ WORKFLOW = ROOT / ".github" / "workflows" / "trading-hvf-tests.yml"
 LIVE_SWITCHES = ("HVF_LIVE", "HVF_LIVE_STATE_TESTS")
 
 
+def require_interpreter(path=None) -> str:
+    """The interpreter the suite tools run pytest with (sys.executable), checked to exist and to run. The one place that
+    decides it; clean_suite, precheck_tests and mutation_check call it. On 2026-12-18 21:30 Scripts\\python.exe vanished from
+    three venvs at once and every run failed with a generic error. Raises SystemExit naming the cause."""
+    path = str(path if path is not None else sys.executable)
+    rebuild = "rebuild with tools/make_test_venv.ps1"
+    if not Path(path).is_file():
+        raise SystemExit(f"venv launcher missing: {path}; {rebuild}")
+    try:
+        done = subprocess.run([path, "-c", "pass"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise SystemExit(f"venv launcher does not run: {path} ({type(e).__name__}: {e}); {rebuild}")
+    if done.returncode:
+        raise SystemExit(f"venv launcher does not run: {path} (exit {done.returncode}: "
+                         f"{done.stderr.strip()[:200]}); {rebuild}")
+    return path
+
+
 def git(*a) -> str:
     return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, check=True).stdout
 
@@ -68,6 +86,7 @@ def remove_tree(dest: Path) -> None:
 
 
 def main(args) -> int:
+    require_interpreter()
     tmp = Path(tempfile.mkdtemp(prefix="clean_suite_")) / "tree"
     try:
         overlay = build_tree(tmp)

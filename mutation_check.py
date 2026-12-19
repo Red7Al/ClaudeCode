@@ -24,6 +24,7 @@ def main(argv) -> int:
     if not argv:
         print(__doc__)
         return 2
+    clean_suite.require_interpreter()
     mutants = runpy.run_path(argv[0])["MUTANTS"]
     only = set(argv[1:])
     if only:
