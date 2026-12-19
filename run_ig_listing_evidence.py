@@ -37,7 +37,10 @@ PROOF_DAYS = 8
 BACKOFF_DAYS = 30               # a ticker whose last completed outcome was not_found or refused waits this long (P-212 (9))
 BACKOFF_OUTCOMES = ("not_found", "refused")
 REFUSED_PREFIX = "IG refused: "  # collect()'s stop reason for an IG data refusal (a login pause has another text)
-PROVEN_SQL = "verdict = 'proven' and checked_at >= :since"      # a proof lasts PROOF_DAYS (:since = _proof_since())
+PROVEN_ANY_SQL = "verdict = 'proven' and checked_at >= :since"  # a proof lasts PROOF_DAYS (:since = _proof_since())
+# A proof now also needs the listing rule (P-204): a legacy row with listing_ok NULL or false is not proven. The
+# readers that only REFUSE (_proven_epic) keep PROVEN_ANY_SQL so the stricter test never weakens a refusal.
+PROVEN_SQL = PROVEN_ANY_SQL + " and listing_ok is true"
 
 PROMOTE_WRITE = False           # OFF: promote() writes nothing. Switching it on is instrument-master's decision.
 QUEUE_FIRST_DAYS = 2            # a ticker an order was refused for this recently is checked first
@@ -287,11 +290,12 @@ def _proof_since() -> datetime:
 
 
 def _proven_now() -> int:
-    return _db_run(f"select count(*) from ig_listing_evidence where {PROVEN_SQL}", since=_proof_since())[0][0]
+    return _db_run(f"select count(distinct ticker) from ig_listing_evidence where {PROVEN_SQL}",
+                   since=_proof_since())[0][0]
 
 
 def _proven_epic(ticker: str):
-    rows = _db_run(f"select epic from ig_listing_evidence where ticker = :t and {PROVEN_SQL} limit 1",
+    rows = _db_run(f"select epic from ig_listing_evidence where ticker = :t and {PROVEN_ANY_SQL} limit 1",
                    t=ticker, since=_proof_since())
     return rows[0][0] if rows else None
 

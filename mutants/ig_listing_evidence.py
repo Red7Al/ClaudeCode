@@ -4,8 +4,8 @@ T = ["test_ig_listing_evidence.py"]
 IG, JOB = "ig_shim.py", "run_ig_listing_evidence.py"
 
 
-def m(id_, file, find, replace):
-    return {"id": id_, "file": file, "find": find, "replace": replace, "tests": T}
+def m(id_, file, find, replace, tests=T):
+    return {"id": id_, "file": file, "find": find, "replace": replace, "tests": tests}
 
 
 MUTANTS = [
@@ -109,8 +109,8 @@ MUTANTS = [
         m("newer_row_ignored", JOB, "        return \"newer evidence differs\"", "        pass\n        return None\n        return \"newer evidence differs\""),
         m("later_error_ignored", JOB, "        return \"later attempt failed\"", "        return None"),
         m("listed_rows_promoted", JOB, "where outcome = 'found' and epic <> ''", "where epic <> ''"),
-        m("expired_proof_promoted", JOB, "PROVEN_SQL = \"verdict = 'proven' and checked_at >= :since\"",
-          "PROVEN_SQL = \"verdict = 'proven' and :since is not null\""),
+        m("expired_proof_promoted", JOB, "PROVEN_ANY_SQL = \"verdict = 'proven' and checked_at >= :since\"",
+          "PROVEN_ANY_SQL = \"verdict = 'proven' and :since is not null\""),
         m("older_runs_promoted", JOB, "and checked_at >= :run_start", "and :run_start is not null"),
         # Re-anchored 2026-12-18 (test-specialist) after cb34463: the mutant is the OLD Step 3, an unconditional overwrite.
         m("cache_overwrites", "ig_shim.py",
@@ -130,4 +130,9 @@ MUTANTS = [
         m("refused_not_first", JOB, "key=lambda i: (i[0] not in first, ", "key=lambda i: ("),
         m("wrong_instrument_not_first", JOB, "in ('NO_EPIC', 'WRONG_INSTRUMENT')", "in ('NO_EPIC')"),
     ]],
+    # P-212 item 2 (PROVEN_SQL): its own test file, outside the groups above that fix `tests`.
+        m("proof_without_listing_rule", JOB, "PROVEN_SQL = PROVEN_ANY_SQL + \" and listing_ok is true\"",
+          "PROVEN_SQL = PROVEN_ANY_SQL", ["test_proven_sql.py"]),
+        m("count_rows_not_tickers", JOB, "select count(distinct ticker) from", "select count(*) from", ["test_proven_sql.py"]),
+        m("refusal_needs_listing_rule", JOB, "ticker = :t and {PROVEN_ANY_SQL} limit 1", "ticker = :t and {PROVEN_SQL} limit 1", ["test_proven_sql.py"]),
 ]
