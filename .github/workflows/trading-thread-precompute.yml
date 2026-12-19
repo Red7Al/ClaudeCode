@@ -1,4 +1,4 @@
-name: Thread Precompute (daily — 2026-10-27)
+name: Thread Precompute (daily — 2026-12-19)
 
 # Builds the X-thread text (lead tweet + numbered long-report parts) for every instrument that has a
 # card, and stores it as web_json_store key `thread_by_ticker`, because the web host CANNOT build it.
@@ -95,10 +95,13 @@ jobs:
       - name: Build and store the thread text
         env:
           PRECOMPUTED_OUT: ${{ runner.temp }}/precomputed
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          bash .github/scripts/check_input.sh limit number "$IN_LIMIT"
           ARGS=""
-          if [ -n "${{ inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ inputs.limit }}"; fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "$IN_LIMIT" ]; then ARGS="$ARGS --limit $IN_LIMIT"; fi
+          if [ "$IN_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           python run_thread_precompute.py $ARGS
       # The stored document as a file on IONOS (owner 2026-10-22: summary files); the website reads it instead
       # of fetching it from Supabase. Without it the site reads web_json_store exactly as before.

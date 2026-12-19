@@ -1,4 +1,4 @@
-name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-17)
+name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-19)
 
 # Runs every ten minutes through the trading day and does two things for whichever instruments are
 # inside their OWN exchange's closing window at that moment:
@@ -105,10 +105,13 @@ jobs:
           IONOS_USER:    ${{ secrets.IONOS_USER }}
           IONOS_PORT:    ${{ secrets.IONOS_PORT || '22' }}
           IONOS_SSH_KEY: ${{ secrets.IONOS_SSH_KEY }}
+          IN_WINDOW:     ${{ inputs.window }}
+          IN_ALL:        ${{ inputs.all }}
         run: |
+          bash .github/scripts/check_input.sh window number "$IN_WINDOW"
           python closing_bar_capture.py \
-            ${{ inputs.window && format('--window {0}', inputs.window) || '' }} \
-            ${{ inputs.all == 'true' && '--all' || '' }}
+            ${IN_WINDOW:+--window "$IN_WINDOW"} \
+            $( [ "$IN_ALL" = "true" ] && echo --all )
 
       # ARMED (account owner, 2026-09-07: "--apply"). This CLOSES REAL POSITIONS on the live IG account.
       #

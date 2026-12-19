@@ -1,4 +1,4 @@
-name: Trading State Audit (did the jobs actually do anything? 2026-10-27)
+name: Trading State Audit (did the jobs actually do anything? 2026-12-19)
 
 # Asserts EFFECTS, not exit codes. Every defect found in the week to 2026-09-12 looked healthy from outside:
 # the auto-closer ran 300 green passes and closed nothing, the sweep logged "marked 4 row(s) EXPIRED" and wrote
@@ -67,6 +67,8 @@ jobs:
           YAHOO_APP_PASSWORD:   ${{ secrets.YAHOO_APP_PASSWORD }}
           APP_SECRET_KEY:       ${{ secrets.APP_SECRET_KEY }}
           SLACK_ALERTS:         ${{ secrets.SLACK_ALERTS }}
+          IN_DATE:              ${{ inputs.date }}
         run: |
+          bash .github/scripts/check_input.sh date date "$IN_DATE"
           python audit_trading_state.py \
-            ${{ inputs.date && format('--date {0}', inputs.date) || '' }}
+            ${IN_DATE:+--date "$IN_DATE"}

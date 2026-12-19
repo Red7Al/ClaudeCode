@@ -1,4 +1,4 @@
-name: Spotlight - Ticker Lookup (2026-10-26)
+name: Spotlight - Ticker Lookup (2026-12-19)
 
 on:
   push:
@@ -21,11 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Set tickers from trigger file or input
+        env:
+          IN_TICKERS: ${{ github.event.inputs.tickers }}
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "SPOTLIGHT_TICKER=$(cat spotlight_trigger.txt | tr -d '[:space:]')" >> $GITHUB_ENV
           else
-            echo "SPOTLIGHT_TICKER=${{ github.event.inputs.tickers }}" >> $GITHUB_ENV
+            bash .github/scripts/check_input.sh tickers list "$IN_TICKERS"
+            echo "SPOTLIGHT_TICKER=$IN_TICKERS" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-python@v6
         with:

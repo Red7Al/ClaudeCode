@@ -1,4 +1,4 @@
-name: Scanner Snapshot Publish (2026-10-30)
+name: Scanner Snapshot Publish (2026-12-19)
 
 # Heavy Scanner compute runs on the Actions worker, never on the IONOS web process. Scheduling remains in
 # cron-job.org (GitHub-native cron is banned); the admin Refresh button dispatches this workflow as well.
@@ -116,8 +116,13 @@ jobs:
       - name: Build, publish and read-verify immutable Scanner snapshot
         id: publish
         continue-on-error: true
-        run: python publish_scanner_snapshot.py --build --markets "${{ inputs.markets }}" --source github-actions --refresh-id "${{ inputs.refresh_id || github.run_id }}"
+        run: |
+          bash .github/scripts/check_input.sh markets markets "$IN_MARKETS"
+          bash .github/scripts/check_input.sh refresh_id token "$IN_REFRESH_ID"
+          python publish_scanner_snapshot.py --build --markets "$IN_MARKETS" --source github-actions --refresh-id "$IN_REFRESH_ID"
         env:
+          IN_MARKETS: ${{ inputs.markets }}
+          IN_REFRESH_ID: ${{ inputs.refresh_id || github.run_id }}
           SCANNER_SNAPSHOT_SKIP_SUPABASE_PULL: ${{ inputs.markets != '' && '1' || '0' }}
       # Keep the built snapshot even when publication fails (2026-08-17): the scan is the expensive part
       # (up to two hours) and publication can fail on its own (Supabase Storage 402 since 2026-08-16). It is

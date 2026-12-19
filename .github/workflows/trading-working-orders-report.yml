@@ -1,4 +1,4 @@
-name: Pre-Order Report (2026-06-16)
+name: Pre-Order Report (2026-12-19)
 
 # Daily report of the engine-managed pre-orders (the working_orders table — pending HVF
 # entry orders BEFORE they become live IG positions) to #arw-claude-orders (SLACK_ORDERS).
@@ -26,8 +26,9 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
       - run: pip install -r requirements.txt
-      - run: python working_orders_report.py ${{ inputs.dry && '--dry' || '' }}
+      - run: python working_orders_report.py $( [ "$IN_DRY" = "true" ] && echo --dry )
         env:
+          IN_DRY: ${{ inputs.dry }}
           SUPABASE_USER:        ${{ secrets.SUPABASE_USER }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           APP_SECRET_KEY:       ${{ secrets.APP_SECRET_KEY }}

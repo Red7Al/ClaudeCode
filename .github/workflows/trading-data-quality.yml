@@ -1,4 +1,4 @@
-name: Data Quality Audit (nightly — 2026-10-27)
+name: Data Quality Audit (nightly — 2026-12-19)
 
 # Nightly Yahoo-vs-IG price data audit (user 2026-06-12). Triggered by
 # cron-job.org via workflow_dispatch at 22:15 UTC Mon-Fri — NEVER add a
@@ -45,11 +45,17 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python run_schema.py
       - name: Audit or epic-lookup
+        env:
+          IN_VERIFY_EPICS: ${{ inputs.verify_epics }}
+          IN_LOOKUP_EPICS: ${{ inputs.lookup_epics }}
         run: |
-          if [ -n "${{ inputs.verify_epics }}" ]; then
-            python run_data_quality_audit.py --verify-epic ${{ inputs.verify_epics }}
-          elif [ -n "${{ inputs.lookup_epics }}" ]; then
-            python run_data_quality_audit.py --lookup-epic ${{ inputs.lookup_epics }}
+          bash .github/scripts/check_input.sh verify_epics list "$IN_VERIFY_EPICS"
+          bash .github/scripts/check_input.sh lookup_epics list "$IN_LOOKUP_EPICS"
+          set -f   # the lists are split on spaces, never expanded as a glob
+          if [ -n "$IN_VERIFY_EPICS" ]; then
+            python run_data_quality_audit.py --verify-epic $IN_VERIFY_EPICS
+          elif [ -n "$IN_LOOKUP_EPICS" ]; then
+            python run_data_quality_audit.py --lookup-epic $IN_LOOKUP_EPICS
           else
             python run_data_quality_audit.py
           fi

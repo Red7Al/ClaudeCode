@@ -1,4 +1,4 @@
-name: Price Data Refresh (pre-report — 2026-10-27)
+name: Price Data Refresh (pre-report — 2026-12-19)
 
 # Split out from trading-price-audit.yml (ChangeRequest P-08, 2026-08-07: "the job names look peculiar" —
 # "Price Data Refresh" (04:30 UTC) and "Price History Audit" (23:00 UTC) were two differently-scheduled
@@ -71,11 +71,17 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python run_schema.py
       - name: Refresh price history
+        env:
+          IN_TICKERS: ${{ inputs.tickers }}
+          IN_BACKFILL_DAYS: ${{ inputs.backfill_days }}
         run: |
+          bash .github/scripts/check_input.sh tickers list "$IN_TICKERS"
+          bash .github/scripts/check_input.sh backfill_days number "$IN_BACKFILL_DAYS"
+          set -f   # the ticker list is split on spaces, never expanded as a glob
           ARGS=""
-          if [ -n "${{ inputs.tickers }}" ]; then ARGS="$ARGS --tickers ${{ inputs.tickers }}"; fi
-          if [ -n "${{ inputs.backfill_days }}" ]; then
-            python price_audit.py --backfill ${{ inputs.backfill_days }} $ARGS
+          if [ -n "$IN_TICKERS" ]; then ARGS="$ARGS --tickers $IN_TICKERS"; fi
+          if [ -n "$IN_BACKFILL_DAYS" ]; then
+            python price_audit.py --backfill "$IN_BACKFILL_DAYS" $ARGS
           else
             python price_audit.py $ARGS
           fi

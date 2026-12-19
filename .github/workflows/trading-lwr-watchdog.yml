@@ -1,4 +1,4 @@
-name: Let Winners Run Watchdog (2026-08-23)
+name: Let Winners Run Watchdog (2026-12-19)
 
 # Alerts when positions are relying on the Let Winners Run stop manager and it has stopped running.
 # Triggered by cron-job.org via workflow_dispatch — NEVER add a schedule: block (GitHub-native cron is
@@ -46,9 +46,13 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt
       - name: Check the stop manager is still running
+        env:
+          IN_MAX_AGE: ${{ inputs.max_age }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          bash .github/scripts/check_input.sh max_age number "$IN_MAX_AGE"
           ARGS=""
-          if [ -n "${{ inputs.max_age }}" ]; then ARGS="$ARGS --max-age ${{ inputs.max_age }}"; fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "$IN_MAX_AGE" ]; then ARGS="$ARGS --max-age $IN_MAX_AGE"; fi
+          if [ "$IN_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           # Exit 1 means "alerted", which is information, not a broken job.
           python run_lwr_watchdog.py $ARGS || true

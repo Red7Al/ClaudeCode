@@ -1,4 +1,4 @@
-name: X Publish — instrument or top-N/market (2026-06-17)
+name: X Publish — instrument or top-N/market (2026-12-19)
 
 # Live-publish to X (Twitter) via publish_one_to_x.py -> x_publish. Either ONE instrument (full
 # thread: short+card lead, then the long 1/n report), OR a BATCH of today's top-N tradeable per
@@ -61,16 +61,34 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Publish to X
         run: |
-          if [ "${{ inputs.list_recent }}" != "0" ] && [ -n "${{ inputs.list_recent }}" ]; then
-            python publish_one_to_x.py --list-recent=${{ inputs.list_recent }}
-          elif [ -n "${{ inputs.delete_lead_ids }}" ]; then
-            python publish_one_to_x.py --delete-leads=${{ inputs.delete_lead_ids }}
-          elif [ "${{ inputs.top_per_market }}" != "0" ] && [ -n "${{ inputs.top_per_market }}" ]; then
-            python publish_one_to_x.py --top-per-market=${{ inputs.top_per_market }} ${{ inputs.dry && '--dry' || '' }}
+          bash .github/scripts/check_input.sh list_recent number "$IN_LIST_RECENT"
+          bash .github/scripts/check_input.sh delete_lead_ids list "$IN_DELETE_LEAD_IDS"
+          bash .github/scripts/check_input.sh top_per_market number "$IN_TOP_PER_MARKET"
+          bash .github/scripts/check_input.sh ticker list "$IN_TICKER"
+          FLAGS=""
+          if [ "$IN_DRY" = "true" ]; then FLAGS="$FLAGS --dry"; fi
+          set -f   # the ticker list is split on spaces, never expanded as a glob
+          if [ "$IN_LIST_RECENT" != "0" ] && [ -n "$IN_LIST_RECENT" ]; then
+            python publish_one_to_x.py --list-recent="$IN_LIST_RECENT"
+          elif [ -n "$IN_DELETE_LEAD_IDS" ]; then
+            python publish_one_to_x.py --delete-leads="$IN_DELETE_LEAD_IDS"
+          elif [ "$IN_TOP_PER_MARKET" != "0" ] && [ -n "$IN_TOP_PER_MARKET" ]; then
+            python publish_one_to_x.py --top-per-market="$IN_TOP_PER_MARKET" $FLAGS
           else
-            python publish_one_to_x.py ${{ inputs.ticker }} ${{ inputs.dry && '--dry' || '' }} ${{ inputs.force && '--force' || '' }} ${{ inputs.no_register && '--no-register' || '' }} ${{ inputs.slack_only && '--slack-only' || '' }}
+            if [ "$IN_FORCE" = "true" ]; then FLAGS="$FLAGS --force"; fi
+            if [ "$IN_NO_REGISTER" = "true" ]; then FLAGS="$FLAGS --no-register"; fi
+            if [ "$IN_SLACK_ONLY" = "true" ]; then FLAGS="$FLAGS --slack-only"; fi
+            python publish_one_to_x.py $IN_TICKER $FLAGS
           fi
         env:
+          IN_LIST_RECENT:       ${{ inputs.list_recent }}
+          IN_DELETE_LEAD_IDS:   ${{ inputs.delete_lead_ids }}
+          IN_TOP_PER_MARKET:    ${{ inputs.top_per_market }}
+          IN_TICKER:            ${{ inputs.ticker }}
+          IN_DRY:               ${{ inputs.dry }}
+          IN_FORCE:             ${{ inputs.force }}
+          IN_NO_REGISTER:       ${{ inputs.no_register }}
+          IN_SLACK_ONLY:        ${{ inputs.slack_only }}
           X_API_KEY:            ${{ secrets.X_API_KEY }}
           X_API_SECRET:         ${{ secrets.X_API_SECRET }}
           X_ACCESS_TOKEN:       ${{ secrets.X_ACCESS_TOKEN }}

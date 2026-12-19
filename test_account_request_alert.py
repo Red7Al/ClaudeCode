@@ -13,6 +13,7 @@ told list) and the email sender.
 """
 
 import copy
+import re
 import sys
 
 import pytest
@@ -305,4 +306,4 @@ def test_workflow_has_no_github_schedule_and_is_dated():
     text, wf = _workflow()
     triggers = wf.get("on", wf.get(True))       # PyYAML reads a bare `on:` key as True
     assert "schedule" not in (triggers or {}), "GitHub-native schedule: blocks are banned"
-    assert "2026-11-02" in wf["name"]
+    assert re.search(r"\d{4}-\d{2}-\d{2}", wf["name"]), "the workflow name carries a date (CLAUDE.md: today's date on every change)"

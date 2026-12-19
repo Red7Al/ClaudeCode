@@ -1,4 +1,4 @@
-name: Setup Cron Jobs — reconcile / create / prune / status (2026-10-26)
+name: Setup Cron Jobs — reconcile / create / prune / status (2026-12-19)
 
 # --reconcile (default): PATCHes ONLY each existing job's schedule.
 #   Needs CRONJOB_API_KEY only. Use after changing cadence in setup_cronjobs.py.
@@ -77,7 +77,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
       - name: Repair named jobs
         if: ${{ github.event.inputs.mode == 'repair' }}
-        run: python setup_cronjobs.py --repair "${{ github.event.inputs.titles }}"
+        run: python setup_cronjobs.py --repair "$IN_TITLES"
         env:
+          IN_TITLES: ${{ github.event.inputs.titles }}
           CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
           GITHUB_TOKEN:    ${{ secrets.GH_PAT }}

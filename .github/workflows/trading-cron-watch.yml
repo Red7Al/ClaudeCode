@@ -1,4 +1,4 @@
-name: Cron Watch (job failures + account requests — 2026-11-02)
+name: Cron Watch (job failures + account requests — 2026-12-19)
 
 # Tells somebody when a scheduled job fails, stops running, or recovers.
 #
@@ -79,9 +79,14 @@ jobs:
       # stale, so this job goes RED too. A watcher that reports a failure and then exits 0 is one more
       # green tick hiding a problem — which is the exact bug it was written to end.
       - name: Check every scheduled job
+        env:
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_ALERT_OK: ${{ inputs.alert_ok }}
+          IN_STALE_AFTER_DAYS: ${{ inputs.stale_after_days }}
         run: |
+          bash .github/scripts/check_input.sh stale_after_days number "$IN_STALE_AFTER_DAYS"
           ARGS=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
-          if [ "${{ inputs.alert_ok }}" = "true" ]; then ARGS="$ARGS --alert-ok"; fi
-          if [ -n "${{ inputs.stale_after_days }}" ]; then ARGS="$ARGS --stale-after-days ${{ inputs.stale_after_days }}"; fi
+          if [ "$IN_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "$IN_ALERT_OK" = "true" ]; then ARGS="$ARGS --alert-ok"; fi
+          if [ -n "$IN_STALE_AFTER_DAYS" ]; then ARGS="$ARGS --stale-after-days $IN_STALE_AFTER_DAYS"; fi
           python run_cron_watch.py $ARGS

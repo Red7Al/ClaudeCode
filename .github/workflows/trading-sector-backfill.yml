@@ -1,4 +1,4 @@
-name: Sector Cache Backfill (weekly — 2026-08-22)
+name: Sector Cache Backfill (weekly — 2026-12-19)
 
 # Resolves the ticker -> GICS sector for any instrument the cache has not seen yet (user 2026-08-22).
 # Triggered by cron-job.org via workflow_dispatch at 06:00 UTC on Sundays — NEVER add a schedule: block
@@ -42,8 +42,10 @@ jobs:
           cache: 'pip'
       - run: pip install -r requirements.txt
       - name: Resolve sectors for instruments the cache has not seen
+        env:
+          IN_FORCE: ${{ inputs.force }}
         run: |
-          if [ "${{ inputs.force }}" = "true" ]; then
+          if [ "$IN_FORCE" = "true" ]; then
             python sector_cache.py --force
           else
             python sector_cache.py

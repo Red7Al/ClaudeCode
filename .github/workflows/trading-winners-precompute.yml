@@ -1,4 +1,4 @@
-name: Winners Precompute (daily — 2026-10-30)
+name: Winners Precompute (daily — 2026-12-19)
 
 # Builds the /api/winners payloads ahead of time so Best Settings does not pay for them on a user's first
 # visit. Triggered by cron-job.org via workflow_dispatch at 05:50 UTC Mon-Sat — NEVER add a schedule:
@@ -141,10 +141,13 @@ jobs:
       - name: Build and store the winners payloads
         env:
           PRECOMPUTED_OUT: ${{ runner.temp }}/precomputed
+          IN_YEARS: ${{ inputs.years }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          bash .github/scripts/check_input.sh years list "$IN_YEARS"
           ARGS=""
-          if [ -n "${{ inputs.years }}" ]; then ARGS="$ARGS --years ${{ inputs.years }}"; fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "$IN_YEARS" ]; then ARGS="$ARGS --years $IN_YEARS"; fi
+          if [ "$IN_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           python run_winners_precompute.py $ARGS
       # The stored payloads as files on IONOS (owner 2026-10-22: "the best settings can be in summary files").
       # The website reads data/precomputed/<key>.json instead of fetching ~13 MB from Supabase per request;

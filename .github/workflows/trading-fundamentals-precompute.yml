@@ -1,4 +1,4 @@
-name: Fundamentals Precompute (daily — 2026-10-27)
+name: Fundamentals Precompute (daily — 2026-12-19)
 
 # Fetches the Fundamentals and Broker-analysis panels for the whole universe and stores them, because the
 # web host CANNOT fetch them itself: /api/fundamentals and /api/broker used to call yfinance on the
@@ -55,10 +55,13 @@ jobs:
       - name: Build and store the fundamentals + broker panels
         env:
           PRECOMPUTED_OUT: ${{ runner.temp }}/precomputed
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          bash .github/scripts/check_input.sh limit number "$IN_LIMIT"
           ARGS=""
-          if [ -n "${{ inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ inputs.limit }}"; fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "$IN_LIMIT" ]; then ARGS="$ARGS --limit $IN_LIMIT"; fi
+          if [ "$IN_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           python run_fundamentals_precompute.py $ARGS
       # The stored document as a file on IONOS (owner 2026-10-22: summary files); the website reads it instead
       # of fetching it from Supabase. Without it the site reads web_json_store exactly as before.
