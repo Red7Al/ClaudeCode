@@ -135,4 +135,5 @@ MUTANTS = [
           "PROVEN_SQL = PROVEN_ANY_SQL", ["test_proven_sql.py"]),
         m("count_rows_not_tickers", JOB, "select count(distinct ticker) from", "select count(*) from", ["test_proven_sql.py"]),
         m("refusal_needs_listing_rule", JOB, "ticker = :t and {PROVEN_ANY_SQL} limit 1", "ticker = :t and {PROVEN_SQL} limit 1", ["test_proven_sql.py"]),
+    m("promotion_hides_listing_refusals", JOB, "'' and {PROVEN_ANY_SQL} \"", "'' and {PROVEN_SQL} \"", ["test_ig_promotion.py"]),
 ]

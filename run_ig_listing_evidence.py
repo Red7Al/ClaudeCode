@@ -39,7 +39,8 @@ BACKOFF_OUTCOMES = ("not_found", "refused")
 REFUSED_PREFIX = "IG refused: "  # collect()'s stop reason for an IG data refusal (a login pause has another text)
 PROVEN_ANY_SQL = "verdict = 'proven' and checked_at >= :since"  # a proof lasts PROOF_DAYS (:since = _proof_since())
 # A proof now also needs the listing rule (P-204): a legacy row with listing_ok NULL or false is not proven. The
-# readers that only REFUSE (_proven_epic) keep PROVEN_ANY_SQL so the stricter test never weakens a refusal.
+# readers that only REFUSE (_proven_epic) and promote (whose 'failed rule' refusal counts a row without listing_ok) keep
+# PROVEN_ANY_SQL, so the stricter test never weakens or hides a refusal. Only the proven COUNT reads PROVEN_SQL.
 PROVEN_SQL = PROVEN_ANY_SQL + " and listing_ok is true"
 
 PROMOTE_WRITE = False           # OFF: promote() writes nothing. Switching it on is instrument-master's decision.
@@ -384,7 +385,7 @@ def promote(run_start: datetime) -> int:
     columns = ["ticker", "epic", "ig_name", "our_name", "ig_type", "price_ok", "market_ok", "type_ok", "name_ok",
                "listing_ok", "checked_at"]
     rows = [dict(zip(columns, r)) for r in _db_run(
-        f"select {', '.join(columns)} from ig_listing_evidence where outcome = 'found' and epic <> '' and {PROVEN_SQL} "
+        f"select {', '.join(columns)} from ig_listing_evidence where outcome = 'found' and epic <> '' and {PROVEN_ANY_SQL} "
         f"and checked_at >= :run_start order by ticker, epic", since=_proof_since(), run_start=run_start)]
     write = PROMOTE_WRITE and ig_shim.EPIC_REMOVED_ENFORCE
     if PROMOTE_WRITE and not write:

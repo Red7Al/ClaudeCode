@@ -439,7 +439,7 @@ and IG's market status is not OFFLINE (`ig_shim.listing_refusal`; a row checked 
 none is not proof). The order path (`get_epic`) uses none of this: its price check, name checks and code scoring are
 unchanged. A pin, a confirmed pair, or a heuristic pin outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
 `checked_at` is at most 8 days old and `listing_ok` is true (`PROVEN_SQL`; the job's "proven within 8 days" figure counts
-distinct tickers; the same-company refusal still sees a legacy proof without `listing_ok`, so the stricter test never weakens a refusal). Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
+distinct tickers; the same-company refusal and the promotion step still see a legacy proof without `listing_ok`, which promotion refuses as 'failed rule', so the stricter test never weakens a refusal). Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
 
 The Actions log is public: the job logs counts and error types only, and nothing from any other logger. Read `why` and
 `last_error` in the table for the detail.
