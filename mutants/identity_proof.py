@@ -35,7 +35,8 @@ MUTANTS = [
     m("job_price_cause_dropped", JOB, "f\"price: {price_cause} (bid", "f\"price: (bid"),
     m("job_scale_not_stored", JOB, "price_scale=scale,", "price_scale=None,"),
     m("job_currency_not_passed", JOB, "closes, currency=currency)", "closes)"),
-    m("promotion_listing_always_ok", JOB, "listing_ok=bool(row[\"listing_ok\"]))", "listing_ok=True)"),
+    # promotion_listing_always_ok is an equivalent mutant: the failed-rule check above it already refuses a false or null
+    # listing_ok, so the verdict's own listing_ok argument can never differ (kept as defence in depth).
     m("promotion_does_not_read_listing", JOB, "\"name_ok\", \"listing_ok\") if not row[c]]", "\"name_ok\") if not row[c]]"),
     m("migration_column_misnamed", SCHEMA, "ADD COLUMN IF NOT EXISTS listing_ok boolean", "ADD COLUMN IF NOT EXISTS listing_okay boolean"),
     # --- 3. the country code ----------------------------------------------------------------------------------------

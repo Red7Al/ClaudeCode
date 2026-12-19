@@ -197,6 +197,8 @@ def test_proof_is_ignored_unless_strict_and_the_default_is_the_order_path_rule()
     ("ZZZ.DE", "ED.D.OTHGY.DAILY.IP", "Alphaco Bank", "Alphaco Insurance", False),       # not its own code
     ("ZZZ", "UA.D.OTHUS.DAILY.IP", "Alphaco Bank", "Alphaco Insurance", False),
     ("ZZZ.MI", "ED.D.ZZZGY.DAILY.IP", "Alphaco Bank", "Alphaco Insurance", False),       # no country code for .MI
+    ("ZZZ.MI", "ED.D.ZZZMI.DAILY.IP", "Alphaco Bank", "Alphaco Insurance", False),       # its code, but a suffix with no rule
+    ("ZZZ.NS", "SD.D.ZZZNS.DAILY.IP", "Alphaco Bank", "Alphaco Insurance", False),
     ("ZZZ.DE", "ED.D.ZZZGY.DAILY.IP", "Betaco Bank", "Alphaco Insurance", False),        # own code, no word in common
     ("ZZZ.DE", "ED.D.ZZZGY.DAILY.IP", "", "Alphaco Insurance", False),                   # a name missing
     ("ZZZ.DE", "ED.D.OTHGY.DAILY.IP", "Alphaco Cos AG", "Alphaco Companies AG", True),   # S1, whatever the code
