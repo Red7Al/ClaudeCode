@@ -256,12 +256,41 @@ def test_non_bullet_line_is_not_a_closure_candidate(tmp_path):
     assert rows == [] and fails == []
 
 
+def _case_insensitive_fs(d):
+    """True when this filesystem finds a directory under an upper-cased spelling (Windows, macOS), probed on tmp_path."""
+    return os.path.isdir(str(d).upper())
+
+
 def test_list_refuses_inside_folder_upper_case_path(tmp_path):
     d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    if not _case_insensitive_fs(d):
+        pytest.skip("case-sensitive filesystem: an upper-cased path is a different, non-existent path (next test)")
     rows = cr_triage.verify_closures(str(d), SERVER)[0]
-    p = str(d / "x.tsv").upper()
     with pytest.raises(RuntimeError):
-        cr_triage.write_closure_list(rows, p, str(d))
+        cr_triage.write_closure_list(rows, str(d / "x.tsv").upper(), str(d))
+
+
+def test_list_upper_case_path_on_a_case_sensitive_fs_writes_nothing(tmp_path):
+    d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    if _case_insensitive_fs(d):
+        pytest.skip("case-insensitive filesystem: covered by the upper-case refusal test")
+    rows = cr_triage.verify_closures(str(d), SERVER)[0]
+    with pytest.raises(OSError):                       # the missing folder is named by the OS error; nothing is created
+        cr_triage.write_closure_list(rows, str(d / "x.tsv").upper(), str(d))
+    assert sorted(p.name for p in d.iterdir()) == ["A.txt", "B.txt"]
+
+
+def test_list_refuses_through_a_symlink_into_the_folder(tmp_path):
+    d = _cr(tmp_path, "* P-1 x [Cancelled - duplicate of B.txt:1; was Deferred]\n", "* P-9 a [In Progress]\n")
+    link = tmp_path / "slnk"
+    try:
+        os.symlink(str(d), str(link), target_is_directory=True)
+    except (OSError, NotImplementedError) as ex:
+        pytest.skip(f"cannot create a symlink here: {ex}")
+    rows = cr_triage.verify_closures(str(d), SERVER)[0]
+    with pytest.raises(RuntimeError):
+        cr_triage.write_closure_list(rows, str(link / "x.tsv"), str(d))
+    assert not (d / "x.tsv").exists()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="junction")
