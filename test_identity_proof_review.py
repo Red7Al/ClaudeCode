@@ -69,13 +69,10 @@ def test_a_truthy_listing_ok_that_is_not_true_is_not_proof(listing_ok):
 
 # ---- the listing rule's unmeasured forms ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("fourth", ["DEC26", "MAR2027", "Q1", "H27"])
-@pytest.mark.xfail(strict=True, reason="test-specialist finding 2026-12-19: listing_refusal is a deny-list (a month, "
-                   "MONTHn or a number); a dated fourth part of any other form, e.g. a month with a year, passes as not "
-                   "expiring. None is in the 581 measured rows; an allow-list of the measured non-expiring parts would "
-                   "refuse it.")
+@pytest.mark.parametrize("fourth", ["DEC26", "MAR2027", "Q1", "H27", "daily", "FUT"])
 def test_a_dated_fourth_part_of_another_form_is_refused(fourth):
-    assert ig_shim.listing_refusal(f"KA.D.ZZZ.{fourth}.IP", "TRADEABLE") is not None
+    got = ig_shim.listing_refusal(f"KA.D.ZZZ.{fourth}.IP", "TRADEABLE")
+    assert got is not None and (repr(fourth) in got or "expires" in got)
 
 
 # ---- the proof name rule's edges ---------------------------------------------------------------------------------------

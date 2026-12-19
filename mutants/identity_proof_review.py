@@ -12,6 +12,11 @@ def m(id_, file, find, replace):
 
 
 MUTANTS = [
+    # P-204 2026-12-19: the bare-stem rename and the listing allow-list.
+    m("bare_stem_called_exact", IG, "return \"stem\" if code == own", "return \"exact\" if code == own"),
+    m("allow_list_is_deny_list", IG, "    if parts[3] not in _NON_EXPIRING_CODES:", "    if _EXPIRING_CODE.fullmatch(parts[3]):"),
+    m("allow_list_drops_uss", IG, "(\"DAILY\", \"CFD\", \"CASH\", \"TODAY\", \"USS\")", "(\"DAILY\", \"CFD\", \"CASH\", \"TODAY\")"),
+    m("allow_list_unnamed_part", IG, "the code's fourth part {parts[3]!r} is not one of", "the code's fourth part is not one of"),
     m("truthy_listing_ok_proves", IG, "price_match and listing_ok is True else", "price_match and listing_ok else"),
     m("negative_close_accepted", IG, "if min(closes) <= 0 or max(closes) == min(closes):",
       "if max(closes) == min(closes):"),

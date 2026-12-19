@@ -42,7 +42,7 @@ MUTANTS = [
     # --- 3. the country code ----------------------------------------------------------------------------------------
     m("country_not_asked_for", IG, "if answer or not country or not suffix:", "if answer or not suffix:"),
     m("german_code_wrong", IG, "\".DE\": \"GY\", \".PA\"", "\".DE\": \"GX\", \".PA\""),
-    m("bare_code_not_exact", IG, "return \"exact\" if code == own else \"country\"", "return \"country\" if code == own else \"country\""),
+    m("bare_code_not_stem", IG, "return \"stem\" if code == own else \"country\"", "return \"country\" if code == own else \"country\""),
     m("country_prefix_only", IG, "code == own + _SUFFIX_COUNTRY[suffix]", "code.startswith(own)"),
     # --- 4. the proof name rule -------------------------------------------------------------------------------------
     m("sweep_takes_the_proof_rule", IG, "    if not name_confirmed(ticker, epic, ig_name, yahoo_name, proof=evidence):\n        return \"NAME_REVIEW\"",

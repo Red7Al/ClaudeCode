@@ -2197,19 +2197,24 @@ def _proof_price(market: dict, closes, currency: str) -> tuple:
     return closes[-1], scale
 
 
+_NON_EXPIRING_CODES = ("DAILY", "CFD", "CASH", "TODAY", "USS")    # MEASURED 2026-12-18 (see listing_refusal)
 _EXPIRING_CODE = re.compile(r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MONTH\d*|\d+)", re.I)
 
 
 def listing_refusal(epic: str, market_status: str) -> Optional[str]:
-    """Why this listing cannot be proven, else None: a code that expires (its fourth part is a month or a number --
-    MEASURED 2026-12-18: DAILY, CFD, CASH, TODAY, USS on non-expiring codes; DEC, SEP, Month3 on expiring ones; IG's own
-    `expiry` field was not read: its encoding for a share is UNVERIFIED), a code with no fourth part, or a market IG
-    reports OFFLINE."""
+    """Why this listing cannot be proven, else None. An ALLOW-list: only a code whose fourth part is one of the forms
+    MEASURED 2026-12-18 on non-expiring codes (_NON_EXPIRING_CODES) can be shown not to expire; any other part -- a
+    month, MONTHn, a number, or a dated form nobody measured -- is refused and named. IG's own `expiry` field was not
+    read: its encoding for a share is UNVERIFIED. Also refused: a code with no fourth part, and a market IG reports
+    OFFLINE. Proof only: the order path never calls this."""
     parts = str(epic or "").split(".")
     if len(parts) < 4 or not parts[3]:
         return "the code has no expiry part, so it cannot be shown not to expire"
-    if _EXPIRING_CODE.fullmatch(parts[3]):
-        return "the code expires"
+    if parts[3] not in _NON_EXPIRING_CODES:
+        if _EXPIRING_CODE.fullmatch(parts[3]):
+            return "the code expires"
+        return (f"the code's fourth part {parts[3]!r} is not one of {', '.join(_NON_EXPIRING_CODES)}, "
+                f"so it cannot be shown not to expire")
     return "the market is OFFLINE" if market_status == "OFFLINE" else None
 
 

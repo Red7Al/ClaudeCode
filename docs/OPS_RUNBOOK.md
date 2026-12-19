@@ -433,7 +433,8 @@ as possibly copied only on the website, whose name is the scan's stored one); IG
 the one expected for our market (`IG_TYPES`: FX, Crypto, Indices, Commodities; all others SHARES); IG's mid is within
 8% of the LATEST of at least 5 stored closes that are not a flat series and whose highest is at most 1.5x the lowest, at
 the scale IG's first currency fixes (GBP: 1, otherwise 100; `ig_shim._proof_price`; the cause of a refusal is in `why`;
-`matched_close`, `price_scale`); and `listing_ok`: the code does not expire (its fourth part is not a month or a number)
+`matched_close`, `price_scale`); and `listing_ok`: the code is shown not to expire (its fourth part is one of DAILY, CFD, CASH, TODAY, USS, the forms measured; any other
+part is refused and named, so dated .AX contracts such as SEP and DEC are not proof)
 and IG's market status is not OFFLINE (`ig_shim.listing_refusal`; a row checked before the column existed has none, and
 none is not proof). The order path (`get_epic`) uses none of this: its price check, name checks and code scoring are
 unchanged. A pin, a confirmed pair, or a heuristic pin outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
