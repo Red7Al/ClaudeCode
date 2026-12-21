@@ -410,3 +410,37 @@ def test_auto_close_goes_red_when_its_runner_was_refused(monkeypatch):
     summary = ac.run(user="Alex", on_date="2026-11-11", apply=True)
     assert "refused this runner's login" in summary.get("error", "") and not summary.get("paused")
     assert ac.exit_code(summary) == 1
+
+
+def test_the_shared_pause_log_line_names_why_every_job_is_paused(block, monkeypatch, caplog):
+    """A public Actions log carries only the log line (the email is not in it): it must say why the pause was written."""
+    assert _at(block, monkeypatch, 0, 1) == "refused"
+    with caplog.at_level(logging.ERROR, logger="ig_shim"):
+        assert _at(block, monkeypatch, 1, 2) == "refused"
+    line = [r.getMessage() for r in caplog.records if "IG logins paused" in r.getMessage()]
+    assert len(line) == 1 and "why every job is paused: a second runner was refused with no accepted login in between" in line[0], line
+
+
+def test_a_pause_with_no_shared_reason_logs_no_why(block, monkeypatch, caplog):
+    """Test-specialist (rule 12): an ordinary refusal (not the block page) has no shared reason, so its log line must not
+    say 'why every job is paused: None'."""
+    _answers(block, monkeypatch, 401, json.dumps({"errorCode": "error.security.invalid-details"}))
+    with caplog.at_level(logging.ERROR, logger="ig_shim"):
+        assert _at(block, monkeypatch, 0, 1) == "refused"
+    lines = [r.getMessage() for r in caplog.records if "IG logins paused" in r.getMessage()]
+    assert len(lines) == 1 and "why every job is paused" not in lines[0] and "None" not in lines[0], lines
+
+
+def test_the_third_block_page_log_line_names_its_count(block, monkeypatch, caplog):
+    """Test-specialist (rule 12): the count reason (third block page within 150 minutes) reaches the log line too."""
+    for minute, run in ((0, 1), (50, 2)):
+        _answers(block, monkeypatch)
+        _at(block, monkeypatch, minute, run)
+        _accepts(block, monkeypatch)
+        _at(block, monkeypatch, minute + 1, run + 10)
+    _answers(block, monkeypatch)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="ig_shim"):
+        assert _at(block, monkeypatch, 100, 3) == "refused"
+    lines = [r.getMessage() for r in caplog.records if "IG logins paused" in r.getMessage()]
+    assert len(lines) == 1 and "why every job is paused: block page number 3 within 150 minutes" in lines[0], lines

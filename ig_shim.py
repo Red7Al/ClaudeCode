@@ -674,7 +674,8 @@ def _block_after_refusal(acct, block, resp) -> None:
         new["other_refusal"] = True
     _write_block(acct, new)
     log.error(f"IG refused the login (HTTP {resp.status_code}, errorCode {code}) - IG logins paused{in_a_row}; "
-              f"IG's answer: {answer}; next test login after {_probe_due(new)}")
+              f"IG's answer: {answer}; next test login after {_probe_due(new)}"
+              + (f"; why every job is paused: {why}" if why else ""))
     if not block:
         allowance = _allowance_only(new)
         if allowance:
