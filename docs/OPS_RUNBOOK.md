@@ -529,7 +529,7 @@ only: not in `setup_cronjobs.JOBS`, no workflow.
 
 ### Workflow inputs (P-200, 2026-12-19)
 
-A `workflow_dispatch` / `workflow_call` input never appears as `${{ inputs.x }}` inside a `run:` script: that text is pasted into the shell before it runs, so whoever can dispatch the workflow runs commands with the job's secrets. Pass it through `env:` (`IN_X: ${{ inputs.x }}`), validate it with `bash .github/scripts/check_input.sh FIELD KIND "$IN_X"` (kinds `list`, `number`, `token`, `date`; the error names the field, never the value) and use it as a quoted variable. `test_workflow_input_injection.py` fails any workflow that breaks this.
+A `workflow_dispatch` / `workflow_call` input never appears as `${{ inputs.x }}` inside a `run:` script: that text is pasted into the shell before it runs, so whoever can dispatch the workflow runs commands with the job's secrets. Pass it through `env:` (`IN_X: ${{ inputs.x }}`), validate it with `bash .github/scripts/check_input.sh FIELD KIND "$IN_X"` (kinds `list`, `listflag`, `markets`, `number`, `token`, `date`; the error names the field, never the value; a `list` word may not begin with `-`, so a value cannot add an option to the command, and `listflag` adds only the exact word `--daily`) and use it as a quoted variable. `test_workflow_input_injection.py` fails any workflow that breaks this.
 
 ## Closing carried change requests (`cr_triage.py --verify-closures`, P-223; manual, read-only, never scheduled)
 

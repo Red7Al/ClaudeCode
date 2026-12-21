@@ -234,3 +234,39 @@ def test_check_input_refuses_every_shell_metacharacter_in_every_kind(kind, bad):
     from test_workflow_input_injection import _check
     r = _check("the_field", kind, bad)
     assert r.returncode == 1, (kind, repr(bad), r.returncode, r.stderr)
+
+
+def _list_inputs():
+    """Every (workflow, job, step index, input variable) whose check is the `list` or `listflag` kind: the inputs
+    that are expanded unquoted into a command line."""
+    out = []
+    for f, j, i, s, ins in STEPS:
+        for ln in s["run"].splitlines():
+            m = re.search(rf'{re.escape(CHECK)} \w+ (list|listflag|markets|token) "\$(IN_[A-Z_]+)"', ln)
+            if m:
+                out.append((f, j, i, m.group(2), m.group(1)))
+    return out
+
+
+LIST_INPUTS = _list_inputs()
+
+
+def test_the_unquoted_list_inputs_are_the_ones_this_file_expects():
+    """Names the workflows the option-injection test below covers, so a new list input is a visible change."""
+    assert sorted({f for f, j, i, v, k in LIST_INPUTS}) == [
+        "trading-data-quality.yml", "trading-instrument-dossier.yml", "trading-mcap-backfill.yml",
+        "trading-price-audit.yml", "trading-price-refresh.yml", "trading-quality-reports.yml", "trading-scanner-snapshot.yml",
+        "trading-spotlight.yml", "trading-winners-precompute.yml", "trading-x-publish.yml"]
+
+
+@pytest.mark.parametrize("payload", ["AAPL --x", "-x", "AAPL -x", "--x", "--build"])
+@pytest.mark.parametrize("fname,job,idx,var,kind", LIST_INPUTS, ids=lambda x: str(x))
+def test_a_list_input_cannot_add_an_option_to_the_command(tmp_path, fname, job, idx, var, kind, payload):
+    """S1 (security, 2026-12-21): a word that begins with - would word-split into an extra argument of a job that
+    holds IG and database secrets. The real step text must reject it before any command runs."""
+    if kind in ("markets", "token") and not payload.startswith("-"):
+        pytest.skip("markets and token are one quoted argument: only a leading - can make it an option")
+    step = [s for f, j, i, s, ins in STEPS if (f, j, i) == (fname, job, idx)][0]
+    r, calls, genv = _run(tmp_path, step, {var: payload})
+    assert r.returncode == 1 and not calls, (r.returncode, calls)
+    assert "rejected" in r.stderr and payload not in r.stderr

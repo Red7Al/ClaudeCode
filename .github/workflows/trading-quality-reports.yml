@@ -1,4 +1,4 @@
-name: HVF Quality Reports (2026-12-19)
+name: HVF Quality Reports (2026-12-21)
 
 # Per-instrument plain-English "quality angle" reports (PNG) + skim tweets to
 # #arw-claude-twitter. Manual / cron-job.org dispatch (GitHub-native schedule is banned).
@@ -31,7 +31,7 @@ jobs:
       - name: Validate the args input
         env:
           IN_ARGS: ${{ github.event.inputs.args }}
-        run: bash .github/scripts/check_input.sh args list "$IN_ARGS"
+        run: bash .github/scripts/check_input.sh args listflag "$IN_ARGS"
       - run: set -f; python quality_report.py $IN_ARGS
         env:
           IN_ARGS: ${{ github.event.inputs.args }}

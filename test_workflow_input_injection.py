@@ -57,7 +57,7 @@ def test_every_input_check_call_passes_a_quoted_env_variable():
             if CHECK in ln:
                 calls.append((f, ln.strip()))
     assert calls, "no workflow validates an input"
-    bad = [c for c in calls if not re.search(rf'{re.escape(CHECK)} \w+ (list|markets|number|token|date) "\$IN_[A-Z_]+"$', c[1])]
+    bad = [c for c in calls if not re.search(rf'{re.escape(CHECK)} \w+ (listflag|list|markets|number|token|date) "\$IN_[A-Z_]+"$', c[1])]
     assert not bad, bad
 
 
@@ -74,7 +74,7 @@ def test_a_changed_workflow_carries_todays_date_in_its_name():
     for f in WORKFLOWS:
         text = open(f, encoding="utf-8").read()
         if CHECK in text:
-            assert re.search(r"^name:.*2026-12-19", text.split("\n", 1)[0]), os.path.basename(f)
+            assert re.search(r"^name:.*2026-12-(19|21)", text.split("\n", 1)[0]), os.path.basename(f)
 
 
 def _check(field, kind, value):
@@ -93,7 +93,7 @@ def _bash():
 
 
 @pytest.mark.parametrize("kind,value", [
-    ("list", "AAA BBB.L ^GSPC GC=F BRK-B,CCC"), ("list", "X&Y.Z"), ("markets", "S&P 500,NSE (India),FTSE 100"),
+    ("list", "AAA BBB.L ^GSPC GC=F BRK-B,CCC"), ("list", "X&Y.Z"), ("list", "CL=F GC=F SI=F HG=F M&M.NS"), ("list", "^SSMI BRK.B 9147.T PDI.AX BRK-B"), ("listflag", "--daily"), ("listflag", "AAA --daily"), ("listflag", ""), ("markets", "S&P 500,NSE (India),FTSE 100"),
     ("token", HEX32), ("list", ""), ("number", "30"), ("number", "2.5"), ("number", ""),
     ("token", "run_1-2.x"), ("date", "2026-12-19"), ("date", ""),
 ])
@@ -104,7 +104,7 @@ def test_check_input_accepts_safe_values(kind, value):
 
 @pytest.mark.parametrize("kind,value", [
     ("list", "AAA; touch pwned"), ("list", "$(id)"), ("list", "A`id`"), ("list", 'A" ; id #'), ("list", "A\nB"),
-    ("list", "A|B"), ("list", "A(B)"), ("markets", "A;B"), ("markets", "$(id)"), ("markets", "A|B"), ("list", "A'B"), ("number", "1; id"), ("number", "-1"), ("token", "a b"),
+    ("list", "A|B"), ("list", "A(B)"), ("markets", "--build"), ("markets", "-x"), ("token", "--build"), ("token", "-1"), ("list", "AAPL --x"), ("list", "-x"), ("list", "A -b"), ("list", "--daily"), ("listflag", "AAPL --x"), ("listflag", "-x"), ("listflag", "--daily -x"), ("listflag", "--daily=1"), ("listflag", "-daily"), ("listflag", "--dailyx"), ("markets", "A;B"), ("markets", "$(id)"), ("markets", "A|B"), ("list", "A'B"), ("number", "1; id"), ("number", "-1"), ("token", "a b"),
     ("date", "2026-12-19; id"),
 ])
 def test_check_input_rejects_unsafe_values_without_echoing_them(kind, value):
