@@ -229,11 +229,15 @@ def test_the_allowed_unchecked_inputs_are_only_used_double_quoted():
 @pytest.mark.parametrize("bad", ["A$B", 'A"B', "A\\B", "A*B", "A?B", "A[B]", "A{B}", "A~B", "A<B", "A>B", "A#B", "A!B",
                                  "A\rB", "A\tB", "A\nB", "A'B", "A`B", "A;B", "A|B"])
 def test_check_input_refuses_every_shell_metacharacter_in_every_kind(kind, bad):
-    """Each character the shell treats specially, alone in an otherwise safe value, for every kind (the
-    combined cases in test_workflow_input_injection.py let `$` and `"` through a mutant unnoticed)."""
+    """Each character the shell treats specially, put into an otherwise valid value of the kind (P-266 (b): number and
+    date were only ever given letters, which they refuse anyway, so a `;` they allowed went unnoticed)."""
     from test_workflow_input_injection import _check
-    r = _check("the_field", kind, bad)
-    assert r.returncode == 1, (kind, repr(bad), r.returncode, r.stderr)
+    ch = bad[1]
+    base = {"number": "1", "date": "2026-12-19"}.get(kind, "a")
+    value = ch + base[1:] if kind in ("number", "date") else base + ch + base
+    assert _check("the_field", kind, base).returncode == 0, (kind, base)       # the base alone is valid
+    r = _check("the_field", kind, value)
+    assert r.returncode == 1, (kind, repr(value), r.returncode, r.stderr)
 
 
 def _list_inputs():
@@ -270,3 +274,53 @@ def test_a_list_input_cannot_add_an_option_to_the_command(tmp_path, fname, job, 
     r, calls, genv = _run(tmp_path, step, {var: payload})
     assert r.returncode == 1 and not calls, (r.returncode, calls)
     assert "rejected" in r.stderr and payload not in r.stderr
+
+
+def _env_inputs_by_step():
+    """(file, job, step name, env key, run text) for every workflow-level, job and step env value that reads an input or
+    payload. "Reads" is the INPUT_EXPR2 test of test_workflow_input_injection.py (the word inputs or client_payload inside
+    a ${{ }} expression), so inputs['x'], toJSON(inputs) and github.event.inputs[...] count too. A workflow-level or job
+    variable is in every run of its scope: the run text is all of them."""
+    from test_workflow_input_injection import injects
+    out = []
+    for f in WORKFLOWS:
+        d = yaml.safe_load(open(f, encoding="utf-8"))
+        name = os.path.basename(f)
+        all_runs = "\n".join(str(s.get("run") or "") for j in (d.get("jobs") or {}).values() for s in j.get("steps") or [])
+        for k, v in (d.get("env") or {}).items():
+            if injects(v):
+                out.append((name, "(workflow env)", "(all steps)", k, all_runs))
+        for job, j in (d.get("jobs") or {}).items():
+            jruns = "\n".join(str(s.get("run") or "") for s in j.get("steps") or [])
+            for k, v in (j.get("env") or {}).items():
+                if injects(v):
+                    out.append((name, job, "(job env)", k, jruns))
+            for i, s in enumerate(j.get("steps") or []):
+                for k, v in (s.get("env") or {}).items():
+                    if injects(v):
+                        out.append((name, job, s.get("name") or f"step {i}", k, str(s.get("run") or "")))
+    return out
+
+
+def _unprefixed_uses(rows):
+    return [(f, job, name, k) for f, job, name, k, run in rows
+            if not k.startswith("IN_") and re.search(rf"\$\{{?{re.escape(k)}\b", run)]
+
+
+def test_an_env_variable_that_reads_an_input_is_named_IN_or_never_used_in_the_run_text():
+    """P-266 (d): only IN_ variables are run through the check and hostile-value tests above. A differently named
+    variable holding an input would be used unchecked, so it must not appear in the step's script at all."""
+    rows = _env_inputs_by_step()
+    assert len(rows) > 20
+    assert not _unprefixed_uses(rows)
+
+
+@pytest.mark.parametrize("run", ['echo "$EXTRA"', 'echo "${EXTRA}"', "echo $EXTRA", "x=${EXTRA}y"])
+def test_the_unprefixed_scan_flags_each_form_of_use_alone(run):
+    assert _unprefixed_uses([("f", "j", "s", "EXTRA", run)]) == [("f", "j", "s", "EXTRA")]
+
+
+@pytest.mark.parametrize("key,run", [("IN_X", 'echo "$IN_X"'), ("EXTRA", "echo hi"), ("EXTRA", 'echo "$EXTRAS"'),
+                                     ("IN_X", 'echo "${IN_X}"')])
+def test_the_unprefixed_scan_passes_a_prefixed_or_unused_variable(key, run):
+    assert _unprefixed_uses([("f", "j", "s", key, run)]) == []

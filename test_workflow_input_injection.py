@@ -17,6 +17,10 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")))
 INPUT_EXPR = re.compile(r"\$\{\{[^}]*\binputs\.", re.S)  # inputs.x and github.event.inputs.x
 CHECK = ".github/scripts/check_input.sh"
+# P-266 (c): INPUT_EXPR misses inputs['x'], github.event.inputs['x'], toJSON(inputs), client_payload.x and
+# format('{0}', inputs.x). Look inside every ${{ ... }} expression for the word inputs or client_payload.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+INPUT_EXPR2 = re.compile(r"\binputs\b|\bclient_payload\b")
 
 # The lines the repository had before the fix (trading-data-quality.yml, 2026-12-18): the red case.
 OLD_DATA_QUALITY_RUN = """\
@@ -26,6 +30,22 @@ elif [ -n "${{ inputs.lookup_epics }}" ]; then
   python run_data_quality_audit.py --lookup-epic ${{ inputs.lookup_epics }}
 fi
 """
+
+
+def injects(text):
+    """True when any ${{ }} expression in `text` reads a dispatch input or a repository_dispatch payload."""
+    return any(INPUT_EXPR2.search(e) for e in EXPRESSION.findall(str(text)))
+
+
+def script_texts():
+    """Every run: and every actions/github-script `with.script` of every workflow: text pasted into code that runs."""
+    for f in WORKFLOWS:
+        d = yaml.safe_load(open(f, encoding="utf-8"))
+        for job, j in (d.get("jobs") or {}).items():
+            for i, st in enumerate(j.get("steps") or []):
+                for key, text in (("run", st.get("run")), ("with.script", (st.get("with") or {}).get("script"))):
+                    if text:
+                        yield os.path.basename(f), job, st.get("name") or f"step {i}", key, text
 
 
 def injecting_lines(run_text):
@@ -45,6 +65,27 @@ def test_the_detector_flags_the_old_data_quality_lines():
     assert len(injecting_lines(OLD_DATA_QUALITY_RUN)) == 4
 
 
+FORMS_THE_FIRST_REGEX_MISSES = [
+    "echo ${{ inputs['x'] }}", "echo ${{ github.event.inputs['x'] }}", "echo ${{ toJSON(inputs) }}",
+    "echo ${{ github.event.client_payload.x }}", "echo ${{ format('{0}', inputs.x) }}",
+]
+
+
+@pytest.mark.parametrize("sample", FORMS_THE_FIRST_REGEX_MISSES)
+def test_the_second_detector_flags_the_forms_the_first_one_misses(sample):
+    assert injects(sample) and not injecting_lines(sample)
+
+
+def test_the_second_detector_flags_the_old_data_quality_lines_and_not_an_ordinary_expression():
+    assert injects(OLD_DATA_QUALITY_RUN)
+    assert not injects("echo ${{ github.event_name }} ${{ secrets.X }} inputs client_payload")
+
+
+def test_no_run_or_script_of_any_workflow_reads_an_input_through_an_expression():
+    bad = [(f, job, name, key) for f, job, name, key, text in script_texts() if injects(text)]
+    assert not bad, f"an input or payload expression inside script text (pass it through env:): {bad}"
+
+
 def test_no_run_block_of_any_workflow_interpolates_an_input():
     bad = [(f, job, name, injecting_lines(s["run"])) for f, job, name, s in run_blocks() if injecting_lines(s["run"])]
     assert not bad, f"inputs pasted into shell text (pass through env: and quote): {bad}"
@@ -59,6 +100,50 @@ def test_every_input_check_call_passes_a_quoted_env_variable():
     assert calls, "no workflow validates an input"
     bad = [c for c in calls if not re.search(rf'{re.escape(CHECK)} \w+ (listflag|list|markets|number|token|date) "\$IN_[A-Z_]+"$', c[1])]
     assert not bad, bad
+
+
+# P-266 (a): the kind each input is checked with, pinned. A weaker kind (number -> list) is a visible change here.
+EXPECTED_KIND = {
+    ('trading-closing-window.yml', 'window'): 'number',
+    ('trading-cron-watch.yml', 'stale_after_days'): 'number',
+    ('trading-data-quality.yml', 'lookup_epics'): 'list',
+    ('trading-data-quality.yml', 'verify_epics'): 'list',
+    ('trading-fundamentals-precompute.yml', 'limit'): 'number',
+    ('trading-instrument-dossier.yml', 'ticker'): 'list',
+    ('trading-lwr-watchdog.yml', 'max_age'): 'number',
+    ('trading-mcap-backfill.yml', 'tickers'): 'list',
+    ('trading-price-audit.yml', 'backfill_days'): 'number',
+    ('trading-price-audit.yml', 'tickers'): 'list',
+    ('trading-price-refresh.yml', 'backfill_days'): 'number',
+    ('trading-price-refresh.yml', 'tickers'): 'list',
+    ('trading-quality-reports.yml', 'args'): 'listflag',
+    ('trading-scanner-snapshot.yml', 'markets'): 'markets',
+    ('trading-scanner-snapshot.yml', 'refresh_id'): 'token',
+    ('trading-spotlight.yml', 'tickers'): 'list',
+    ('trading-state-audit.yml', 'date'): 'date',
+    ('trading-thread-precompute.yml', 'limit'): 'number',
+    ('trading-winners-precompute.yml', 'years'): 'list',
+    ('trading-x-publish.yml', 'delete_lead_ids'): 'list',
+    ('trading-x-publish.yml', 'list_recent'): 'number',
+    ('trading-x-publish.yml', 'ticker'): 'list',
+    ('trading-x-publish.yml', 'top_per_market'): 'number',
+}
+
+
+def _parsed_kinds():
+    found = {}
+    for f, job, name, s in run_blocks():
+        for ln in s["run"].splitlines():
+            m = re.search(rf'{re.escape(CHECK)} (\w+) (\w+) "\$IN_[A-Z_]+"', ln)
+            if m:
+                found.setdefault((f, m.group(1)), set()).add(m.group(2))
+    return found
+
+
+def test_every_input_is_checked_with_exactly_the_kind_pinned_for_it():
+    found = _parsed_kinds()
+    assert {k: v for k, v in found.items() if len(v) > 1} == {}, "one field checked with two kinds"
+    assert {k: next(iter(v)) for k, v in found.items()} == EXPECTED_KIND
 
 
 def test_the_data_quality_lists_are_validated_and_come_from_env():
