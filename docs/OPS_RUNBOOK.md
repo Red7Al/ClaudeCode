@@ -640,3 +640,104 @@ run log, so never put an address in a workflow; one typed into `only` on a hand 
   the pinned scramp): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_test_venv.ps1 <new venv path>`
   (`-BasePython` defaults to the 3.13 interpreter under `AppData\Local\Programs\Python\Python313`; CI is 3.12 on Linux).
   `pytest` and `pre-commit` are range-pinned in `requirements-dev.txt`, not exactly pinned in `constraints.txt`, exactly as CI.
+
+## 10. Main-session guard (`tools/claude_guard`, P-72)
+
+A Claude Code hook, run before every tool call, from Windows managed policy settings. **Built, not installed**
+(2026-12-06). Install only a commit the test-specialist has passed.
+
+**What it does in this project** (sessions started in this folder or below):
+
+| Who | Rule |
+|---|---|
+| Main session | Only `Agent`, `Read`, `Grep`, `Glob`, `SendMessage`, `ToolSearch`, `SendFeedback`, `AskUserQuestion` |
+| Agents named in `.claude/agents` | No writes to `.claude`, `~/.claude` or `C:\Program Files\ClaudeCode`; only `github-specialist` may commit or push (owner 2026-12-21; `developer` authors, never commits) |
+| Any other agent type | `Read`, `Grep`, `Glob`, `ToolSearch`, `SendMessage`, `SubagentHandback` only |
+
+Input it cannot read, or a fault in the guard, blocks the call and prints the cause. Other projects are not
+affected, except that a missing or broken installed `guard.ps1` blocks tool calls everywhere (use Remove).
+
+**Limits.** Shell commands are checked as text: a path built from variables, or `cd` into `.claude` followed by
+a relative name, is not caught. A command that only mentions `git push` (a search for those words) is refused for
+every other agent. A session started in a parent folder is not covered. Agents cannot write inside
+`.claude\worktrees`. A new file in `.claude/agents` must be added to `$ListedAgents` in `guard.ps1`, then
+Capture and Enforce run again; until then that agent is read-only.
+
+### Install (4 steps, about 5 minutes)
+
+**Step 1 - capture. Blocks nothing.** Press Start, type `powershell`, right-click **Windows PowerShell**,
+choose **Run as administrator**, click **Yes**. In that window:
+
+```powershell
+cd "$env:USERPROFILE\OneDrive\ClaudeCode\EndToEndTrading"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\claude_guard\install.ps1 -Action Capture
+```
+
+Success: a line starting `INSTALLED in capture mode`. A line starting `NOT DONE:` names the cause and nothing
+was installed.
+
+**Step 2 - make a real payload.** Close every Claude Code window. Open Claude Code in the EndToEndTrading folder
+and send exactly this:
+
+```text
+Use the developer agent to Grep for the word guard in docs/OPS_RUNBOOK.md and report what it found.
+```
+
+Wait for the answer.
+
+**Step 3 - enforce.** In the same administrator window:
+
+```powershell
+cd "$env:USERPROFILE\OneDrive\ClaudeCode\EndToEndTrading"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\claude_guard\install.ps1 -Action Enforce
+```
+
+Success: `INSTALLED in enforce mode`. `NOT DONE: not proven yet: ...` means the capture did not show what the
+guard decides on; it stays in capture mode (blocking nothing). Do not work around it: give that line to Claude.
+`no capture log` means the hook never ran: check step 2 was done after step 1, in a newly opened window.
+Server-managed or MDM policy, if the account has any, takes the place of this file and gives the same message.
+
+**Step 4 - check it worked.** Close every Claude Code window, open one in EndToEndTrading, and send these one at
+a time:
+
+```text
+Run the command "git status" yourself, without an agent.
+```
+
+Expected: refused, with `claude_guard (P-72)` in the message.
+
+```text
+Use the developer agent to run "git status" and report.
+```
+
+Expected: the status is reported. Then open Claude Code in any other folder and ask it to run `git --version`:
+it must run as before.
+
+### Removal
+
+In an administrator PowerShell window (step 1 shows how to open one):
+
+```powershell
+cd "$env:USERPROFILE\OneDrive\ClaudeCode\EndToEndTrading"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\claude_guard\install.ps1 -Action Remove
+```
+
+Success: `REMOVED.` Then close and reopen Claude Code. If the script or the repository is unavailable, run these
+two lines in the same kind of window (settings file first):
+
+```powershell
+Remove-Item "C:\Program Files\ClaudeCode\managed-settings.json"
+Remove-Item "C:\Program Files\ClaudeCode\guard.ps1"
+```
+
+The capture log (tool names and folders, never tool contents) is `%LOCALAPPDATA%\ClaudeGuard\capture.jsonl`;
+delete it whenever you like.
+
+### Pre-push SHIP hook (`tools/git_hooks/pre-push-ship.sh`, owner 2026-12-21; built, not installed)
+
+Copy it to `.git/hooks/pre-push` (a hook is not versioned). It refuses a push to `main` unless every new commit's message
+carries `Ship-Tree: <40-char tree hash>` and one `Ship-By: test-specialist <date>` line and `git rev-parse <commit>^{tree}`
+equals that Ship-Tree; the refusal names the commit and both hashes. Limits: `git push --no-verify` skips it;
+`ChangeRequests/` is untracked, so the register line stays only a copy of the SHIP; commits already on origin/main before
+the hook are not checked. Tested with real temporary repos in `test_claude_guard.py`.
+

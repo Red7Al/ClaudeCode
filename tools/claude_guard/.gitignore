@@ -1,0 +1,2 @@
+# The repository ignores *.json (data files). This one is source.
+!managed-settings.json
