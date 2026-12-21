@@ -166,7 +166,10 @@ def test_account_too_small_is_never_mailed_one_by_one(monkeypatch):
 # --- specialist additions: DB-up dedupe, recipients, classes, exceptions, caller wiring -------------------------
 class _FakeDB:
     def __init__(self, occ): self.occ = occ
-    def run(self, *a, **k): return [[self.occ]]
+    def run(self, sql, **k):
+        if "email_claimed_at is null" in sql:          # P-154: the claim succeeds only on the day's first occurrence
+            return [[1]] if self.occ == 1 else []
+        return [[self.occ]]
     def close(self): pass
 
 

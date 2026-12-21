@@ -90,7 +90,7 @@ MUTANTS = [
       '                if (order or {}).get("setup") == "WATCHING":',
       '                if False:'),
     m('nt_repeat_mailed', 'notify.py',
-      '    if occurrences > 1:\n        log.info(f"Missed trade {ticker} {direction} {reason_class} — "',
+      '    if claimed is False or (claimed is None and occurrences > 1):\n        log.info(f"Missed trade {ticker} {direction} {reason_class} — "',
       '    if False:\n        log.info(f"Missed trade {ticker} {direction} {reason_class} — "'),
     m('nt_no_order_details', 'notify.py',
       '                    + (f"\\n{format_order_details(order)}\\n" if order else ""))',

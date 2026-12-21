@@ -10,7 +10,10 @@ import notify
 
 class _FakeDB:
     def __init__(self, occ): self.occ = occ
-    def run(self, *a, **k): return [[self.occ]]
+    def run(self, sql, **k):
+        if "email_claimed_at is null" in sql:          # P-154: the claim succeeds only on the day's first occurrence
+            return [[1]] if self.occ == 1 else []
+        return [[self.occ]]
     def close(self): pass
 
 

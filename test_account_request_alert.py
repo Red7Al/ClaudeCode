@@ -219,7 +219,7 @@ def test_request_text_is_html_escaped_in_the_email(users_store, json_store, monk
     captured = []
     monkeypatch.setenv("RESEND_API_KEY", "test-placeholder")
     monkeypatch.setattr(trade_email, "_send_via_resend",
-                        lambda subject, text, html, charts, rcpts: captured.append(html) or True)
+                        lambda subject, text, html, charts, rcpts, **k: captured.append(html) or True)
     _request("Mallory", note='<a href="https://evil.example/login">Approve here</a>')
     w.check_account_requests()
     assert captured, "the email was not sent through the real send_simple_email"

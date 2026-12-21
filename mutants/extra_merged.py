@@ -41,9 +41,9 @@ MUTANTS = [
     # --- alert_missed_trade occurrences > 1
     # Re-anchored 2026-12-17 (test specialist): 05d4821 removed `capped` (P-141), which left the three mutants here
     # STALE; the one decision that remains is the once-per-ticker/direction/day dedupe.
-    dict(m("occ_never_dedupe", "notify.py", "    if occurrences > 1:\n", "    if False:\n"),
+    dict(m("occ_never_dedupe", "notify.py", "    if claimed is False or (claimed is None and occurrences > 1):\n", "    if False:\n"),
          tests=T + ["test_gate_single.py", "test_gate_single_specialist.py"]),
-    dict(m("occ_dedupe_everything", "notify.py", "    if occurrences > 1:\n", "    if occurrences >= 1:\n"),
+    dict(m("occ_dedupe_everything", "notify.py", "    if claimed is False or (claimed is None and occurrences > 1):\n", "    if True:\n"),
          tests=T + ["test_gate_single.py", "test_gate_single_specialist.py"]),
     # --- fail-OPEN branches must stay open
     m("filters_fail_closed", "config_store.py",

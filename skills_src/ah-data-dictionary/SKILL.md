@@ -325,7 +325,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Written by** — The bridge and the order gate.
 
-**Watch out** — The place to look when asked why something was not ordered.
+**Watch out** — The place to look when asked why something was not ordered. P-154: the migrations `missed_trade_log: add email_claimed_at` and `add email_sent_at` (both timestamptz, null) add two columns, not yet in the live table or the list below: `email_claimed_at` is set when the day's "order NOT placed" email is claimed and cleared when it did not send; `email_sent_at` is set once it was sent (a claim older than 15 minutes and not sent is taken over).
 
 | column | type | null |
 |---|---|---|

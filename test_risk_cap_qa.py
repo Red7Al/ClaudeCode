@@ -146,7 +146,11 @@ def test_a_repeat_of_the_same_miss_is_not_emailed_again(monkeypatch):
     monkeypatch.setattr("trade_email.send_simple_email", lambda *a, **k: mails.append(a) or True)
     class _DB:
         n = 0
+        claimed = False
         def run(self, sql, **kw):
+            if "email_claimed_at is null" in sql:      # P-154: the first claim wins, later ones find it taken
+                first, _DB.claimed = not _DB.claimed, True
+                return [[1]] if first else []
             _DB.n += 1
             return [[_DB.n]]
         def close(self): pass

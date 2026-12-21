@@ -444,6 +444,17 @@ MIGRATIONS = [
             unique (trade_date, ticker, direction, reason_class)
         )"""
     ),
+    # P-154: the once-a-day "order NOT placed" email is claimed here (set when the send starts, cleared when it did not
+    # go), so `occurrences` stays a pure count. notify.alert_missed_trade falls back to its old occurrences rule, and says
+    # why, while this column is missing. NOT yet applied to any database.
+    (
+        "missed_trade_log: add email_claimed_at",
+        "ALTER TABLE missed_trade_log ADD COLUMN IF NOT EXISTS email_claimed_at timestamptz"
+    ),
+    (
+        "missed_trade_log: add email_sent_at",
+        "ALTER TABLE missed_trade_log ADD COLUMN IF NOT EXISTS email_sent_at timestamptz"
+    ),
     # ── x_publications — dedup record for LIVE X (Twitter) publications (added 2026-06-16) ──
     # publish_one_to_x.py records each live X publication here and skips re-publishing the same
     # ticker within 12h (user 2026-06-16: duplicate publications). The module also creates this

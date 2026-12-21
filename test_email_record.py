@@ -317,7 +317,10 @@ def test_the_order_not_placed_email_is_never_capped_and_a_failed_one_is_said(mai
     mail["status"] = 500
     with caplog.at_level(logging.ERROR):
         notify.alert_missed_trade("ZZQX", "BUY", "no IG epic", recipients=[HOLDER], email=True)
-    assert (email_rows[-1]["kind"], email_rows[-1]["outcome"]) == ("order_not_placed", "failed")
+    # P-154: one row for the order email (attempts joined in its cause), then one system alert naming the cause
+    row = [r for r in email_rows if r["kind"] == "order_not_placed"][-1]
+    assert row["outcome"] == "failed" and row["cause"].count("attempt") == 2
+    assert email_rows[-1]["kind"] == "system_alert"
     assert "order-not-placed email NOT sent for ZZQX BUY" in caplog.text
 
 

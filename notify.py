@@ -1020,6 +1020,77 @@ def format_order_details(o: dict) -> str:
     return "ORDER DETAILS (to place it yourself on IG):\n" + "\n".join(f"  {k}: {x}" for k, x in rows)
 
 
+_MISSED_CLAIM_STALE_MINUTES = 15     # P-154 (Postgres SME): a claim never marked sent or released (crash) is taken over after this
+_MISSED_KEY = "trade_date = current_date and ticker = :t and direction = :d and reason_class = :c"
+
+
+def _missed_run(sql: str, ticker: str, direction: str, reason_class: str, **extra):
+    """One statement on missed_trade_log for this key, on its own connection. pg8000.native commits each statement
+    (db_pool opens no transaction), so a claim is committed before the email is sent. Raises."""
+    from db_pool import get_db
+    db = get_db()
+    try:
+        return db.run(sql, t=ticker, d=direction, c=reason_class, **extra)
+    finally:
+        db.close()
+
+
+def _claim_missed_email(ticker: str, direction: str, reason_class: str):
+    """P-154: claim the day's one order-not-placed email for this (ticker, direction, class). Returns the claim's
+    timestamp (truthy): send it. False: already sent or being sent by another process: send nothing. None: the claim
+    could not be made (column missing, database refused): the cause is logged and the caller uses the old
+    `occurrences > 1` rule. A claim older than _MISSED_CLAIM_STALE_MINUTES that was never marked sent is taken over."""
+    try:
+        rows = _missed_run(
+            "update missed_trade_log set email_claimed_at = now() where " + _MISSED_KEY + " and email_sent_at is null "
+            f"and (email_claimed_at is null or email_claimed_at < now() - interval '{_MISSED_CLAIM_STALE_MINUTES} minutes') "
+            "returning email_claimed_at", ticker, direction, reason_class)
+        return rows[0][0] if rows else False
+    except Exception as e:
+        import log_mask
+        log.warning(f"order-not-placed email claim failed for {log_mask.hide(ticker)} {direction} ({reason_class}); "
+                    f"using the occurrences count instead (are missed_trade_log.email_claimed_at and email_sent_at "
+                    f"migrated?): {type(e).__name__}: {log_mask.hide_in(e, ticker)}")
+        return None
+
+
+def _finish_missed_email(ticker: str, direction: str, reason_class: str, claim_ts, sent: bool) -> None:
+    """P-154: sent: mark the claim sent (so the staleness rule never repeats the email). Not sent: clear the claim so a
+    later refusal tries again. Only OUR claim (its timestamp) is touched, never another process's newer one."""
+    col = "email_sent_at = now()" if sent else "email_claimed_at = null"
+    try:
+        _missed_run(f"update missed_trade_log set {col} where " + _MISSED_KEY + " and email_claimed_at = :ts",
+                    ticker, direction, reason_class, ts=claim_ts)
+    except Exception as e:
+        import log_mask
+        what = ("was sent but could not be marked sent -- it may be sent again once the claim goes stale" if sent else
+                "was not sent and its claim could not be released -- it is not tried again until the claim goes stale")
+        log.error(f"order-not-placed email {what} ({_MISSED_CLAIM_STALE_MINUTES} minutes, {reason_class}): "
+                  f"{type(e).__name__}: {log_mask.hide_in(e, ticker)}")
+
+
+def _missed_email_not_sent(ticker: str, direction: str, reason_class: str, claim_ts, db_ok: bool,
+                           no_db_key, cause: str = "") -> None:
+    """P-154: the order-not-placed email did not go (send_simple_email returned False, or building it raised). Give the
+    claim back (database: clear it; no database: drop the in-process mark), say so in the log without the ticker, and
+    send ONE system alert naming the cause through alert_system_error. cause: the real one when building it raised;
+    otherwise trade_email's, which also recorded each attempt in email_log. The alert carries no order details."""
+    import log_mask
+    import trade_email
+    if claim_ts:
+        _finish_missed_email(ticker, direction, reason_class, claim_ts, sent=False)
+    elif not db_ok:
+        _EMAILED_NO_DB.discard(no_db_key)
+    cause = cause or trade_email.last_send_cause() or "not recorded"
+    log.error(f"order-not-placed email NOT sent for {log_mask.hide(ticker)} {direction} ({reason_class}): "
+              f"{log_mask.hide_in(cause, ticker)}")
+    alert_system_error("order bridge", "order-not-placed email", f"NOT sent ({reason_class})",
+                       detail=f"The email telling the account holder an order was not placed could not be sent.\n"
+                              f"Instrument: {ticker} {direction}\nClass: {reason_class}\nCause: {cause}\n"
+                              f"If it was built, its text is in email_log (kind order_not_placed) so the order can "
+                              f"be placed by hand.", reserved=True)
+
+
 def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary: str = "",
                        silent: bool = False, recipients=None, email: bool = False, order: dict = None):
     """
@@ -1083,12 +1154,16 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         else:
             _EMAILED_NO_DB.add(_k)
 
-    if occurrences > 1:
+    emailing = email or reason_class == "RISK_CAP"
+    # P-154: with the database up, the email is claimed in missed_trade_log.email_claimed_at (cleared again if it did not
+    # go), so `occurrences` is a pure count. claimed is None when no claim could be made: the old occurrences rule.
+    claimed = _claim_missed_email(ticker, direction, reason_class) if emailing and _db_ok else None
+    if claimed is False or (claimed is None and occurrences > 1):
         log.info(f"Missed trade {ticker} {direction} {reason_class} — "
                  f"occurrence #{occurrences} today, alert suppressed (deduped)")
         return
 
-    if email or reason_class == "RISK_CAP":
+    if emailing:
         # P-04 (owner 2026-11-11): `email=True` is passed by the one caller that stands AFTER the trader's limits
         # (ig_shim.place_hvf_order_from_sig, size <= 0), so every miss there is mailed, not only the risk cap:
         # 360.AX and AAPL were missed 5 and 6 times on 11-11 as silent SIZE_ZERO rows nobody read.
@@ -1109,12 +1184,17 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
                     + f"\n\n{reason}\n\nWhat to do: {corrective}\n"
                     + (f"\n{format_order_details(order)}\n" if order else ""))
             from trade_email import send_simple_email
-            if not send_simple_email(subject, body, recipients=recipients, kind="order_not_placed"):
-                import log_mask
-                log.error(f"order-not-placed email NOT sent for {log_mask.hide(ticker)} {direction} ({reason_class}); "
-                          "it is not tried again today (the cause is logged above)")
+            if send_simple_email(subject, body, recipients=recipients, kind="order_not_placed"):
+                if claimed:
+                    _finish_missed_email(ticker, direction, reason_class, claimed, sent=True)
+            else:
+                _missed_email_not_sent(ticker, direction, reason_class, claimed, _db_ok,
+                                       _k if not _db_ok else None)
         except Exception as e:
-            log.warning(f"risk-cap miss email failed for {ticker}: {e}")
+            _missed_email_not_sent(ticker, direction, reason_class, claimed, _db_ok,
+                                   _k if not _db_ok else None, cause=f"{type(e).__name__}: {e}")
+        if occurrences > 1:         # a retry of a released claim: the first occurrence already posted
+            return
     if silent:
         log.info(f"Missed trade (silent, logged not alerted) {ticker} {direction} "
                  f"{reason_class}: {reason}")

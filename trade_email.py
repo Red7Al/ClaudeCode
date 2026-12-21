@@ -69,6 +69,9 @@ import io
 import ssl
 import secrets
 import smtplib
+import threading
+import time
+import hashlib
 import logging
 import requests
 from email.message import EmailMessage
@@ -576,11 +579,15 @@ def _from_addr(default: str = "") -> str:
         return default
 
 
-_resend_cause = ""      # why the last Resend attempt was refused, for email_log
+RESEND_UNKNOWN = "Resend outcome unknown"      # a request that raised: Resend may or may not have accepted it
 
 
-def _send_via_resend(subject, text, html, charts, rcpts) -> bool:
-    """Send via the Resend HTTP API (no SMTP, no app password). Charts attached inline."""
+def _send_via_resend(subject, text, html, charts, rcpts, causes=None, idem_key=None) -> bool:
+    """Send via the Resend HTTP API (no SMTP, no app password). Charts attached inline. Why it did not send is APPENDED
+    to `causes` (a list owned by the caller: no module global, so two threads cannot mix their causes). A request that
+    raises (timeout, connection reset) is recorded as RESEND_UNKNOWN and returns False, so the caller falls through to
+    Yahoo. idem_key: sent as Resend's Idempotency-Key, so a retry of the same email cannot be delivered twice."""
+    causes = [] if causes is None else causes
     import base64
     key = os.environ.get("RESEND_API_KEY", "")
     if not key:
@@ -603,13 +610,18 @@ def _send_via_resend(subject, text, html, charts, rcpts) -> bool:
             for cid, fname, png in charts
         ],
     }
-    r = requests.post("https://api.resend.com/emails",
-                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                      json=payload, timeout=30)
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    if idem_key:
+        headers["Idempotency-Key"] = idem_key
+    try:
+        r = requests.post("https://api.resend.com/emails", headers=headers, json=payload, timeout=30)
+    except requests.RequestException as e:
+        causes.append(f"{RESEND_UNKNOWN}: {type(e).__name__}: {e}")
+        log.error(causes[-1])
+        return False
     if r.status_code >= 300:
-        global _resend_cause
-        _resend_cause = f"Resend API {r.status_code}: {r.text[:300]}"
-        log.error(_resend_cause)
+        causes.append(f"Resend API {r.status_code}: {r.text[:300]}")
+        log.error(causes[-1])
         return False
     log.info(f"Email accepted by Resend ({len(charts)} charts)")
     return True
@@ -712,7 +724,7 @@ def _db_cause(e: Exception) -> str:
 
 def record_email(kind: str, subject: str, recipients, outcome: str, cause: str = "", body: str = "") -> str:
     """One public log line and one private email_log row for an email that was sent or not. outcome: sent, failed,
-    capped, duplicate, refused or no-sender. The log line carries NO subject and NO address (the Actions logs are
+    capped, duplicate, refused, no-sender or failed-ambiguous. The log line carries NO subject and NO address (the Actions logs are
     public); its ref finds the row, which has the subject and cause, and for a withheld alert its body (the first
     8000 characters; notify._email_alert). Never raises: a row that cannot be written is logged with its cause.
     Returns the ref."""
@@ -728,16 +740,72 @@ def record_email(kind: str, subject: str, recipients, outcome: str, cause: str =
     return ref
 
 
+_RETRY_KINDS = ("order_not_placed",)    # P-154: the only email retried -- it is the account holder's one chance to place the order
+_RETRY_SLEEP = 2                        # seconds before the one retry (tests set 0)
+_DOWN_FOR = 900                         # seconds a total failure makes the next retried-kind call a single attempt
+_down_since = None                      # time.monotonic() of the last total failure of a retried kind; any send clears it
+_tls = threading.local()                # the latest send_simple_email's cause, per thread
+
+
+def last_send_cause() -> str:
+    """Why the latest send_simple_email on THIS thread did not send ("" after a send)."""
+    return getattr(_tls, "cause", "")
+
+
+def _idempotency_key(kind: str, subject: str, rcpts) -> str:
+    """Same email, same day, same key: Resend delivers it once however many times it is posted."""
+    raw = "|".join([kind, subject, ",".join(sorted(rcpts)), datetime.now(timezone.utc).strftime("%Y-%m-%d")])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _attempt(subject, text, html, charts, rcpts, idem_key) -> tuple:
+    """One try: Resend, then Yahoo SMTP. Returns (sent, causes). Neither path's failure hides the other's."""
+    causes = []
+    if os.environ.get("RESEND_API_KEY"):
+        # Try Resend, but do NOT return its failure: falling back only when the key is ABSENT meant a
+        # Resend error silently skipped a working Yahoo SMTP path (user 2026-08-23). Discovered when
+        # the Scanner Report's first ever send returned "Resend API 403: the yahoo.co.uk domain is not
+        # verified" -- config.EMAIL_FROM is a yahoo.co.uk address, so EVERY email through here was
+        # failing the same way while both docstrings promised a fallback.
+        if _send_via_resend(subject, text, html, charts, rcpts, causes=causes, idem_key=idem_key):
+            return True, causes
+        if not causes:
+            causes.append("Resend did not accept it")
+        log.warning("Resend failed; falling back to Yahoo SMTP")
+    if os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"):
+        try:
+            if _send_via_yahoo(subject, text, html, charts, rcpts):
+                return True, causes
+            causes.append("Yahoo SMTP did not send it")
+        except Exception as e:
+            log.error(f"Yahoo SMTP failed: {type(e).__name__} (detail in email_log)")      # the repr can quote recipient addresses
+            causes.append(f"Yahoo SMTP {type(e).__name__}: {e}")
+        return False, causes
+    log.warning("No Yahoo SMTP fallback configured -- email not sent")
+    return False, causes
+
+
+def _retryable(causes) -> bool:
+    """A Resend 4xx will not change on a second try (bad key, unverified domain, bad payload): no retry."""
+    return not any(c.startswith("Resend API 4") for c in causes)
+
+
 def send_simple_email(subject: str, text: str, html: str = None,
                       recipients=None, kind: str = "unclassified", charts=()) -> bool:
     """The ONE sender: Resend, then Yahoo SMTP, with inline charts when given (send_trade_email). kind: what the
-    email is, for record_email, which is called at every exit. FAIL-SAFE: returns False and logs on any problem;
-    never raises into the caller. Sends nothing, and says why, when email_allowed() refuses (db_pool.live_access:
-    nothing set, or HVF_LIVE=read)."""
-    global _resend_cause
-    _resend_cause = ""
+    email is, for record_email, which is called ONCE per call, at the end, with the final outcome and each attempt's
+    cause. FAIL-SAFE: returns False and logs on any problem; never raises into the caller. Sends nothing, and says why,
+    when email_allowed() refuses (db_pool.live_access: nothing set, or HVF_LIVE=read).
+    P-154: kind in _RETRY_KINDS (order_not_placed) gets a second attempt after _RETRY_SLEEP seconds, unless the first
+    was refused, had no sender, or Resend answered 4xx; after a total failure the next such call gets one attempt and no
+    sleep for _DOWN_FOR seconds (any send clears that). Resend gets an Idempotency-Key on those kinds. outcome
+    "failed-ambiguous": the last failure was a Resend request that raised after it was sent (timeout), so the email may
+    have gone."""
+    global _down_since
+    attempt_causes = []                 # one string per attempt; also read by the except below
 
     def done(outcome: str, cause: str = "") -> bool:
+        _tls.cause = "" if outcome == "sent" else f"{outcome}: {cause}"
         record_email(kind, subject, recipients, outcome, cause)
         return outcome == "sent"
 
@@ -748,29 +816,30 @@ def send_simple_email(subject: str, text: str, html: str = None,
         if not rcpts:
             log.warning("email not sent -- no recipients")
             return done("refused", "no recipients")
-        charts, causes = list(charts), []
-        if os.environ.get("RESEND_API_KEY"):
-            # Try Resend, but do NOT return its failure: falling back only when the key is ABSENT meant a
-            # Resend error silently skipped a working Yahoo SMTP path (user 2026-08-23). Discovered when
-            # the Scanner Report's first ever send returned "Resend API 403: the yahoo.co.uk domain is not
-            # verified" -- config.EMAIL_FROM is a yahoo.co.uk address, so EVERY email through here was
-            # failing the same way while both docstrings promised a fallback.
-            if _send_via_resend(subject, text, html or f"<pre>{text}</pre>", charts, rcpts):
-                return done("sent")
-            causes.append(_resend_cause or "Resend did not accept it")
-            log.warning("Resend failed; falling back to Yahoo SMTP")
-        if os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"):
-            if _send_via_yahoo(subject, text, html or f"<pre>{text}</pre>", charts, rcpts):
-                return done("sent")
-            return done("failed", "; ".join(causes + ["Yahoo SMTP did not send it"]))
-        if causes:
-            log.warning("No Yahoo SMTP fallback configured -- email not sent")
-            return done("failed", "; ".join(causes))
-        log.warning("No email sender configured (RESEND_API_KEY or YAHOO_*) -- email skipped")
-        return done("no-sender", "no RESEND_API_KEY and no YAHOO_USER/YAHOO_APP_PASSWORD")
+        if not (os.environ.get("RESEND_API_KEY") or (os.environ.get("YAHOO_USER") and os.environ.get("YAHOO_APP_PASSWORD"))):
+            log.warning("No email sender configured (RESEND_API_KEY or YAHOO_*) -- email skipped")
+            return done("no-sender", "no RESEND_API_KEY and no YAHOO_USER/YAHOO_APP_PASSWORD")
+        charts = list(charts)
+        retried_kind = kind in _RETRY_KINDS
+        idem = _idempotency_key(kind, subject, rcpts) if retried_kind else None
+        tries = 2 if retried_kind and not (_down_since is not None and time.monotonic() - _down_since < _DOWN_FOR) else 1
+        for n in range(tries):
+            if n:
+                time.sleep(_RETRY_SLEEP)
+            sent, causes = _attempt(subject, text, html or f"<pre>{text}</pre>", charts, rcpts, idem)
+            if sent:
+                _down_since = None
+                return done("sent", "; ".join(attempt_causes + [f"attempt {n + 1} sent"]) if attempt_causes else "")
+            attempt_causes.append(f"attempt {n + 1}: " + "; ".join(causes))
+            if not _retryable(causes):
+                break
+        if retried_kind:
+            _down_since = time.monotonic()
+        ambiguous = any(c.startswith(f"{RESEND_UNKNOWN}: ReadTimeout") for c in causes)
+        return done("failed-ambiguous" if ambiguous else "failed", " | ".join(attempt_causes))
     except Exception as e:
-        log.error(f"Email failed (kind={kind}): {type(e).__name__}: {e!r}")
-        return done("failed", "; ".join(filter(None, [_resend_cause, f"{type(e).__name__}: {e}"])))
+        log.error(f"Email failed (kind={kind}): {type(e).__name__} (detail in email_log)")
+        return done("failed", " | ".join(filter(None, attempt_causes + [f"{type(e).__name__}: {e}"])))
 
 
 def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
@@ -814,7 +883,7 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
         charts = build_charts(ticker, sig, trade)
         return send_simple_email(subject, text, html=html, recipients=rcpts, kind="trade", charts=charts)
     except Exception as e:
-        log.error(f"Trade email failed for {ticker}: {type(e).__name__}: {e!r}")
+        log.error(f"Trade email failed for {ticker}: {type(e).__name__} (detail in email_log)")
         record_email("trade", subject, recipients, "failed", f"{type(e).__name__}: {e}")
         return False
 

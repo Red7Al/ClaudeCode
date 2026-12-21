@@ -575,7 +575,7 @@ nothing and the log says `email not sent -- ... : <subject>`.
 
 Each email, sent or not, writes one job-log line and one row in the database table `email_log`:
 
-`email <sent|failed|capped|duplicate|refused|no-sender> kind=<what> job=<workflow or website> to=<owner list|account holder|user> ref=<8 characters>`
+`email <sent|failed|failed-ambiguous|capped|duplicate|refused|no-sender> kind=<what> job=<workflow or website> to=<owner list|account holder|user> ref=<8 characters>`
 
 The line has no subject and no address (Actions logs are public). Find its row by `ref` for the subject and cause:
 `select at, kind, job, outcome, subject, cause from email_log where ref = '<ref>';` or, for a day,
@@ -593,6 +593,8 @@ unreadable published snapshot, and an IG login code or configuration fault. The 
 is read then written, not locked, so the limit is approximate. Never counted or capped: order-not-placed, trade and
 working-order emails, the live-order data-quality email, IG pause emails sent directly and the allowance pause start,
 account-request, password and scanner report emails.
+
+**The "order NOT placed" email (kind `order_not_placed`, P-154) is the only kind retried:** a second attempt after 2 s, never after a refusal, a missing sender or a Resend 4xx; a Resend request that raises (timeout, reset) falls through to Yahoo. One row per call: its cause lists each attempt, and outcome `failed-ambiguous` means the last failure was a Resend timeout after the request was sent, so the email may have gone. After a total failure the next such call is one attempt with no sleep for 15 minutes (a send clears it), and one system alert names the cause. The day's email is claimed in `missed_trade_log.email_claimed_at` and marked `email_sent_at` once sent (two nullable columns, migrations in `run_schema.MIGRATIONS`, NOT yet applied: until they are, the log says "order-not-placed email claim failed for ... using the occurrences count instead (are missed_trade_log.email_claimed_at and email_sent_at migrated?): ..." and the old `occurrences > 1` rule applies). A failed send, or a failure building the email, clears the claim so the next refusal tries again and sends one system alert (through `alert_system_error`, reserved) naming the cause. A claim never marked sent or cleared (a crash) is taken over after 15 minutes (`notify._MISSED_CLAIM_STALE_MINUTES`). The SMTP failure log lines carry the error type only: recipient addresses and detail are in the `email_log` cause.
 
 A withheld alert is in `email_log` (outcome `capped`, `duplicate`, `refused` or `no-sender`) with its subject and body:
 `select at, kind, outcome, cause, subject, body from email_log where ref = '<ref>';`. A GitHub Actions log shows only

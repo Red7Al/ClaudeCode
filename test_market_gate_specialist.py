@@ -105,7 +105,10 @@ def test_an_empty_index_falls_back_to_the_ticker_market(monkeypatch, caplog, ind
 
 class _Occ:
     def __init__(self, n): self.n = n
-    def run(self, *a, **k): return [[self.n]]
+    def run(self, sql, **k):
+        if "email_claimed_at is null" in sql:          # P-154: already claimed on a repeat occurrence
+            return [[1]] if self.n == 1 else []
+        return [[self.n]]
     def close(self): pass
 
 

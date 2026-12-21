@@ -366,3 +366,12 @@ def _bridge_unaccounted_alert_offline(request, monkeypatch):
     except Exception:
         return
     monkeypatch.setattr(order_bridge, "_alert_unaccounted", lambda unordered, sigs: [])
+
+
+@pytest.fixture(autouse=True)
+def _order_email_retry_no_sleep(monkeypatch):
+    """P-154: trade_email retries an order_not_placed email once after a sleep. No test waits for it, and no test starts
+    with the 'sender down' flag set by another. test_missed_email_retry.py sets its own values."""
+    import trade_email
+    monkeypatch.setattr(trade_email, "_RETRY_SLEEP", 0, raising=False)
+    monkeypatch.setattr(trade_email, "_down_since", None, raising=False)

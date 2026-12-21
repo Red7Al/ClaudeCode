@@ -65,6 +65,10 @@ class _CountingDB:
 
     def run(self, sql, **k):
         key = (k["t"], k["d"], k["c"])
+        if "email_claimed_at is null" in sql:          # P-154: one claim per key, like the real update ... where null
+            first = ("claimed",) + key not in self.store
+            self.store[("claimed",) + key] = True
+            return [[1]] if first else []
         self.store[key] = self.store.get(key, 0) + 1
         return [[self.store[key]]]
 
