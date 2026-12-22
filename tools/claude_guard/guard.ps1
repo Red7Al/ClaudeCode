@@ -20,7 +20,7 @@ $ReadOnlyTools = @('Read', 'Grep', 'Glob', 'ToolSearch', 'SendMessage', 'Subagen
 # The names in .claude/agents (test_claude_guard.py fails if the two differ).
 $ListedAgents = @(
     'architect', 'cloud-engineer', 'cyber-team', 'data-quality', 'database-architect', 'developer', 'github-specialist',
-    'ig-integration', 'instrument-master', 'operations-manager', 'operator', 'platform-team', 'postgres',
+    'ig-integration', 'instrument-master', 'operations-manager', 'operator', 'platform-team', 'postgres', 'product-owner',
     'project-manager', 'quant-dev', 'reliability', 'security', 'security-architect', 'systems-architect',
     'test-specialist', 'ui-sme', 'ux-sme')
 # Owner 2026-12-21: the git SME is the only agent that commits or pushes (the developer authors, never commits).
