@@ -446,7 +446,7 @@ MIGRATIONS = [
     ),
     # P-154: the once-a-day "order NOT placed" email is claimed here (set when the send starts, cleared when it did not
     # go), so `occurrences` stays a pure count. notify.alert_missed_trade falls back to its old occurrences rule, and says
-    # why, while this column is missing. NOT yet applied to any database.
+    # why, while this column is missing. Applied to the live database 2026-12-21 (Data Quality Audit run 50912170199 log).
     (
         "missed_trade_log: add email_claimed_at",
         "ALTER TABLE missed_trade_log ADD COLUMN IF NOT EXISTS email_claimed_at timestamptz"
