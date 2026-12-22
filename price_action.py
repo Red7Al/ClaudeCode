@@ -261,6 +261,7 @@ import logging
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from log_mask import hide         # a public Actions log does not name instruments (P-257)
 
 from config import (YAHOO_MAP, HVF_MIN_RR, MAX_RISK_REWARD, PA_CONFIRM_THRESHOLDS,
                     PA_CONFIRM_THRESHOLD_DEFAULT, HVF_LIQUIDITY_TIERS_GBP,
@@ -356,7 +357,7 @@ def _sanitise_ohlc(df: pd.DataFrame, ticker: str = "") -> pd.DataFrame:
     if n_bad:
         df.loc[bad_up, "High"] = body_hi[bad_up]
         df.loc[bad_dn, "Low"]  = body_lo[bad_dn]
-        log.info(f"OHLC sanitise {ticker}: clipped {n_bad} phantom wick(s) "
+        log.info(f"OHLC sanitise {hide(ticker)}: clipped {n_bad} phantom wick(s) "
                  f"(>1.5× median bar range beyond the body)")
     return df
 
@@ -549,11 +550,11 @@ def _trend_from_weekly(hist_full, ticker: str = "") -> dict:
     if mt_ret is not None:
         if sig in ("UPTREND", "STRONG_UPTREND") and mt_ret <= -MEDIUM_TERM_REVERSAL_PCT:
             sig = "DOWNTREND"
-            log.info(f"trend {ticker}: 10wk structure said up, but {MEDIUM_TERM_WKLY}wk return "
+            log.info(f"trend {hide(ticker)}: 10wk structure said up, but {MEDIUM_TERM_WKLY}wk return "
                      f"{mt_ret:+.0f}% -> reclassified DOWNTREND (counter-trend bounce)")
         elif sig in ("DOWNTREND", "STRONG_DOWNTREND") and mt_ret >= MEDIUM_TERM_REVERSAL_PCT:
             sig = "UPTREND"
-            log.info(f"trend {ticker}: 10wk structure said down, but {MEDIUM_TERM_WKLY}wk return "
+            log.info(f"trend {hide(ticker)}: 10wk structure said down, but {MEDIUM_TERM_WKLY}wk return "
                      f"{mt_ret:+.0f}% -> reclassified UPTREND (counter-trend dip)")
 
     result["signal"] = sig
@@ -1200,7 +1201,7 @@ def get_hvf_signal_mtf(ticker: str, trend_hint: dict = None) -> dict:
     _stale = [c for c in candidates if _is_stale_triggered(c)]
     if _stale:
         for c in _stale:
-            log.info(f"HVF stale-TRIGGERED dropped {ticker} [{c.get('hvf_timeframe')}]: entry "
+            log.info(f"HVF stale-TRIGGERED dropped {hide(ticker)} [{c.get('hvf_timeframe')}]: entry "
                      f"{c.get('h3_level')} vs price {c.get('current_price')} (target {c.get('target')})")
         candidates = [c for c in candidates if not _is_stale_triggered(c)]
     if not candidates:
@@ -1233,7 +1234,8 @@ def get_hvf_signal_mtf(ticker: str, trend_hint: dict = None) -> dict:
     # suppress instead of surfacing nonsense (e.g. OCDO.L negative target).
     violations = check_hvf_invariants(best)
     if violations:
-        log.error(f"HVF invariant violation {ticker}: {violations} — result suppressed")
+        log.error(f"HVF invariant violation {hide(ticker)}: {violations} — result suppressed; recorded with the "
+                  "instrument in hvf_suppressed_log")
         # Bad-data setup caught by the runtime guard — never posted/traded. Record it in
         # hvf_suppressed_log for periodic reporting; NO Slack #alerts ping (user 2026-06-13:
         # these are caught-and-binned data-quality events, not actionable alerts).

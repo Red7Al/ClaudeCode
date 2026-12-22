@@ -59,6 +59,7 @@ import os
 import sys
 import logging
 from datetime import datetime, timezone
+from log_mask import hide, hide_in, in_actions
 
 # Keep console output UTF-8 for direct scheduled execution.  Do not replace stdout while imported by
 # the test suite or another worker: replacing pytest's capture stream closes it during teardown.
@@ -897,7 +898,9 @@ def main():
                 break
         except Exception as e:
             not_checked.append(ticker)     # no row: a lookup that did not happen is not a verdict (P-95)
-            log.warning(f"  {ticker}: could not check — {type(e).__name__}: {e}")
+            log.warning(f"  {hide(ticker)}: could not check — {type(e).__name__}: {hide_in(e, ticker)}"
+                        + (" -- the first 10 such instruments are named in the admin Batch Activity row" if in_actions()
+                           else ""))
 
     # Phase 2 — full-cache identity sweep (every cached epic, every market;
     # zero IG allowance). Runs after the price rotation so its findings join

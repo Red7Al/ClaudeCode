@@ -139,6 +139,7 @@ import sys
 from db_pool import get_db as _pool_get_db   # resilient session-pooler connection (timeout+retry)
 import logging
 import time
+from log_mask import hide
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 load_dotenv(override=True)
@@ -1290,10 +1291,10 @@ def main():
              f"{len(tradeable)} tradeable, {len(developing)} developing")
 
     for r in tradeable:
-        log.info(f"  TRADEABLE: {r['ticker']} {r['hvf_type']} {r['hvf_signal']} "
+        log.info(f"  TRADEABLE: {hide(r['ticker'])} {r['hvf_type']} {r['hvf_signal']} "
                  f"Q={r.get('pattern_quality')} R:R={r.get('risk_reward')} [{r.get('hvf_timeframe')}]")
     for r in developing:
-        log.info(f"  DEVELOPING: {r['ticker']} {r['hvf_type']} "
+        log.info(f"  DEVELOPING: {hide(r['ticker'])} {r['hvf_type']} "
                  f"R:R={r.get('risk_reward')} [{r.get('hvf_timeframe')}]")
 
     # Post to Slack

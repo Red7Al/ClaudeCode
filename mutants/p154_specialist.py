@@ -46,8 +46,8 @@ MUTANTS = [
       'log.error(f"Yahoo SMTP failed: {type(e).__name__}: {e!r}")'),
     m("outer_repr_logged", "trade_email.py", 'log.error(f"Email failed (kind={kind}): {type(e).__name__} (detail in email_log)")',
       'log.error(f"Email failed (kind={kind}): {type(e).__name__}: {e!r}")'),
-    m("trade_email_repr_logged", "trade_email.py", 'log.error(f"Trade email failed for {ticker}: {type(e).__name__} (detail in email_log)")',
-      'log.error(f"Trade email failed for {ticker}: {type(e).__name__}: {e!r}")'),
+    m("trade_email_repr_logged", "trade_email.py", 'log.error(f"Trade email failed for {log_mask.hide(ticker)}: {type(e).__name__} (instrument and detail in "',
+      'log.error(f"Trade email failed for {log_mask.hide(ticker)}: {type(e).__name__}: {e!r} (in "'),
     # ---- notify: the claim ----
     m("no_claim_at_all", "notify.py", "claimed = _claim_missed_email(ticker, direction, reason_class) if emailing and _db_ok else None",
       "claimed = None"),

@@ -10,7 +10,7 @@
 # logging.Formatter.format, which every handler (basicConfig's included, and tracebacks) goes through.
 #
 # What it masks:
-#   * email addresses and IG deal ids (and WATCH- placeholders), and an instrument written before an order state
+#   * email addresses, IG epics, IG deal ids (and WATCH- placeholders), and an instrument written before an order state
 #     (PENDING, FILLED ...), wherever they appear;
 #   * on a TRADE LINE (one with a deal id, BUY or SELL, an entry/stop/limit/level/size/pnl value, "@ number", a
 #     pound sign, or a balance/available/equity/positions/deposit figure): every number, and the instrument written
@@ -28,6 +28,8 @@ import re
 import sys
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# An IG epic names its instrument: XX.D.NAME[.PART].IP, wherever it appears, an IG error's URL included (P-257).
+EPIC = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\.[A-Z]\.(?:[A-Za-z0-9_&-]+\.)+IP(?![A-Za-z0-9])")
 DEAL = re.compile(r"\bDIA[A-Z0-9]{9,}\b|\bWATCH-[\w.^=-]+")
 # The account-figure words are a backstop (P-129): the lines that logged them were changed at source.
 TRADE_LINE = re.compile(r"<deal>|\b(?:BUY|SELL)\b|\b(?:entry|stop|limit|level|size|pnl)\b\s*[=:]?\s*-?\d"
@@ -45,7 +47,7 @@ STAMP = re.compile(r"^(\d{4}-\d\d-\d\d[ T][\d:,.]+\s+(?:\[?[A-Z]+\]?\s+)?)?(.*)$
 
 def mask_line(line: str) -> str:
     stamp, text = STAMP.match(line).groups()
-    text = DEAL.sub("<deal>", EMAIL.sub("<email>", text))
+    text = EPIC.sub("<epic>", DEAL.sub("<deal>", EMAIL.sub("<email>", text)))
     text = BEFORE_STATE.sub("<instrument>", text)
     if TRADE_LINE.search(text):
         text = AT_START.sub(r"\1<instrument>", text)

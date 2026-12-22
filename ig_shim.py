@@ -1967,11 +1967,14 @@ def _yahoo_name(ticker: str) -> str:
     except Exception as e:
         response = getattr(e, "response", None)
         status = getattr(response, "status_code", None)
+        from log_mask import hide, hide_in, in_actions    # a public Actions log: the instrument is not named there
+        named = " -- run this lookup outside GitHub Actions to see which instrument" if in_actions() else ""
         if status == 404 and "Quote not found" in response.text:
-            log.warning(f"Yahoo name lookup for {ticker}: 404 Quote not found (no company name)")
+            log.warning(f"Yahoo name lookup for {hide(ticker)}: 404 Quote not found (no company name){named}")
         else:
             http = f" (HTTP {status})" if status else ""
-            log.warning(f"Yahoo name lookup failed for {ticker}{http}: {type(e).__name__}: {e} (not cached; will retry)")
+            log.warning(f"Yahoo name lookup failed for {hide(ticker)}{http}: {type(e).__name__}: {hide_in(e, ticker)} "
+                        f"(not cached; will retry){named}")
             why, unreachable = f"{_WHY_UNREACHABLE}: {type(e).__name__}{http}", True
     _set_name_why(ticker, name, why)
     if not unreachable:
@@ -2441,7 +2444,8 @@ def cache_epic(ticker: str, epic: str, description: str, market_type: str) -> bo
         db.close()
     if len(rows or []) != 1:
         return False
-    log.info(f"Epic cached: {ticker} → {epic}")
+    from log_mask import hide
+    log.info(f"Epic cached: {hide(ticker)} → {hide(epic)} (the row is in epic_lookup)")
     return True
 
 

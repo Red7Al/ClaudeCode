@@ -32,7 +32,7 @@ MUTANTS = [
      "find": "+ (f\"; could not check {len(not_checked)}: {', '.join(not_checked[:10])}\" if not_checked else \"\")",
      "replace": "+ \"\""},
     {"id": "price_rotation_failure_error_type_dropped", "file": DQA,
-     "find": "could not check — {type(e).__name__}: {e}", "replace": "could not check — {e}"},
+     "find": "could not check — {type(e).__name__}: {hide_in(e, ticker)}", "replace": "could not check — {hide_in(e, ticker)}"},
 ]
 for _m in MUTANTS:
     _m.setdefault("tests", T)

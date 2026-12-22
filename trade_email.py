@@ -883,7 +883,9 @@ def send_trade_email(ticker: str, direction: str, sig: dict, trade: dict,
         charts = build_charts(ticker, sig, trade)
         return send_simple_email(subject, text, html=html, recipients=rcpts, kind="trade", charts=charts)
     except Exception as e:
-        log.error(f"Trade email failed for {ticker}: {type(e).__name__} (detail in email_log)")
+        import log_mask
+        log.error(f"Trade email failed for {log_mask.hide(ticker)}: {type(e).__name__} (instrument and detail in "
+                  "email_log)")
         record_email("trade", subject, recipients, "failed", f"{type(e).__name__}: {e}")
         return False
 

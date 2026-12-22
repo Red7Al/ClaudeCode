@@ -321,6 +321,7 @@ def test_a_ticker_whose_price_check_raises_is_counted_and_gets_no_row(monkeypatc
 
     def audit(ticker):
         raise YFRateLimitError("Too Many Requests")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # in Actions the line hides the instrument (test_public_log_p257)
     monkeypatch.setattr(dqa.sys, "argv", ["run_data_quality_audit.py", "RR.L"])
     monkeypatch.setattr(ig_shim, "login_for_job", lambda job: None)
     monkeypatch.setattr(dqa, "_audit_ticker", audit)

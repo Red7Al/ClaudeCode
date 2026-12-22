@@ -174,7 +174,6 @@ def test_a_failed_status_write_is_named_and_masked(world, caplog):
 
 
 # Known gaps (2026-12-08), strict xfail: each turns red the day it is fixed, so the marker is then removed.
-@pytest.mark.xfail(strict=True, reason="P-78 gap: an IG epic on a trade line names the instrument")
 def test_gap_the_epic_on_a_trade_line_is_masked():
     out = log_mask.mask_line("Placing working order: BUY STOP 2.5 x BBB (epic=XX.D.BBB.IP) | entry=101.5")
     assert "BBB" not in out, out
