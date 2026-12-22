@@ -169,6 +169,7 @@ _CANDLE = {"snapshotTime": "2026/12/21 00:00:00", "lastTradedVolume": 1,
 
 def test_a_mixed_batch_keeps_the_checked_rows_and_counts_only_failed_ig_reads(monkeypatch, caplog):
     """One read works, two IG reads fail for different reasons, one ticker fails at Yahoo."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # in Actions the line hides the instrument
     monkeypatch.setattr("yfinance.Ticker", type("Y", (_Yahoo,), {"broken": ("GROW.L",)}))
 
     def get(path, **k):
