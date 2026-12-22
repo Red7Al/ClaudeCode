@@ -76,6 +76,8 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Owner 2026-12-20, as relayed (P-256): on a Saturday or Sunday a deploy need not stick to the 06:00-08:00 window. This does not approve a deploy.**
 
+**Owner 2026-12-22 (P-311), answering "Yes, leave mine alone" to "Should the automatic close leave your own trades alone?" (an exception to P-235):** the auto-closer is to act only on positions the system placed (deal id in `working_orders.deal_id` for that account). Before this change it judged every position opened that day. Built; Opus test-specialist SHIP 2026-12-22; not deployed. Rule: `CLAUDE.md` Constraints. Known limit: if IG accepted an order and our row was not saved, that position is no longer auto-closed.
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP, not pushed, not live)
 
 - `log_mask.py`, installed by `db_pool` in GitHub Actions only: masks email addresses, IG deal ids and the figures on trade lines in everything `logging` writes. The two working-order lines in `ig_shim.py` and the reconciler's mismatch lines no longer carry trade details.

@@ -458,6 +458,8 @@ def _drive_run(monkeypatch, close_returns, outcome_detail=""):
 
     class _DB:
         def run(self, sql, **kw):
+            if "working_orders" in sql:
+                return [[deal]]                       # the system placed it (P-311)
             return [["DVN", epic]] if "epic_lookup" in sql else []
 
         def close(self):
@@ -563,3 +565,186 @@ def test_a_position_the_closer_cannot_name_is_logged(monkeypatch, caplog):
     ac.run(user="Alex", on_date="2026-11-11", apply=True)
 
     assert "1 position(s) opened on 2026-11-11 have an epic that is not in epic_lookup" in caplog.text
+
+
+# ------------------------------------------------------------------------------------------------------
+# Only what the system placed (owner 2026-12-22, P-311)
+#
+# EVERY ROW IS CONSTRUCTED: instruments, days, sizes and deal ids. The repository is public, so no real
+# position is written here; the rows keep only the shape of the book (buys and sells, several exchanges, one
+# instrument on consecutive days). HAND rows have no working_orders row, SYSTEM rows have one.
+# ------------------------------------------------------------------------------------------------------
+
+HAND_ROWS = [("ZZHA", "2026-03-02", "BUY", 0.02), ("ZZHB", "2026-03-03", "BUY", 0.3), ("ZZHC", "2026-03-04", "BUY", 0.04)]
+
+SYSTEM_ROWS = [("ZZSA.T", "2026-03-05", "BUY", 0.02), ("ZZSB.HK", "2026-03-06", "SELL", -0.03),
+               ("ZZSC.PA", "2026-03-09", "SELL", -0.04), ("ZZSD.L", "2026-03-10", "SELL", -0.02),
+               ("ZZSD.L", "2026-03-11", "SELL", -0.03), ("ZZSE", "2026-03-12", "BUY", 0.06)]
+
+ACCOUNT = ["Alex", "profile-1"]
+
+
+def _order(deal, user_id="profile-1", status="FILLED", fill_deal_id=None):
+    return {"deal_id": deal, "user_id": user_id, "status": status, "fill_deal_id": fill_deal_id}
+
+
+def _world(monkeypatch, rows, orders, db_error=None):
+    """run(apply=True) on the real candidates(), with IG, the audit and working_orders stood in. Every position
+    handed to the audit FAILS a volume test, so whatever is not closed was left alone by the ownership check.
+    Returns (closed deal ids, deal ids by position, the run)."""
+    import contextlib
+    import threading
+    import account_scope
+    import db_pool
+    import ig_shim
+    import market_hours
+    import order_filter_audit
+    from hvf_web import web_users as _wu
+
+    deals = [f"DIACONSTRUCTED{i:02d}" for i in range(len(rows))]
+    positions = [{"market": {"epic": f"XX.D.T{i}.DAILY.IP", "instrumentName": tk},
+                  "position": {"dealId": d, "direction": side, "size": size, "createdDateUTC": f"{day}T09:00:00"}}
+                 for i, (d, (tk, day, side, size)) in enumerate(zip(deals, rows))]
+    closed = []
+    monkeypatch.setattr(_wu, "get_settings", lambda u: {"limits": {ac.SETTING: "1"}})
+    monkeypatch.setattr(account_scope, "row_identities", lambda login=None: ACCOUNT)
+    monkeypatch.setattr(ig_shim, "session_for", lambda u: object())
+    monkeypatch.setattr(ig_shim, "_IG_LOCK", threading.RLock(), raising=False)
+    monkeypatch.setattr(ig_shim, "acting_session", lambda u=None: contextlib.nullcontext(), raising=False)
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: positions)
+    monkeypatch.setattr(ig_shim, "tickers_for_epics",
+                        lambda epics: {f"XX.D.T{i}.DAILY.IP": row[0] for i, row in enumerate(rows)})
+    monkeypatch.setattr(ig_shim, "close_trade", lambda d, reason=None: closed.append(d) or True)
+    monkeypatch.setattr(ig_shim, "last_close_outcome", lambda: "", raising=False)
+    monkeypatch.setattr(market_hours, "is_tradeable_now", lambda e: True)
+    monkeypatch.setattr(market_hours, "in_closing_window", lambda tk, now=None, minutes=None: True)
+    monkeypatch.setattr(order_filter_audit, "audit_positions", lambda user, ps, **k: {"rows": [
+        {"ticker": p["ticker"], "deal_id": p["deal_id"], "opened": p["opened"],
+         "breaches": ["VolumeScore 3.0 < 4.0"], "unknown": []} for p in ps]})
+
+    class _DB:
+        def run(self, sql, **kw):
+            assert "working_orders" in sql, sql
+            if db_error:
+                raise db_error
+            assert "deal_id = any(:deals)" in sql and "user_id = any(:ids)" in sql and "status" not in sql, sql
+            by_fill = "fill_deal_id" in sql
+            return [[o["deal_id"]] for o in orders if o["user_id"] in kw["ids"]
+                    and (o["deal_id"] in kw["deals"] or (by_fill and o["fill_deal_id"] in kw["deals"]))]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db_pool, "get_db", lambda *a, **k: _DB())
+    monkeypatch.setattr(ac, "ensure_schema", lambda db: None)
+    monkeypatch.setattr(ac, "record", lambda *a: None)
+    return closed, deals, lambda on_date: ac.run(user="Alex", on_date=on_date, apply=True)
+
+
+@pytest.mark.parametrize("row", HAND_ROWS, ids=lambda r: r[0])
+def test_a_trade_the_account_holder_placed_himself_is_left_open_and_counted(monkeypatch, row):
+    closed, _, run = _world(monkeypatch, [row], orders=[])
+
+    summary = run(row[1])
+
+    assert closed == [], f"closed a hand-placed trade: {summary}"
+    assert (summary["opened_today"], summary["not_ours"], summary["skipped"], summary["to_close"]) == (1, 1, 1, 0)
+    assert ac.exit_code(summary) == 0, "leaving his trade alone is not a failure"
+
+
+@pytest.mark.parametrize("row", SYSTEM_ROWS, ids=lambda r: f"{r[0]} {r[1]}")
+def test_a_position_the_system_placed_is_still_judged_and_closed(monkeypatch, row):
+    closed, deals, run = _world(monkeypatch, [row], orders=[_order("DIACONSTRUCTED00")])
+
+    summary = run(row[1])
+
+    assert closed == deals and summary["closed"] == 1 and summary["not_ours"] == 0, summary
+
+
+def test_on_a_mixed_day_only_the_system_s_position_is_closed(monkeypatch):
+    rows = [("ZZHA", "2026-03-02", "BUY", 0.02), ("ZZSE", "2026-03-02", "BUY", 0.06)]
+    closed, deals, run = _world(monkeypatch, rows, orders=[_order("DIACONSTRUCTED01")])
+
+    summary = run("2026-03-02")
+
+    assert closed == [deals[1]]
+    assert (summary["opened_today"], summary["not_ours"], summary["to_close"], summary["closed"]) == (2, 1, 1, 1)
+
+
+@pytest.mark.parametrize("order", [
+    _order("DIACONSTRUCTED00", user_id="someone-else"),                        # another account's order
+    _order("WATCH-OTHER", fill_deal_id="DIACONSTRUCTED00"),                    # the reconciler's inferred match
+], ids=["another account", "fill_deal_id only"])
+def test_a_row_that_does_not_show_we_placed_it_closes_nothing(monkeypatch, order):
+    closed, _, run = _world(monkeypatch, SYSTEM_ROWS[:1], orders=[order])
+
+    summary = run(SYSTEM_ROWS[0][1])
+
+    assert closed == [] and summary["not_ours"] == 1, summary
+
+
+@pytest.mark.parametrize("status", ["PENDING", "EXPIRED", "CANCELLED"])
+def test_a_matching_row_counts_whatever_its_status(monkeypatch, status):
+    closed, deals, run = _world(monkeypatch, SYSTEM_ROWS[:1], orders=[_order("DIACONSTRUCTED00", status=status)])
+
+    run(SYSTEM_ROWS[0][1])
+
+    assert closed == deals
+
+
+def test_if_who_placed_it_cannot_be_looked_up_nothing_is_closed_and_the_run_fails(monkeypatch, caplog):
+    closed, _, run = _world(monkeypatch, SYSTEM_ROWS[:1], orders=[], db_error=ConnectionError("pool is full"))
+
+    summary = run(SYSTEM_ROWS[0][1])
+
+    assert closed == [] and ac.exit_code(summary) == 1
+    assert "working_orders read failed: ConnectionError: pool is full" in summary["error"]
+    assert "working_orders read failed: ConnectionError: pool is full" in caplog.text
+
+
+def _everything_a_run_writes(caplog, summary):
+    return caplog.text + str(ac.public_summary(summary))
+
+
+def _assert_names_nothing(text, rows, deals):
+    for secret in [r[0] for r in rows] + deals + ["XX.D.T0"]:
+        assert secret not in text, f"{secret} reached the public log: {text}"
+
+
+@pytest.mark.parametrize("close_ok", [True, False])
+def test_an_actions_run_log_names_no_instrument_or_deal(monkeypatch, caplog, close_ok):
+    import ig_shim
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    rows = [("ZZHA", "2026-03-02", "BUY", 0.02), ("ZZSE", "2026-03-02", "BUY", 0.06)]
+    _, deals, run = _world(monkeypatch, rows, orders=[_order("DIACONSTRUCTED01")])
+    if not close_ok:
+        monkeypatch.setattr(ig_shim, "close_trade", lambda d, reason=None: False)
+        monkeypatch.setattr(ig_shim, "last_close_outcome", lambda: f"IG refused {d_text}", raising=False)
+        d_text = "ZZSE DIACONSTRUCTED01"
+
+    summary = run("2026-03-02")
+
+    _assert_names_nothing(_everything_a_run_writes(caplog, summary), rows, deals)
+    assert summary["not_ours"] == 1 and "'not_ours': 1" in str(ac.public_summary(summary))
+    if not close_ok:
+        assert "IG refused" in caplog.text and "STILL OPEN" in caplog.text
+
+
+def test_an_actions_run_log_of_a_failed_lookup_names_the_cause_and_no_deal(monkeypatch, caplog):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    rows = SYSTEM_ROWS[:1]
+    error = ValueError("bad parameter DIACONSTRUCTED00 for ZZSA.T")
+    _, deals, run = _world(monkeypatch, rows, orders=[], db_error=error)
+
+    summary = run(rows[0][1])
+
+    text = _everything_a_run_writes(caplog, summary)
+    assert "working_orders read failed: ValueError: bad parameter" in text
+    _assert_names_nothing(text, rows, deals)
+
+
+def test_outside_actions_the_summary_is_printed_whole(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    summary = {"rows": [{"ticker": "ZZSE"}], "failures": []}
+    assert ac.public_summary(summary) is summary

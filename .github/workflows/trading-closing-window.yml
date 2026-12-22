@@ -1,4 +1,4 @@
-name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-19)
+name: Closing Window (reconcile with IG, capture the break bar, judge same-day opens, 2026-12-22)
 
 # Runs every ten minutes through the trading day and does two things for whichever instruments are
 # inside their OWN exchange's closing window at that moment:
@@ -7,8 +7,8 @@ name: Closing Window (reconcile with IG, capture the break bar, judge same-day o
 #      capture inside the Morning Chain only learns about day D on the morning of D+1, so a position
 #      opened today was unjudgeable at the only moment it could still be traded. This fills that gap by
 #      STORING a row, so nothing is recomputed at decision time.
-#   2. auto_close_failed_opens — judges positions opened TODAY against the volume tests and reports what
-#      it would close.
+#   2. auto_close_failed_opens — judges the positions the system placed and opened TODAY against the volume
+#      tests, and closes those that failed.
 #
 # WHY EVERY TEN MINUTES rather than a handful of end-of-day runs. There are THIRTEEN distinct closing
 # instants across the live universe (measured 2026-09-07), not the four or five a region-based schedule
@@ -17,11 +17,9 @@ name: Closing Window (reconcile with IG, capture the break bar, judge same-day o
 # southern hemispheres. market_hours answers "who is closing right now" instead, so one job covers all
 # thirteen and stays correct on its own. Runs are cheap on the days there is nothing to do.
 #
-# THIS DOES NOT CLOSE ANYTHING. auto_close_failed_opens is invoked WITHOUT --apply, so it reports its
-# decisions and calls no broker method. Arming it is a one-word change to the run step below, and it is
-# deliberately not made here: measured on the 12-month replay the rule fires on 72.6% of trades, and its
-# apparent gain is capital recycling rather than judgement (it closes trades averaging +2.44% while
-# keeping ones averaging +3.57%). That is a decision for the account owner, not a default.
+# THIS CLOSES REAL POSITIONS: the run step below passes --apply (account owner, 2026-09-07). It closes only when the
+# user's auto_close_failed_opens setting is on, and only a position the system placed: a trade the account holder
+# placed himself is left open (owner, 2026-12-22).
 #
 # No schedule: block — GitHub-native cron is banned; timing lives on cron-job.org via setup_cronjobs.JOBS.
 
@@ -123,6 +121,8 @@ jobs:
       # to be open. Closing it enforces the stated rule.
       #
       # WHAT STILL BOUNDS IT, none of which this flag changes:
+      #   * only a position the system placed (its deal id is in this account's working_orders) -- any other is left
+      #     open, and if that cannot be read nothing is closed and the step fails;
       #   * same day only -- a position opened earlier is never touched;
       #   * volume tests only -- an R:R, Quality or instrument-value breach is a placement-gate defect and
       #     is reported, never acted on;

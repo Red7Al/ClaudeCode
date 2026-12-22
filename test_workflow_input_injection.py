@@ -159,7 +159,7 @@ def test_a_changed_workflow_carries_todays_date_in_its_name():
     for f in WORKFLOWS:
         text = open(f, encoding="utf-8").read()
         if CHECK in text:
-            assert re.search(r"^name:.*2026-12-(19|21)", text.split("\n", 1)[0]), os.path.basename(f)
+            assert re.search(r"^name:.*2026-12-(19|21|22)", text.split("\n", 1)[0]), os.path.basename(f)
 
 
 def _check(field, kind, value):

@@ -131,6 +131,10 @@ def check_should_have_closed(user, on_date, positions, now=None):
         close = market_hours.close_utc(p["ticker"], _dt.date.fromisoformat(str(on_date)))
         if close and now > close:
             done.append(p)
+    # A trade the system did not place is not the closer's to close, so it is not a miss (P-311). The same decider the
+    # closer uses; it raises if it cannot look, and run() reports that as CHECK FAILED.
+    ours = ac.system_deals(user, done)
+    done = [p for p in done if str(p.get("deal_id")) in ours]
     if not done:
         return []
     audit = order_filter_audit.audit_positions(user, done)

@@ -15,6 +15,9 @@
 # knowable. This closes the loop the placement gate cannot.
 #
 # SCOPE, deliberately narrow:
+#   * ONLY WHAT THE SYSTEM PLACED (owner 2026-12-22: the automatic close leaves his own trades alone). A position is ours
+#     when a working_orders row of this account names its deal id (system_deals). Any other is left open and counted; if
+#     that cannot be looked up, nothing is closed and the run fails.
 #   * SAME DAY ONLY. A position opened on an earlier day is never touched. The rule is a check on the open, not a rolling
 #     re-test of the book -- on 2026-09-04 every one of the 14 open positions failed these tests, and a sweep would have
 #     closed the lot on criteria that had never once been enforceable.
@@ -39,6 +42,8 @@ import argparse
 import datetime as _dt
 import logging
 
+import log_mask                             # the repository is public, and so is every Actions run log
+
 log = logging.getLogger("auto_close")
 
 # The break-bar measures. Anything outside this set is reported and never acted on. Imported rather than
@@ -54,6 +59,8 @@ NO_BREAK_BAR = "no stored metrics for the day it opened"
 MAX_PER_RUN = 10
 
 SETTING = "auto_close_failed_opens"       # per-user; 1 = on, anything else = off
+
+NOT_OURS = "not placed by the system"
 
 
 def today_utc():
@@ -108,6 +115,32 @@ def _blocking_unknowns(row):
     """
     return [u for u in (row.get("unknown") or [])
             if NO_BREAK_BAR in u or any(t in u for t in VOLUME_TESTS)]
+
+
+def system_deals(user, positions) -> set:
+    """The deal ids among `positions` that a working_orders row of this account names: what the system placed.
+
+    deal_id only -- fill_deal_id can be an inferred match on epic, direction and size, which would call a hand trade
+    ours -- and a row of any status, because statuses can be wrong. RAISES, naming the cause, when it cannot look: an
+    unanswered question is not a "no", and it must never turn into a close.
+    """
+    deals = sorted({str(p["deal_id"]) for p in positions if p.get("deal_id")})
+    if not deals:
+        return set()
+    try:
+        import account_scope
+        from db_pool import get_db
+        db = get_db()
+        try:
+            rows = db.run("select deal_id from working_orders where deal_id = any(:deals) and user_id = any(:ids)",
+                          deals=deals, ids=account_scope.row_identities(user)) or []
+        finally:
+            db.close()
+    except Exception as exc:
+        cause = log_mask.hide_in(f"{type(exc).__name__}: {exc}", *deals, *[p.get("ticker") for p in positions])
+        raise RuntimeError("could not check which positions the system placed, the working_orders read failed: "
+                           + cause) from exc
+    return {str(r[0]) for r in rows}
 
 
 def candidates(user, on_date, positions, now=None, require_window=True, window_minutes=None):
@@ -217,8 +250,9 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
     # that day reported success. `to_close` must reconcile against what happened to each candidate --
     # test_auto_close_failed_opens.py asserts that invariant.
     summary = {"date": None, "opened_today": 0, "to_close": 0, "closed": 0, "skipped": 0,
-               "failed": 0, "gone": 0, "not_tradeable": 0, "not_recorded": 0,
+               "failed": 0, "gone": 0, "not_tradeable": 0, "not_recorded": 0, "not_ours": 0,
                "enabled": False, "applied": bool(apply), "rows": [], "failures": []}
+    named = []                              # instruments, epics and deal ids an error's own words may quote
     try:
         from hvf_web import server, web_users as _wu
         import ig_shim
@@ -251,20 +285,27 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                               "opened": str(pd.get("createdDateUTC") or pd.get("createdDate") or "")[:10],
                               "direction": pd.get("direction"), "size": pd.get("size")})
             priced[deal] = (_profit(pd, mk), pd.get("currency"))
+            named += [tk, deal, str(mk.get("epic") or "")]
         if unnamed:
             log.warning("%d position(s) opened on %s have an epic that is not in epic_lookup; they are not judged",
                         unnamed, on_date)
-        summary["opened_today"] = sum(1 for p in positions if p["opened"] == on_date)
+        todays = [p for p in positions if p["opened"] == on_date]
+        summary["opened_today"] = len(todays)
+        # Before anything is judged: only what the system placed can be closed. This raises rather than guesses.
+        ours = system_deals(user, todays)
+        not_ours = [{**p, "why_skipped": NOT_OURS} for p in todays if str(p.get("deal_id")) not in ours]
+        summary["not_ours"] = len(not_ours)
 
-        to_close, skipped = candidates(user, on_date, positions, now=now,
+        to_close, skipped = candidates(user, on_date, [p for p in todays if str(p.get("deal_id")) in ours], now=now,
                                        require_window=require_window, window_minutes=window_minutes)
+        skipped = not_ours + skipped
         summary["to_close"], summary["skipped"] = len(to_close), len(skipped)
         summary["rows"] = [{"ticker": r["ticker"], "deal_id": r.get("deal_id"),
                             "why": "; ".join(r.get("volume_breaches") or [])} for r in to_close]
         for r in skipped:
-            log.info("  keeping %s: %s", r.get("ticker"), r.get("why_skipped"))
+            log.info("  keeping %s: %s", log_mask.hide(r.get("ticker")), r.get("why_skipped"))
         for r in to_close:
-            log.info("  would close %s (%s): %s", r.get("ticker"), r.get("deal_id"),
+            log.info("  would close %s (%s): %s", log_mask.hide(r.get("ticker")), log_mask.hide(r.get("deal_id")),
                      "; ".join(r.get("volume_breaches") or []))
 
         if not to_close:
@@ -299,7 +340,7 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                     # not there. This is the check that covers all three, and it fails closed.
                     import market_hours
                     if not market_hours.is_tradeable_now(r.get("epic") or ""):
-                        log.warning("IG will not deal %s right now; leaving it open", r.get("ticker"))
+                        log.warning("IG will not deal %s right now; leaving it open", log_mask.hide(r.get("ticker")))
                         record(db, user, r, None, None, "not_tradeable_at_close")
                         summary["not_tradeable"] += 1
                         continue
@@ -312,7 +353,7 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                         record(db, user, r, profit, currency, "submitted")
                     except Exception as exc:
                         log.error("could not record the intent to close %s (%s); NOT closing it",
-                                  r.get("ticker"), exc)
+                                  log_mask.hide(r.get("ticker")), log_mask.hide_in(exc, *named))
                         summary["not_recorded"] += 1
                         continue
                     try:
@@ -321,7 +362,7 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                         ok = bool(ig_shim.close_trade(deal, reason="AUTO_VOLUME_TEST_FAILED"))
                         detail = ig_shim.last_close_outcome() if hasattr(ig_shim, "last_close_outcome") else ""
                     except Exception as exc:
-                        log.error("close failed for %s: %s", r.get("ticker"), exc)
+                        log.error("close failed for %s: %s", log_mask.hide(r.get("ticker")), log_mask.hide_in(exc, *named))
                         record(db, user, r, profit, currency, f"failed: {exc}"[:200])
                         summary["failed"] += 1
                         summary["failures"].append(f"{r.get('ticker')} ({deal}): {exc}"[:300])
@@ -331,10 +372,11 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                                ("closed" if ok else "not_confirmed") + (f" ({detail})" if detail else ""))
                     except Exception as exc:
                         # The position IS closed at this point. Losing the outcome must be loud.
-                        log.error("CLOSED %s but could not record the outcome: %s", r.get("ticker"), exc)
+                        log.error("CLOSED %s but could not record the outcome: %s", log_mask.hide(r.get("ticker")),
+                                  log_mask.hide_in(exc, *named))
                     if ok:
                         summary["closed"] += 1
-                        log.info("closed %s (%s): %s", r.get("ticker"), deal,
+                        log.info("closed %s (%s): %s", log_mask.hide(r.get("ticker")), log_mask.hide(deal),
                                  "; ".join(r.get("volume_breaches") or []))
                     else:
                         # THE BRANCH THAT WAS MISSING. close_trade returns False on every rejection --
@@ -346,7 +388,8 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
                         summary["failures"].append(
                             f"{r.get('ticker')} ({deal}): {detail or 'IG did not confirm the close'}"[:300])
                         log.error("FAILED to close %s (%s): %s — the position is STILL OPEN",
-                                  r.get("ticker"), deal, detail or "IG did not confirm the close")
+                                  log_mask.hide(r.get("ticker")), log_mask.hide(deal),
+                                  log_mask.hide_in(detail or "IG did not confirm the close", *named))
         finally:
             db.close()
     except ig_shim.IGRunnerDenied as exc:
@@ -361,10 +404,11 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
         log.warning("auto-close pass skipped, IG logins are paused: %s", exc)
         summary["paused"] = str(exc)[:300]
     except Exception as exc:
-        log.error("auto-close pass failed: %s", exc)
+        cause = log_mask.hide_in(exc, *named)
+        log.error("auto-close pass failed: %s", cause)
         # Recorded, not just logged: the caller decides the exit code from the summary, and a pass that
         # died half way through is not a pass that found nothing to do.
-        summary["error"] = str(exc)[:300]
+        summary["error"] = cause[:300]
     if summary.get("paused") or summary.get("error"):
         log.warning("auto-close pass DID NOT FINISH (%s): opened today %s, to close %s, closed %s, failed %s",
                     "IG logins paused" if summary.get("paused") else "failed", summary.get("opened_today", 0),
@@ -388,6 +432,18 @@ def exit_code(summary: dict) -> int:
                  or summary.get("not_recorded")) else 0
 
 
+def public_summary(summary: dict) -> dict:
+    """The summary as `print` may show it. In an Actions run the log is public and print() is not masked, so the rows
+    and failures (they name instruments and deal ids, and each is already logged without them) become counts."""
+    if not log_mask.in_actions():
+        return summary
+    shown = dict(summary, rows=len(summary.get("rows") or []), failures=len(summary.get("failures") or []))
+    for key in ("error", "paused"):
+        if shown.get(key):
+            shown[key] = log_mask.mask(shown[key])
+    return shown
+
+
 def _profit(pd, mk):
     def num(v):
         try:
@@ -407,13 +463,13 @@ def _profit(pd, mk):
 if __name__ == "__main__":
     from dotenv import load_dotenv; load_dotenv(override=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    ap = argparse.ArgumentParser(description="Close same-day opens that failed their volume tests.")
+    ap = argparse.ArgumentParser(description="Close the system's same-day opens that failed their volume tests.")
     ap.add_argument("--user", help="acting user (default: the account owner)")
     ap.add_argument("--date", help="the opening date to check (default: today)")
     ap.add_argument("--apply", action="store_true", help="actually close; otherwise dry run")
     a = ap.parse_args()
     _summary = run(user=a.user, on_date=a.date, apply=a.apply)
-    print(_summary)
+    print(public_summary(_summary))
     # EXIT NON-ZERO WHEN A CLOSE WAS REFUSED, so the run goes red. Until 2026-09-25 this was a bare
     # print(): the process always exited 0, so all 96 of 2026-09-24's Closing Window runs reported success
     # while every close IG was asked for came back 400. A step that cannot do the one thing it exists to do

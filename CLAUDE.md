@@ -392,6 +392,11 @@ workflow file changes, put today's date in its `name:`.
   per position, nothing closed. project-manager and quant-dev recommended A (Medium). **DECIDED, NOT BUILT.**
   **Auto-close switched off (owner 2026-12-12, answer "B", asked A no emails / B still email, nothing closed):** neither
   email depends on the auto-close switch. quant-dev recommended B (Medium). **DECIDED, NOT BUILT.**
+- **The automatic close leaves the account holder's own trades alone (owner 2026-12-22, answering "Yes, leave mine
+  alone" to "Should the automatic close leave your own trades alone?"; an exception to P-235; register P-311).**
+  `auto_close_failed_opens` acts only on a position the system placed: its IG deal id is `working_orders.deal_id` for that
+  account, any status (never `fill_deal_id`, which can be an inferred match). No match: left open and counted. Lookup
+  fails: nothing is closed, the cause is named, the run fails. The trading state audit uses the same function.
 - **ONE trigger calculation, used by everything -- owner 2026-10-31: "never was more than one calculation needed".**
   The Scanner Report's trigger set (`server._open_trigger_setups` / `_report_setup`, judged on trigger-date values) is
   the only definition of "a trigger to act on". The Order Bridge, emails and every other consumer call it; none

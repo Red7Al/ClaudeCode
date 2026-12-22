@@ -276,3 +276,16 @@ def test_an_unjudgeable_position_is_never_closed():
     import auto_close_failed_opens as ac
     row = {"ticker": "BP.L", "breaches": [], "unknown": ["RVOL is unavailable"], "verdict": "UNKNOWN"}
     assert ac._volume_breaches(row) == [], "an unknown is not a breach and must not justify a close"
+
+
+def test_a_failed_setup_read_names_no_instrument_in_the_actions_log(monkeypatch, caplog):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(ofa, "break_state", lambda pairs, db=None: {})
+    monkeypatch.setattr(ofa, "placement_setups",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bad parameter ['ZZAA.L']")))
+
+    ofa.audit_positions("Alex", [{"ticker": "ZZAA.L", "opened": "2026-03-02", "direction": "BUY"}],
+                        record_for=lambda tk: {}, allows=lambda rec: True, limits={})
+
+    assert "placement setups unavailable for positions (bad parameter" in caplog.text
+    assert "ZZAA.L" not in caplog.text

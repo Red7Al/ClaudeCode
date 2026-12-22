@@ -28,6 +28,7 @@ import logging
 
 import account_scope          # which working_orders rows belong to which trading account
 import instrument_metrics     # break-bar metrics: read here, and backfilled for a bar never captured
+import log_mask               # the repository is public, and so is every Actions run log
 
 log = logging.getLogger("order_filter_audit")
 
@@ -326,7 +327,7 @@ def audit_positions(user, positions, record_for=None, allows=None, limits=None, 
     try:
         setups = placement_setups(tickers, db=db, statuses=("FILLED",), owner=user)
     except Exception as exc:
-        log.warning("placement setups unavailable for positions (%s)", exc)
+        log.warning("placement setups unavailable for positions (%s)", log_mask.hide_in(exc, *tickers))
         setups = {}
     try:
         from hvf_web import server as _srv

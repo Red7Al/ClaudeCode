@@ -44,6 +44,7 @@ import logging
 import time
 
 import account_scope          # which working_orders rows belong to which trading account
+import log_mask               # the repository is public, and so is every Actions run log
 import working_order_state as wos
 
 log = logging.getLogger("reconcile_fills")
@@ -408,8 +409,12 @@ def apply_plan(plan, user, summary):
                                      f"{c['position_id']}: {cause}")
         else:
             summary["closed"] += 1
+    # Hidden in the log only: summary["errors"] also goes to the mismatch email, which must still name the instrument.
+    named = [row["ticker"] for row, *_ in plan["statuses"]] + [row["ticker"] for row, _ in plan["positions"]]
+    named += [p["deal_id"] for _, p in plan["positions"]] + [i["pos"]["ticker"] for i in plan["closes"]]
+    named += [i["close"]["position_id"] for i in plan["closes"]]
     for text in summary["errors"]:
-        log.error("%s", text)
+        log.error("%s", log_mask.hide_in(text, *named))
 
 
 # ----------------------------------------------------------------------------------------------------------------------

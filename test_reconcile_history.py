@@ -985,3 +985,31 @@ def test_a_pause_with_the_heartbeat_broken_fails_the_run(world, monkeypatch, bro
     why = "was not saved" if broken == "save" else "could not be read"
     assert any(r.levelname == "ERROR" and why in r.getMessage() for r in caplog.records)
     assert "PASS FAILED with 2 error(s)" in caplog.text and "PASS PAUSED" not in caplog.text
+
+
+def test_a_failed_write_names_no_instrument_in_the_actions_log_but_does_for_the_email(monkeypatch, caplog):
+    """The repository is public. All three failing steps are driven; rows and ids are constructed."""
+    import db_pool
+    import ig_shim
+    import account_scope
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda login=None: [PROFILE])
+    monkeypatch.setattr(db_pool, "get_db", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no db for ZZAA.L")))
+    monkeypatch.setattr(ig_shim, "_log_position_to_db", lambda *a, **k: "insert refused for ZZBB")
+    monkeypatch.setattr(ig_shim, "_log_trade_close_to_db", lambda *a, **k: "update refused")
+    plan = {"statuses": [({"id": 1, "ticker": "ZZAA.L"}, "FILLED", "note", "DIACONSTRUCTED01", None)],
+            "positions": [({"ticker": "ZZBB", "user_id": PROFILE},
+                           {"epic": "XX.D.ZZBB.DAILY.IP", "direction": "BUY", "size": 0.01, "level": 1, "stop": None,
+                            "limit": None, "deal_id": "DIACONSTRUCTED02", "created": "2026-03-02"})],
+            "closes": [{"close": {"position_id": "DIACONSTRUCTED03", "reason": "STOP_HIT", "close_id": "DIACONSTRUCTED04"},
+                        "tx": {"close_level": 1, "date": "2026-03-02T10:00:00", "pnl": 0}, "pos": {"ticker": "ZZCC"},
+                        "keep_open": False, "original": None}]}
+    summary = {"filled": 0, "closed": 0, "errors": []}
+
+    rf.apply_plan(plan, "Alex", summary)
+
+    assert len(summary["errors"]) == 3 and all(t in " ".join(summary["errors"]) for t in ("ZZAA.L", "ZZBB", "ZZCC"))
+    for cause in ("no db for", "insert refused for", "update refused"):
+        assert cause in caplog.text
+    for secret in ("ZZAA.L", "ZZBB", "ZZCC", "DIACONSTRUCTED02", "DIACONSTRUCTED03"):
+        assert secret not in caplog.text, caplog.text

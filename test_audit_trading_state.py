@@ -89,7 +89,9 @@ def test_a_row_with_a_good_till_but_no_deal_id_is_not_reported():
 # ------------------------------------------------------------------------------------------------------
 
 def _audit(monkeypatch, rows):
+    import auto_close_failed_opens as ac
     import order_filter_audit
+    monkeypatch.setattr(ac, "system_deals", lambda user, ps: {p["deal_id"] for p in ps})    # the system placed them
 
     def _fake(user, positions, **k):
         wanted = {p["ticker"] for p in positions}
@@ -163,6 +165,49 @@ def test_a_position_opened_on_another_day_is_out_of_scope(monkeypatch):
 # ------------------------------------------------------------------------------------------------------
 # A broken check must be loud, never silently empty
 # ------------------------------------------------------------------------------------------------------
+
+def _placed_by_us(monkeypatch, deals, error=None):
+    import db_pool
+
+    class _DB:
+        def run(self, sql, **kw):
+            if error:
+                raise error
+            return [[d] for d in kw["deals"] if d in deals]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db_pool, "get_db", lambda *a, **k: _DB())
+
+
+def test_a_trade_the_system_did_not_place_is_not_reported_as_a_miss(monkeypatch):
+    """The closer leaves the account holder's own trades alone (P-311), so one still open is not a failure."""
+    import order_filter_audit
+    _closed_at(monkeypatch, dt.datetime(2026, 9, 12, 20, 0, tzinfo=dt.timezone.utc))
+    monkeypatch.setattr(order_filter_audit, "audit_positions", lambda user, ps, **k: {"rows": [
+        {"ticker": p["ticker"], "breaches": ["ATR expanding required but not met"], "unknown": []} for p in ps]})
+    _placed_by_us(monkeypatch, {"P-ours"})
+
+    found = ats.check_should_have_closed("Alex", "2026-09-12",
+                                         [_pos("SYY", "P-ours"), _pos("HAND", "P-hand")], now=NOW)
+
+    assert len(found) == 1 and found[0].startswith("SYY "), found
+
+
+def test_the_audit_says_so_when_it_cannot_tell_who_placed_a_position(monkeypatch):
+    _closed_at(monkeypatch, dt.datetime(2026, 9, 12, 20, 0, tzinfo=dt.timezone.utc))
+    _placed_by_us(monkeypatch, set(), error=ConnectionError("pool is full"))
+    monkeypatch.setattr(ats, "_positions_from_ig", lambda user: [_pos()])
+    monkeypatch.setattr(ats, "open_working_rows", lambda owner=None: [])
+    import ig_shim
+    monkeypatch.setattr(ig_shim, "get_working_orders", lambda: [])
+
+    res = ats.run(on_date="2026-09-12", user="Alex", alert=False, now=NOW)
+
+    assert any(f.startswith("CHECK FAILED (should have closed)") and "pool is full" in f for f in res["findings"]), \
+        res["findings"]
+
 
 def test_the_audit_failing_outright_is_reported_not_swallowed(monkeypatch):
     """The failure mode this whole file exists to prevent: something goes wrong and the audit says 'all
