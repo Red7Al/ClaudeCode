@@ -60,9 +60,11 @@ _STATE_TTL = 15.0       # share changes across IONOS workers without a database 
 # First-run seed — NAMES + EMAILS ONLY. Passwords are NEVER in source/git (user 2026-06-30): a fresh
 # store seeds each account LOCKED (random unusable password); the owner sets a real password via the
 # email-gated "Forgot password?" flow. An existing data/web_users.json is left untouched.
+# Rich's address is private and this repository is public, so it comes from the environment (2026-12-22). Unset
+# means a fresh store seeds Rich with no email, so no password reset can reach that account: set it before first run.
 _SEED = [
     ("Alex", "eahind@yahoo.co.uk"),
-    ("Rich", "richard.williams@aztecsolarenergy.co.uk"),
+    ("Rich", os.environ.get("WEB_USERS_SEED_RICH_EMAIL", "")),
 ]
 
 # Access model (user 2026-07-03): two independent axes, plus a narrow third flag added 2026-08-07.
