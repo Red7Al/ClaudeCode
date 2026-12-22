@@ -369,6 +369,12 @@ workflow file changes, put today's date in its `name:`.
   (4) When the SYSTEM switches a market off, existing IG working orders and open positions in it are NOT cancelled; the account holder is emailed their details once (Q10 C, Q14 A). A user's own opt-out sends no email (Q13 B).
   (5) Today (architect, from code): `markets_off` is the stored list and READY pre-orders skip it; nothing enforces (3) yet.
 - **Owner 2026-12-08:** "Crypto, FX and Government Bonds are not considered for trading currently - THIS MAY CHANGE in 2027".
+- **Public job logs (owner 2026-12-22, answer "A"):** Actions job logs must not print scanner results, tickers or IG
+  epics (see also 2026-10-21, no scanner data to GitHub). The SMEs may fix this as an exception to P-235: all jobs, a
+  narrow fix first. The exception covers nothing else.
+- **Owner 2026-12-22, answer "B":** P-301, P-300 and P-288 are fixed as a second exception to P-235: code only, each
+  with test-specialist SHIP; no IG reads, data or settings changes; monitor jobs stay off; the X posting wait is not
+  approved.
 - **`WEB_BRIDGE` is the only enabled execution source.** Bridge changes are production trading changes.
 - **Daily loss limit on Order Bridge orders (owner 2026-12-08: "what ever quant dev suggests", asked A leave as is / B daily
   loss limit only / C loss and open-position limits).** quant-dev: **B**, switched on only once `daily_pnl` is shown true
