@@ -45,6 +45,20 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Owner 2026-12-08, daily loss limit on Order Bridge orders (A leave as is / B daily loss limit only / C loss and open-position limits): "what ever quant dev suggests". quant-dev: B, switched on only once `daily_pnl` is shown true (P-80/P-70 applied and data-quality verified); not C until the `positions` table follows IG (P-64/P-69). Replaces the 2026-07-11 exemption for the daily loss limit only; the open-position limit exemption stands. DECIDED, NOT BUILT: bridge orders are still gated by neither limit.**
 
+**Owner 2026-12-08, answer "B", moving stops before target: no stop is moved at IG before target until the measured test is run and the owner decides on its figures. Full wording: `CLAUDE.md` Constraints, "Moving stops before target". Not tested, not built.**
+
+**Owner 2026-12-11, answer "1" (P-117): Commodities are switched off system-wide for ordering through `markets_disabled`, not the `trade_markets` allow-list. Written 2026-12-11 19:13:32 UTC, read live 2026-12-12 (as relayed); no live refusal verified. Re-enable only after the P-21 READY check ships. Supersedes the `markets_disabled` value and the "Commodities trade but are hidden" row below, and the open question in `BACKLOG.md` Trading safety.**
+
+**Owner 2026-12-12, volume tests (answers "B", "B", "A", "B"): a new position that cannot be tested, or that late figures show failed, is emailed to the account holder and not closed; at most two emails per position; neither email depends on the auto-close switch. Full wording: `CLAUDE.md` Constraints, "A new position that cannot be tested on the volume tests". Decided, not built.**
+
+**Owner 2026-12-15, Order Bridge abort email, as relayed (P-143 "C", P-144 "A", P-145 "B"): the email has its own limit of 3 a day; it lists Scanner Report triggers only, plus a READY count; it carries a masked diagnostic of at most 200 characters, in the holder's email body only. Security's build condition (P-145): a test must first feed real credentialed exception strings through the mask, red before the build. Not built.**
+
+**D2 = A, 2026-12-16, as relayed (P-96; approved under the three-SME rule, P-150): an order due on an unproven epic is refused, the cause is emailed, and the night job proves it. Condition (quant-dev), part of the decision: D1 (proven-only enforcement) stays OFF until the nightly evidence job has a current verdict on every scanned ticker (P-126). Until the promotion step exists (P-151), a refused ticker stays refused until instrument-master acts by hand. Not built. D1 is unanswered.**
+
+**Owner 2026-12-17, as relayed (P-163): use the listing exchange's own information where it helps. Its `CLAUDE.md` entry is owed.**
+
+**Owner 2026-12-20, as relayed (P-256): on a Saturday or Sunday a deploy need not stick to the 06:00-08:00 window. This does not approve a deploy.**
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP, not pushed, not live)
 
 - `log_mask.py`, installed by `db_pool` in GitHub Actions only: masks email addresses, IG deal ids and the figures on trade lines in everything `logging` writes. The two working-order lines in `ig_shim.py` and the reconciler's mismatch lines no longer carry trade details.
@@ -474,6 +488,8 @@ Closed by the owner: alerts — "I have had alerts from email anyway"; GitHub em
 
 ## 4. Owner rules settled this session — do not reopen
 
+- **Priority order (owner 2026-12-20, P-239):** release backlog of tested commits first (amendment, same day), then data quality, then bug fixes, then new features, in every plan. It
+  orders the classes only; it classifies no item and does not lift P-235. Rule in `CLAUDE.md`. P-235 stands (owner 2026-12-20, "yes, this stands", P-240) and still holds the P-218 fix, P-87 and P-227 until the register is accurate. P-235 (owner 2026-12-19), verbatim as relayed: "any active tasks can carry on - just do not pick up any new work [until the] change request files are 100% correct" (square brackets are the register's insertion); it replaced his earlier same-day YES to building operational fixes during the audit. P-232 and P-234 (owner 2026-12-19, as relayed): the change request files must be 100% accurate before new change request items are managed; P-235 narrows this.
 - Judge RVOL, VolumeScore, VWAP and ATR **at the trigger date**; a setup stays until target or stop,
   **up to 90 days**.
 - **My Pre-orders is not part of the delivery**; he acts only from the trigger date.

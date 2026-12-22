@@ -156,6 +156,11 @@ speaking.** Every one had a single cheap command that would have prevented it.
 - **Owner 2026-12-07: "sme should fix any and all operational issues".** Operational issues are fixed by the
   responsible SMEs without asking him. The existing limits still apply: test-specialist SHIP, rule 6 for destructive
   changes, owner-only decisions.
+- **Owner 2026-12-20, standing priority order (`ChangeRequests/20261201.txt` P-239):** "please keep data quality at top
+  priority, followed by bug fixes and then new features." Amended the same day: "if there is a back of log of commits
+  for release - these can go above data quality in priority list". Every plan orders its work: release backlog of tested
+  commits (test-specialist SHIP recorded), then data quality, then bug fixes, then new features. It orders the three classes only: it does not classify any item (the owner or the responsible SME does),
+  and it does not lift P-235 (no new work until the register is 100% accurate), which stands (owner 2026-12-20, "yes, this stands", P-240) and still holds the P-218 fix, P-87 and P-227 until the register is accurate.
 
 ## Before you write code
 
@@ -427,6 +432,10 @@ workflow file changes, put today's date in its `name:`.
   the code calls `trade_email.send_simple_email` -- without them the job logs "No email sender configured" and
   sends nothing. `notify.alert_system_error` emails too, **capped** (owner: "140 is way too many"): the same alert
   once a UTC day, at most 10 a day in all (`notify.ALERT_EMAILS_PER_DAY`).
+- **Off-hours rule relaxed for one read-only IG search (owner 2026-11-21, "q1) -  run it anytime"; recorded in
+  `docs/STATUS.md` the Note 2026-11-21 row).** The read-only IG name search of unresolved tickers may run at any time, not only after
+  23:00 UTC. Limits stay: at most 10 searches a minute, and stop for good at the first allowance refusal. All other
+  hand-run bulk IG reads still run only after the 23:00 UTC Price History Audit. The 2026-11-08 breach history is unchanged.
 - **Supabase free tier**: 500 MB database, 5 GB/month egress, **15-client session pool**. A `DELETE`
   frees nothing. Storage has returned 402 since 2026-08-16 (egress quota); the snapshot publishes to
   IONOS instead.
