@@ -1,7 +1,8 @@
 """Belt-and-braces check BEFORE the 18-minute suite (owner 2026-11-15: "we should have belt and braces checks prior to
 testing"). Takes the names (functions, classes, constants) defined or changed since BASE (working tree, untracked included) and runs every test
 file that mentions any of them, plus the files changed themselves. Seconds, not minutes; it would have caught the two stale
-`_send(channel, blocks)` stubs that the full suite found on 2026-11-14.   usage: precheck_tests.py [BASE=origin/main]"""
+`_send(channel, blocks)` stubs that the full suite found on 2026-11-14.
+Refuses to run when HEAD is behind origin/main as last fetched (P-281).   usage: precheck_tests.py [BASE=origin/main]"""
 import re
 import subprocess
 import sys
@@ -16,8 +17,24 @@ def git(*a):
     return subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
 
 
+def require_up_to_date():
+    """P-281 (2026-12-22): work done in a checkout 95 commits behind origin/main gave 34 conflicting hunks. Compares with
+    origin/main as last fetched, whatever BASE is. Raises SystemExit naming the cause."""
+    try:
+        behind = int(git("rev-list", "--count", "HEAD..origin/main"))
+    except OSError as e:
+        raise SystemExit(f"precheck refused: git could not be run, so HEAD was not compared with origin/main: {e}")
+    except subprocess.CalledProcessError as e:
+        raise SystemExit("precheck refused: could not count the commits HEAD is behind origin/main "
+                         f"(git exit {e.returncode}: {e.stderr.strip()[:300]})")
+    if behind:
+        raise SystemExit(f"precheck refused: HEAD is {behind} commit(s) behind origin/main; "
+                         "rebase onto origin/main (or start a fresh worktree of it) and run again")
+
+
 def main():
     clean_suite.require_interpreter()
+    require_up_to_date()
     # The working tree, not HEAD: uncommitted changes and new (untracked) files are what is being checked before a commit
     # (test specialist 2026-11-30: BASE..HEAD saw nothing of an uncommitted change).
     untracked = [f for f in git("ls-files", "-o", "--exclude-standard").split() if f.endswith(".py")]

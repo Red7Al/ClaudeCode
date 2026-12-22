@@ -640,6 +640,9 @@ run log, so never put an address in a workflow; one typed into `only` on a hand 
   the pinned scramp): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_test_venv.ps1 <new venv path>`
   (`-BasePython` defaults to the 3.13 interpreter under `AppData\Local\Programs\Python\Python313`; CI is 3.12 on Linux).
   `pytest` and `pre-commit` are range-pinned in `requirements-dev.txt`, not exactly pinned in `constraints.txt`, exactly as CI.
+- **precheck refuses a checkout behind origin/main (P-281, 2026-12-22).** `precheck_tests.py` stops with `precheck refused:
+  HEAD is N commit(s) behind origin/main`, or names why git could not count them (git not runnable, no `origin/main`). It
+  compares with `origin/main` as last fetched and does not fetch: run `git fetch origin` first.
 
 ## 10. Main-session guard (`tools/claude_guard`, P-72)
 
