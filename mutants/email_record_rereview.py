@@ -20,7 +20,7 @@ MUTANTS = [
     m('x_outage_flag_not_cleared', 'notify.py', '        _ALERTED_NO_DB.discard((key, entry))\n', ''),
     m('x_cause_not_truncated', 'trade_email.py', '"cause": str(cause)[:1000]', '"cause": str(cause)'),
     m('x_trade_no_rcpt_not_recorded', 'trade_email.py',
-      '        record_email("trade", subject, recipients, "refused", "no recipients")\n', ''),
+      '            record_email("trade", subject, recipients, "refused", "no recipients")\n', ''),
     m('x_trade_raise_not_recorded', 'trade_email.py',
       '        record_email("trade", subject, recipients, "failed", f"{type(e).__name__}: {e}")\n', ''),
     m('x_failed_logged_as_info', 'trade_email.py',

@@ -48,3 +48,21 @@ urllib3==2.8.0
 websockets==17.3
 werkzeug==3.1.9
 yfinance==1.7.0
+# Test and dev tools (P-187, 2026-12-18): requirements-dev.txt (CI's pytest job) installs these. They were unpinned, so CI
+# took pytest 9.2.0 while the shared venv had 9.1.1, and a pytest release broke two tests. Versions: the venv the clean
+# suite passed on (Python 3.13); push CI run 50055153936 (2026-12-17) resolved the same except filelock 4.6.1 and
+# virtualenv 21.18.1 (pre-commit's, not used by any test). colorama is pytest's on Windows only.
+cfgv==3.5.0
+colorama==0.4.6
+distlib==0.4.5
+filelock==4.6.2
+identify==2.6.20
+iniconfig==2.3.1
+nodeenv==1.12.0
+pluggy==1.7.0
+pre-commit==4.7.0
+pygments==2.21.0
+pytest==9.2.0
+python-discovery==1.9.14
+pyyaml==6.0.5
+virtualenv==21.19.0

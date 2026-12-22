@@ -69,3 +69,13 @@ def test_unreadable_config_falls_back_to_the_owner_address(mail, monkeypatch, ca
 def test_a_subject_of_exactly_200_characters_is_not_cut():
     assert cw._subject("a" * 200) == "a" * 200
     assert len(cw._subject("a" * 201)) <= 200 and cw._subject("a" * 201) != "a" * 200
+
+
+def test_a_trade_email_with_no_recipients_leaves_a_refused_row(mail, email_rows, monkeypatch):
+    """P-188 (test specialist 2026-12-18): x_trade_no_rcpt_not_recorded used to count as killed by an IndentationError
+    (its `find` took 8 of the line's 12 spaces); re-anchored, it survived. The failing step is real: no recipients
+    passed and the owner list is empty."""
+    monkeypatch.setattr(trade_email, "_owner_list", lambda: [])
+    assert trade_email.send_trade_email("IWG.L", "BUY", {}, {"level": 7}) is False
+    assert mail["sent"] == []
+    assert [(r["kind"], r["outcome"], r["cause"]) for r in email_rows] == [("trade", "refused", "no recipients")]

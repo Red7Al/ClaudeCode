@@ -55,7 +55,10 @@ MUTANTS = [
     m("later_failure_emailed", JOB, "\"newer evidence differs\"}", "\"newer evidence differs\", \"later attempt failed\"}"),
     # --- the backfill report -------------------------------------------------------------------------------------------
     m("null_mcap_counts_as_present", JOB, "where ticker = :t and mcap is not null", "where ticker = :t"),
-    m("counts_lost_on_a_crash", JOB, "    finally:\n        log.info(f\"Promotion (", "    if True:\n        log.info(f\"Promotion ("),
+    # P-188 (2026-12-18): `if True:` in place of `finally:` left a try with no handler, a SyntaxError that counted as a
+    # kill; `else:` keeps the file compiling and still drops the log line when the run crashes.
+    m("counts_lost_on_a_crash", JOB, "    finally:\n        log.info(f\"Promotion (",
+      "    except BaseException:\n        raise\n    else:\n        log.info(f\"Promotion ("),
     m("backfills_claimed_none_when_not_read", JOB, "'not read' if tickers is None else", "'none' if tickers is None else"),
     # --- second review, cb34463 (2026-12-18) ---------------------------------------------------------------------------
     {**m("score_confirmed_boost_dropped", IG, "        elif epic_code_confirmed(ticker, epic_str):\n            s += 4",
