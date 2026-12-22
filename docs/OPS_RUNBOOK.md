@@ -414,6 +414,15 @@ Automatic holds: `ig_shim.IDENTITY_AUTO_HOLD`, **off** until the test specialist
 would hold. Off, the log says `WOULD set order_hold`. Nothing deletes an `epic_lookup` row either way. A right epic that
 is flagged: "Releasing a false refusal" above.
 
+### Nightly price check (Data Quality Audit, Yahoo against IG)
+
+A ticker whose IG price read is refused or unanswered is **could not check** (P-300): it gets no `data_quality_log`
+row, so a later run picks it up first, and it is counted in "N could not be checked". The sweeps still run and the
+findings are still saved, then the run **fails** with `price check FAILED: N of M tickers not checked, IG price read
+failed (cause)`; the cause is IG's HTTP status and `errorCode` (`...exceeded-account-historical-data-allowance` = the
+weekly price allowance is spent), or the error type when IG did not answer. `NO_IG_DATA` now means only that IG
+answered with no candles. A GitHub run log does not name the tickers; the first 10 are in the admin Batch Activity row.
+
 ---
 
 ## IG listing evidence (`ig_listing_evidence`)

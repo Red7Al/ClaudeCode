@@ -3624,6 +3624,8 @@ def get_prices_df(epic: str, resolution: str = "DAY", count: int = 120):
     callers must budget via the returned remaining_allowance.
 
     Returns (df, remaining_allowance); (empty DataFrame, None) on failure.
+    A failed read also carries its cause in df.attrs["failed"], which an empty answer from IG does not (P-300).
+    The cause holds no URL or epic, so it can go in a public log.
     Prices are bid/ask midpoints, matching the scale Yahoo quotes (GBX for
     UK shares).
     """
@@ -3663,12 +3665,17 @@ def get_prices_df(epic: str, resolution: str = "DAY", count: int = 120):
         # reserve never stopped. MEASURED 2026-10-13: every Morning Chain price refresh since 2026-10-09
         # was refused this way on every one of ~1,700 instruments, ran ~3.2 s each instead of ~1 s, and hit
         # its time budget on 4 of 5 days. 0 is what IG is saying.
-        try:
-            if "exceeded-account-historical-data-allowance" in str((e.response.json() or {}).get("errorCode") or ""):
-                return pd.DataFrame(), 0
-        except Exception:
-            pass
-        return pd.DataFrame(), None
+        response = getattr(e, "response", None)
+        why, code = type(e).__name__, ""
+        if response is not None:
+            why = f"HTTP {response.status_code}"
+            try:
+                code = str((response.json() or {}).get("errorCode") or "")
+            except Exception as body:
+                why += f" with an unreadable body ({type(body).__name__})"
+        failed = pd.DataFrame()
+        failed.attrs["failed"] = why + (f" errorCode={code}" if code else "")
+        return failed, (0 if "exceeded-account-historical-data-allowance" in code else None)
 
 
 def get_snapshot(epic: str) -> dict:

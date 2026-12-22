@@ -105,7 +105,7 @@ MUTANTS = [
      "find": "failures.append(f\"the order hold for {t} could not be written ({type(exc).__name__})\")",
      "replace": "pass"},
     {"id": "run_does_not_fail", "file": DQA,
-     "find": "        raise SystemExit(f\"identity sweep FAILED: {sweep_failure}\")", "replace": "        pass"},
+     "find": "        raise SystemExit(\"; \".join(failures))", "replace": "        pass"},
     {"id": "failed_sweep_drops_findings", "file": DQA,
      "find": "        rows.extend(e.findings)\n", "replace": "        pass\n"},
     {"id": "price_audit_ignores_confirmed", "file": DQA,

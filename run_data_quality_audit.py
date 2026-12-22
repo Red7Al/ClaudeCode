@@ -94,6 +94,10 @@ def _pick_batch(limit: int) -> list:
     return ordered[:limit]
 
 
+class IGPriceReadFailed(RuntimeError):
+    """IG's price read did not happen (refused or unanswered), so the ticker was not checked (P-300)."""
+
+
 def _audit_ticker(ticker: str) -> dict:
     """Compare Yahoo vs IG daily candles for one ticker. Returns the audit row dict."""
     import yfinance as yf
@@ -134,6 +138,8 @@ def _audit_ticker(ticker: str) -> dict:
 
     ig_df, remaining = get_prices_df(epic, resolution="DAY", count=COMPARE_DAYS)
     row["remaining"] = remaining
+    if ig_df.attrs.get("failed"):
+        raise IGPriceReadFailed(ig_df.attrs["failed"])
     if ig_df.empty:
         return row
 
@@ -876,6 +882,7 @@ def main():
     # ONE login attempt for the batch, not one per ticker (owner 2026-10-18; ig_shim.login_for_job). An ig_shim that
     # cannot be imported skips only the IG comparison; the identity and absurd-outcome sweeps still run.
     ig_skipped, ig_login_note, not_checked = 0, None, []
+    failed_reads, batch_size = [], len(batch)      # the cause of each IG price read that did not happen
     if batch:
         try:
             from ig_shim import login_for_job
@@ -891,16 +898,26 @@ def main():
             r = _audit_ticker(ticker)
             remaining = r.pop("remaining", None) or remaining
             rows.append(r)
-            log.info(f"  {ticker:<8} {r['verdict']:<18} close_dev={r['close_max_dev_pct']}% "
+            log.info(f"  {hide(ticker):<8} {r['verdict']:<18} close_dev={r['close_max_dev_pct']}% "
                      f"wicks={r['phantom_high_wicks']}+{r['phantom_low_wicks']}")
             if remaining is not None and remaining < ALLOWANCE_RESERVE:
                 log.warning(f"IG allowance {remaining} below {ALLOWANCE_RESERVE} reserve — stopping batch early")
                 break
         except Exception as e:
             not_checked.append(ticker)     # no row: a lookup that did not happen is not a verdict (P-95)
-            log.warning(f"  {hide(ticker)}: could not check — {type(e).__name__}: {hide_in(e, ticker)}"
+            if isinstance(e, IGPriceReadFailed):
+                failed_reads.append(str(e))
+                why = f"IG price read failed: {e}"
+            else:
+                why = f"{type(e).__name__}: {hide_in(e, ticker)}"
+            log.warning(f"  {hide(ticker)}: could not check — {why}"
                         + (" -- the first 10 such instruments are named in the admin Batch Activity row" if in_actions()
                            else ""))
+    price_failure = None
+    if failed_reads:
+        price_failure = (f"{len(failed_reads)} of {batch_size} tickers not checked, IG price read failed "
+                         f"({'; '.join(sorted(set(failed_reads)))})")
+        log.error(f"Price check FAILED: {price_failure}")
 
     # Phase 2 — full-cache identity sweep (every cached epic, every market;
     # zero IG allowance). Runs after the price rotation so its findings join
@@ -948,12 +965,15 @@ def main():
         append_batch("cron-job.org", f"Data quality audit — {len(rows)} ticker(s)"
                      + (f"; {ig_login_note} - {ig_skipped} IG comparisons skipped" if ig_skipped else "")
                      + (f"; could not check {len(not_checked)}: {', '.join(not_checked[:10])}" if not_checked else "")
+                     + (f"; price check FAILED: {price_failure[:300]}" if price_failure else "")
                      + (f"; identity sweep FAILED: {sweep_failure[:300]}" if sweep_failure else ""),
                      by="cron")
     except Exception:
         pass
-    if sweep_failure:
-        raise SystemExit(f"identity sweep FAILED: {sweep_failure}")
+    failures = [f"{check} FAILED: {why}" for check, why in
+                (("price check", price_failure), ("identity sweep", sweep_failure)) if why]
+    if failures:
+        raise SystemExit("; ".join(failures))
 
 
 if __name__ == "__main__":
