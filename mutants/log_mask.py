@@ -30,7 +30,7 @@ MUTANTS = [
     # re-anchored 2026-12-17 (STALE since 05d4821 moved the check into _in_actions)
     m('actions_check_inverted', 'log_mask.py', '.strip().lower() == "true"', '.strip().lower() == "false"'),
     m('pytest_exemption_dropped', 'log_mask.py', ' and "pytest" not in sys.modules', ''),
-    m('install_no_op', 'log_mask.py', '        return mask(unmasked(self, record))', '        return unmasked(self, record)'),
+    m('install_no_op', 'log_mask.py', '        return mask(out)', '        return out'),
     m('double_install_guard_dropped', 'log_mask.py', '        return\n    unmasked', '        pass\n    unmasked'),
     m('only_first_line_masked', 'log_mask.py', 'for line in text.split("\\n")', 'for line in [text]'),
     m('db_pool_installs_always', 'db_pool.py', 'log_mask.install_if_actions()', 'log_mask.install()'),

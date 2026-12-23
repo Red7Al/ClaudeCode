@@ -134,6 +134,7 @@ _SHARED_ROWS = [("USDCAD", "CS.D.USDCAD.TODAY.IP"), ("LDO", "CS.D.USDCAD.TODAY.I
     ("get_working_orders", {"workingOrderData": {"epic": "CS.D.USDCAD.TODAY.IP"}}),
 ])
 def test_every_ticker_on_a_shared_epic_is_skipped(monkeypatch, caplog, getter, item):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     from hvf_web import order_bridge
     import ig_shim
 

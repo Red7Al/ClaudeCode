@@ -134,7 +134,7 @@ def _audit_ticker(ticker: str) -> dict:
                               f"significant words — epic {epic} may map to the WRONG COMPANY")
             return row
     except Exception as e:
-        log.debug(f"{ticker}: identity check skipped ({e})")
+        log.debug(f"{hide(ticker)}: identity check skipped ({hide_in(e, ticker)})")
 
     ig_df, remaining = get_prices_df(epic, resolution="DAY", count=COMPARE_DAYS)
     row["remaining"] = remaining
@@ -276,9 +276,10 @@ def _post_slack(rows: list, remaining):
 class IdentitySweepFailed(RuntimeError):
     """The sweep ran but its result cannot be trusted. Carries the findings so the audit still saves and emails them."""
 
-    def __init__(self, why: str, findings: list):
+    def __init__(self, why: str, findings: list, said: str = ""):
         super().__init__(why)
         self.findings = findings
+        self.said = said or why      # as a public Actions log says it: the instruments and epics hidden
 
 
 _SWEEP_STORE = "identity_sweep"     # web_json_store: the last run's counts
@@ -315,6 +316,7 @@ def _identity_sweep_all_cached() -> list:
         db.close()
     findings, failures, tally = [], [], Counter()
     canaries = caught = could_not = 0
+    unchecked_rows = []             # rows whose check raised: named in the failure, so the website keeps which
     for t, e, d, held in cached:
         canaries += bool(held)
         try:
@@ -325,7 +327,10 @@ def _identity_sweep_all_cached() -> list:
                        else ig_shim.identity_verdict(t, e, d, y))
             review = verdict == "NAME_REVIEW" and not ig_shim.instrument_names_match(t, d, y)
         except Exception as exc:
-            log.error(f"Identity sweep: {t} ({e}) could not be checked: {type(exc).__name__}: {exc}")
+            log.error(f"Identity sweep: {hide(t)} ({hide(e)}) could not be checked: {type(exc).__name__}: {hide_in(exc, t, e, d)}"
+                      + (" -- the first 10 such instruments are named in the sweep's failure text on the admin Batch "
+                         "Activity row" if in_actions() else ""))
+            unchecked_rows.append(t)
             continue
         if verdict == "COULD_NOT_CHECK":
             could_not += 1          # a held row here counts in canaries but is not claimed as caught
@@ -345,15 +350,19 @@ def _identity_sweep_all_cached() -> list:
                          "detail": (f"epic {e} ('{d}') fails the epic code rules for {t}; the Yahoo name could not be "
                                     f"checked — {what}" if down else
                                     f"epic {e} is '{d}' but Yahoo says {t} is '{y}' — {what}")})
-        log.error(f"Identity sweep: {t} → {e} ('{d}') vs Yahoo '{y}' — {verdict}")
+        log.error(f"Identity sweep: {hide(t)} → {hide(e)} ('{hide(d)}') vs Yahoo '{hide(y)}' — {verdict}"
+                  + (" -- the instrument is named in this run's data_quality_log row" if in_actions() else ""))
         if verdict == "WRONG" and not held:
             try:
                 ig_shim.hold_wrong_identity(t, e, f"epic {e} ('{d}') is not {t} ('{y}')")
             except Exception as exc:
                 # Type only in the failure: it reaches Batch Activity on the website. The full error is in the run log.
-                log.error(f"Identity sweep: the order hold for {t} could not be written: {type(exc).__name__}: {exc}")
+                log.error(f"Identity sweep: the order hold for {hide(t)} could not be written: {type(exc).__name__}: "
+                          f"{hide_in(exc, t, e, d, y)}")
                 failures.append(f"the order hold for {t} could not be written ({type(exc).__name__})")
 
+    if unchecked_rows:    # first in the text: Batch Activity keeps only its first 300 characters
+        failures.insert(0, f"could not be checked ({len(unchecked_rows)}): {', '.join(unchecked_rows[:10])}")
     checked = sum(tally.values())
     summary = (f"checked {checked} of {len(cached)}: WRONG {tally['WRONG']}, NAME_REVIEW {tally['NAME_REVIEW']}, "
                f"UNVERIFIED {tally['UNVERIFIED']}, OK {tally['OK']}; could not check (Yahoo unreachable) {could_not}; "
@@ -372,8 +381,9 @@ def _identity_sweep_all_cached() -> list:
         failures.append("this run's counts could not be saved to web_json_store")
     if failures:
         why = "; ".join(failures)
-        log.error(f"Identity sweep FAILED: {why}")
-        raise IdentitySweepFailed(why, findings)
+        said = hide_in(why, *(value for row in cached for value in row[:2]))
+        log.error(f"Identity sweep FAILED: {said}")
+        raise IdentitySweepFailed(why, findings, said)
     return findings
 
 
@@ -406,13 +416,13 @@ def _lookup_epics(tickers: list):
         try:
             data = session.get("/markets", params={"searchTerm": t}, version="1")
             mkts = data.get("markets", [])
-            log.info(f"=== {t}: {len(mkts)} IG candidate(s) (showing up to 15) ===")
+            log.info(f"=== {hide(t)}: {len(mkts)} IG candidate(s) (showing up to 15) ===")
             for m in mkts[:15]:
                 print(f"  {t:<8} epic={str(m.get('epic')):<30} expiry={str(m.get('expiry','?')):<6} "
                       f"type={str(m.get('instrumentType','?')):<12} "
                       f"status={str(m.get('marketStatus','?')):<10} {m.get('instrumentName','')}")
         except Exception as e:
-            log.error(f"{t}: IG /markets search failed — {e}")
+            log.error(f"{hide(t)}: IG /markets search failed — {hide_in(e, t)}")
 
 
 def _verify_epics(tickers: list):
@@ -431,7 +441,7 @@ def _verify_epics(tickers: list):
             status = (mkt.get("snapshot", {}) or {}).get("marketStatus", "?")
             print(f"  {t:<8} -> {epic:<28} [{status}] {name}")
         except Exception as e:
-            log.error(f"{t}: verify failed — {e}")
+            log.error(f"{hide(t)}: verify failed — {hide_in(e, t)}")
 
 
 # Absurd-outcome sweep (user 2026-08-16: "the status of 9844% growth is nonsense ... continue with
@@ -922,12 +932,12 @@ def main():
     # Phase 2 — full-cache identity sweep (every cached epic, every market;
     # zero IG allowance). Runs after the price rotation so its findings join
     # the same weight-ordered digest.
-    sweep_failure = None
+    sweep_failure = sweep_said = None      # sweep_said goes to the log, sweep_failure to the website
     try:
         rows.extend(_identity_sweep_all_cached())
     except IdentitySweepFailed as e:
         rows.extend(e.findings)
-        sweep_failure = str(e)       # the rest of the audit still runs; the run fails at the end
+        sweep_failure, sweep_said = str(e), e.said      # the rest of the audit still runs; the run fails at the end
     try:
         rows.extend(_pin_sweep())
     except Exception as e:
@@ -948,9 +958,11 @@ def main():
     fresh = [r for r in bad if r["triggered_date"]
              and _dt.date.fromisoformat(r["triggered_date"][:10]) >= cutoff]
     if bad:
-        log.warning(f"Absurd outcomes: {len(fresh)} new in {_WINDOW_DAYS}d, {len(bad)} in 400d")
+        log.warning(f"Absurd outcomes: {len(fresh)} new in {_WINDOW_DAYS}d, {len(bad)} in 400d"
+                    + (" -- the first 10 new ones are named on this run's admin Batch Activity row (the rows are in "
+                       "squeeze_history)" if fresh and in_actions() else ""))
         for r in fresh[:20]:
-            log.warning(f"  {r['ticker']:<10} {r['triggered_date']} {r['outcome']:<10} "
+            log.warning(f"  {hide(r['ticker']):<10} {r['triggered_date']} {r['outcome']:<10} "
                         f"{', '.join(r['faults'])}")
     else:
         log.info("Absurd outcomes: none")
@@ -966,12 +978,14 @@ def main():
                      + (f"; {ig_login_note} - {ig_skipped} IG comparisons skipped" if ig_skipped else "")
                      + (f"; could not check {len(not_checked)}: {', '.join(not_checked[:10])}" if not_checked else "")
                      + (f"; price check FAILED: {price_failure[:300]}" if price_failure else "")
-                     + (f"; identity sweep FAILED: {sweep_failure[:300]}" if sweep_failure else ""),
+                     + (f"; identity sweep FAILED: {sweep_failure[:300]}" if sweep_failure else "")
+                     + (f"; {len(fresh)} new absurd outcome(s): {', '.join(r['ticker'] for r in fresh[:10])}"
+                        if fresh else ""),
                      by="cron")
     except Exception:
         pass
     failures = [f"{check} FAILED: {why}" for check, why in
-                (("price check", price_failure), ("identity sweep", sweep_failure)) if why]
+                (("price check", price_failure), ("identity sweep", sweep_said)) if why]
     if failures:
         raise SystemExit("; ".join(failures))
 

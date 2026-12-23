@@ -63,7 +63,8 @@ def wired(monkeypatch):
     return wire
 
 
-def test_uncleared_row_logs_in_log_only_mode_and_still_searches(wired, caplog):
+def test_uncleared_row_logs_in_log_only_mode_and_still_searches(wired, caplog, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     searches, alerts = wired(_Db([SHOP_ROW]))
     with caplog.at_level(logging.WARNING):
         assert ig_shim.get_epic("SHOP") == "UA.D.SHOPUS.DAILY.IP"
@@ -181,8 +182,9 @@ def test_before_the_migration_a_missing_cleared_at_column_fails_safe_with_the_ty
         assert "DatabaseError" in caplog.text and "cleared_at" not in caplog.text and "secret.example" not in caplog.text
 
 
-def test_enforce_read_error_log_line_carries_no_error_text(wired, caplog):
+def test_enforce_read_error_log_line_carries_no_error_text(wired, caplog, monkeypatch):
     """The order page forwards getMessage of every line naming the ticker: the type only there, the cause in exc_info."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     err = RuntimeError("host=db.secret.example password=s3cret")
     wired(_Db(raises=err), enforce=True)
     with caplog.at_level(logging.INFO):

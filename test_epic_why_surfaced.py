@@ -120,6 +120,7 @@ def test_the_price_validation_and_the_social_feed_log_the_cause(monkeypatch, cap
 # ---- added by the independent test specialist 2026-11-22: the three log sites no test read ---------------------------------
 @pytest.mark.parametrize("driver", [_open, _place])
 def test_the_error_log_line_carries_the_cause_too(monkeypatch, caplog, driver):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     import logging
     _alerts(monkeypatch)
     with caplog.at_level(logging.ERROR):

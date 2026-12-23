@@ -278,6 +278,7 @@ def test_no_finding_reads_nothing_and_sends_nothing(monkeypatch):
 
 
 def test_an_absurd_outcome_stays_out_of_the_email_and_in_the_run_log(monkeypatch, caplog):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     import datetime
     row = {"ticker": "AGL.AX", "market": "ASX", "triggered_date": datetime.date.today().isoformat(),
            "outcome": "STOPPED", "faults": ["stop 0.20% from entry"]}

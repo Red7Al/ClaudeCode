@@ -18,7 +18,7 @@ MUTANTS = [
     m("ordering_lookup_exempt", "ig_shim.py", "_blocked = _removed_epic_refusal(ticker) if store else None",
       "_blocked = None", G),
     m("read_error_fails_open", "ig_shim.py",
-      'return f"epic_lookup_removed could not be read ({kind}; the log has the full error)"', "return None", G),
+      'return f"{_REMOVED_UNREADABLE} ({kind}; the log has the full error)"', "return None", G),
     m("read_error_no_traceback", "ig_shim.py", 'so IG was not searched",\n                  exc_info=True)',
       'so IG was not searched")', G),
     m("read_error_leaks_text", "ig_shim.py", "could not be read ({kind}), so IG was not searched",

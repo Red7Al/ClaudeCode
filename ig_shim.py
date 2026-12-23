@@ -205,6 +205,8 @@ import math
 import time
 import json
 import logging
+from urllib.parse import quote_plus
+from log_mask import hide, hide_in, in_actions      # a public Actions log does not name instruments (P-308)
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -1292,7 +1294,6 @@ def _order_gate(ticker, session_name, bull, market=None, location=None):
     except Exception as e:
         # Only the type goes into the reason: it reaches the page and an email, and an error's text can carry the
         # database host or user. The full error is in the log.
-        from log_mask import hide, hide_in
         log.error(f"{hide(ticker)}: the trade gate raised {type(e).__name__}: {hide_in(e, ticker)}")
         return f"market gate failed closed: the trade gate raised {type(e).__name__}"
 
@@ -1311,7 +1312,6 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
         log.error(f"<instrument>: order refused, market gate failed closed"
                   f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
     else:
-        from log_mask import hide, hide_in
         # `why` can quote the instrument itself (config_store.no_market_reason: "market of <ticker> unknown ...").
         log.info(f"{hide(ticker)}: {hide_in(why, ticker)}.")
     from config_store import NO_MARKET_NEEDLE
@@ -1869,11 +1869,12 @@ def _heuristic_epic(ticker: str):
     try:
         session.get(f"/markets/{epic}", version="3")
         _HEURISTIC_VALIDATED[epic] = True
-        log.info(f"Heuristic epic validated: {ticker} -> {epic}")
+        log.info(f"Heuristic epic validated: {hide(ticker)} -> {hide(epic)}")
         return epic
     except Exception as e:
         _HEURISTIC_VALIDATED[epic] = False
-        log.warning(f"Heuristic epic REJECTED by IG ({ticker} -> {epic}): {e} — falling back to search")
+        log.warning(f"Heuristic epic REJECTED by IG ({hide(ticker)} -> {hide(epic)}): {hide_in(e, ticker, epic)} "
+                    f"— falling back to search")
         return None
 
 
@@ -1967,7 +1968,6 @@ def _yahoo_name(ticker: str) -> str:
     except Exception as e:
         response = getattr(e, "response", None)
         status = getattr(response, "status_code", None)
-        from log_mask import hide, hide_in, in_actions    # a public Actions log: the instrument is not named there
         named = " -- run this lookup outside GitHub Actions to see which instrument" if in_actions() else ""
         if status == 404 and "Quote not found" in response.text:
             log.warning(f"Yahoo name lookup for {hide(ticker)}: 404 Quote not found (no company name){named}")
@@ -2128,7 +2128,8 @@ def hold_wrong_identity(ticker: str, epic: str, why: str) -> bool:
     """Set epic_lookup.order_hold on this ticker's row (never delete it; an existing hold is kept). True when written,
     False when IDENTITY_AUTO_HOLD is off. A database error raises."""
     if not IDENTITY_AUTO_HOLD:
-        log.warning(f"identity {ticker}: WOULD set order_hold on {epic} ({why}); automatic holds are OFF, not written")
+        log.warning(f"identity {hide(ticker)}: WOULD set order_hold on {hide(epic)} ({hide(why)}); automatic holds are "
+                    f"OFF, not written")
         return False
     text = f"{datetime.now(timezone.utc).date()}: {_IDENTITY}{why}"
     db = get_db()
@@ -2137,7 +2138,7 @@ def hold_wrong_identity(ticker: str, epic: str, why: str) -> bool:
                "and coalesce(order_hold, '') = ''", h=text, t=ticker, e=epic)
     finally:
         db.close()
-    log.error(f"identity {ticker}: order_hold set on {epic}: {why}")
+    log.error(f"identity {hide(ticker)}: order_hold set on {hide(epic)}: {hide(why)}")
     return True
 
 
@@ -2272,7 +2273,7 @@ def tickers_for_epics(epics, every: bool = False) -> dict:
             held_by.setdefault(str(e), set()).add(t)
     for e, tickers in held_by.items():
         if len(tickers) > 1:
-            log.warning(f"epic_lookup: {e} is shared by {', '.join(sorted(tickers))}; all are treated as held")
+            log.warning(f"epic_lookup: {e} is shared by {hide(', '.join(sorted(tickers)))}; all are treated as held")
     return held_by
 
 
@@ -2306,7 +2307,7 @@ def _epic_alert(ticker: str, summary: str, detail: str = "", always: bool = Fals
         try:
             live = bool({ticker, normalized} & live_tickers())
         except Exception as e:
-            log.error(f"get_epic {ticker}: alert not checked against live orders: {e}")
+            log.error(f"get_epic {hide(ticker)}: alert not checked against live orders: {hide_in(e, ticker, normalized)}")
     try:
         from notify import alert_system_error
         alert_system_error("EPIC_LOOKUP", "get_epic", summary, detail, email=live)
@@ -2320,7 +2321,7 @@ def _own_market(ticker: str, markets: list, y_name: str, alert: bool = True) -> 
     chosen, so a refused code can never win on score. When everything is refused, one alert goes through the live gate."""
     kept = [m for m in markets if not _wrong_market(ticker, m.get("epic", ""), m.get("instrumentName", ""), y_name)]
     if markets and not kept:
-        log.error(f"get_epic {ticker}: all {len(markets)} IG results are another market's listing -- refusing")
+        log.error(f"get_epic {hide(ticker)}: all {len(markets)} IG results are another market's listing -- refusing")
         if alert:
             _epic_alert(ticker, f"{ticker}: every IG result is another market's listing (non-UK epic, US line or ADR/GDR) -- "
                             f"NOT cached, instrument skipped. Verify manually.",
@@ -2334,6 +2335,16 @@ def _own_market(ticker: str, markets: list, y_name: str, alert: bool = True) -> 
 # block"); False = log-only, it says what it WOULD refuse and counts it. The evidence search, get_epic(store=False), is exempt.
 EPIC_REMOVED_ENFORCE = True
 EPIC_REMOVED_WOULD_REFUSE = 0
+
+
+_REMOVED_UNREADABLE = "epic_lookup_removed could not be read"
+
+
+def _said_of_removed(text: str) -> str:
+    """The removed-row refusal as a LOG says it: the epic and the free-text reason name the instrument."""
+    if not in_actions() or text.startswith(_REMOVED_UNREADABLE):    # a failed read names no instrument, and is not a row
+        return text
+    return "an uncleared epic_lookup_removed row exists (its reason is in that table)"
 
 
 def _removed_epic_refusal(ticker: str, enforce: bool = None) -> Optional[str]:
@@ -2352,12 +2363,12 @@ def _removed_epic_refusal(ticker: str, enforce: bool = None) -> Optional[str]:
     except Exception as e:
         kind = type(e).__name__
         if not enforce:
-            log.warning(f"get_epic {ticker}: epic_lookup_removed could not be read ({kind}); log-only mode, continuing")
+            log.warning(f"get_epic {hide(ticker)}: epic_lookup_removed could not be read ({kind}); log-only mode, continuing")
             return None
         # Type only in the message (it reaches the browser); the full error is in the traceback, which getMessage never sees.
-        log.error(f"get_epic {ticker}: refused -- epic_lookup_removed could not be read ({kind}), so IG was not searched",
+        log.error(f"get_epic {hide(ticker)}: refused -- epic_lookup_removed could not be read ({kind}), so IG was not searched",
                   exc_info=True)
-        return f"epic_lookup_removed could not be read ({kind}; the log has the full error)"
+        return f"{_REMOVED_UNREADABLE} ({kind}; the log has the full error)"
     if not rows:
         return None
     removed_at, reason, epic = rows[0][0], rows[0][1], rows[0][2]
@@ -2365,8 +2376,16 @@ def _removed_epic_refusal(ticker: str, enforce: bool = None) -> Optional[str]:
             f"instrument-master has not cleared it, so IG was not searched")
     if not enforce:
         EPIC_REMOVED_WOULD_REFUSE += 1
-        log.warning(f"get_epic {ticker}: LOG-ONLY, would refuse: {text}")
+        log.warning(f"get_epic {hide(ticker)}: LOG-ONLY, would refuse: {_said_of_removed(text)}")
     return text
+
+
+def _said_why(why: str) -> str:
+    """get_epic's cause as the order path's LOG says it. A cause can quote the company, the epic or a removed row's free
+    text, so in Actions it is not repeated. get_epic has logged its own line; a missing epic is NOT emailed, and the full
+    cause is kept only if alert_missed_trade can write missed_trade_log."""
+    return ("the get_epic line above says which check refused; the full cause is not emailed, and is kept in "
+            "missed_trade_log.last_reason only if that write succeeds") if in_actions() else why
 
 
 def _no_epic(ticker: str, why: str):
@@ -2444,7 +2463,6 @@ def cache_epic(ticker: str, epic: str, description: str, market_type: str) -> bo
         db.close()
     if len(rows or []) != 1:
         return False
-    from log_mask import hide
     log.info(f"Epic cached: {hide(ticker)} → {hide(epic)} (the row is in epic_lookup)")
     return True
 
@@ -2514,7 +2532,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # surfaces on a name search). Checked on both the raw and .L-normalised key.
     _pin = _EPIC_VERIFIED_OVERRIDES.get(ticker) or _EPIC_VERIFIED_OVERRIDES.get(normalized)
     if _pin:
-        log.info(f"Epic pin (verified override): {ticker} → {_pin}")
+        log.info(f"Epic pin (verified override): {hide(ticker)} → {hide(_pin)}")
         return _pin
 
     # Step 0b — heuristic Yahoo->IG mapping (FX =X pairs, indices), validated against IG on first use.
@@ -2539,7 +2557,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     if hold:
         # Keyed on the TICKER, not the epic (3407.T shares 2502.T's epic and stays tradable). Before the identity
         # check, so a held row is never purged or re-searched.
-        log.warning(f"get_epic {ticker}: {hold}")
+        log.warning(f"get_epic {hide(ticker)}: "
+                    + ("refused by epic_lookup.order_hold (its text is in that row)" if in_actions() else hold))
         return _no_epic(ticker, hold)
     if rows:
         cached_epic, cached_desc = rows[0][0], rows[0][1]
@@ -2555,7 +2574,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
         if _wrong_market(ticker, cached_epic, cached_desc, y_name) \
                 and (verified or named_alike or _wrong_market(ticker, cached_epic)):
             # Refused, NOT purged: removing the existing wrong rows is the owner's call (2026-10-26).
-            log.error(f"get_epic {ticker}: cached epic {cached_epic} ({cached_desc!r}) is another market's listing "
+            log.error(f"get_epic {hide(ticker)}: cached epic {hide(cached_epic)} ({hide(cached_desc)!r}) is another market's listing "
                       f"(wrong family or code, a US line or a depositary receipt) -- wrong listing, refusing")
             return _no_epic(ticker, f"{_IDENTITY}the cached epic is another market's listing for this ticker (wrong listing) or "
                                     "another company's share code, so it was refused")
@@ -2563,14 +2582,16 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
             if not y_name:
                 # Fail-open on a HIT (Architect 2026-11-21): the row works today; refusing it for want of a name would
                 # turn a Yahoo outage into no orders at all. Say why the identity was not checked.
-                log.warning(f"get_epic {ticker}: cached epic {cached_epic} used UNCHECKED -- "
-                            f"{_YNAME_WHY.get(ticker, 'no company name')}")
-            log.info(f"Epic cache hit: {ticker} → {cached_epic}")
+                log.warning(f"get_epic {hide(ticker)}: cached epic {hide(cached_epic)} used UNCHECKED -- "
+                            f"{hide_in(_YNAME_WHY.get(ticker, 'no company name'), ticker, normalized)}")
+            log.info(f"Epic cache hit: {hide(ticker)} → {hide(cached_epic)}")
             return cached_epic
         # Mismatch → never trade the wrong instrument. The row is KEPT (it was deleted until 2026-11-30): refuse, set
         # order_hold when the switch is on, alert. No IG re-search: its write-back would overwrite the row.
         why = f"cached epic {cached_epic} ({cached_desc}) does not match '{y_name}'"
-        log.error(f"get_epic {ticker}: {why} — wrong-instrument, refusing")
+        log.error(f"get_epic {hide(ticker)}: "
+                  + ("the cached epic's name does not match Yahoo's company name (run this outside GitHub Actions to see "
+                     "which)" if in_actions() else why) + " — wrong-instrument, refusing")
         if not store:
             return _no_epic(ticker, f"{_IDENTITY}{why} (wrong instrument), so it was refused")
         try:
@@ -2578,7 +2599,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                     else "no order hold written (automatic holds are off)")
         except Exception as e:
             # Type only: this line and the refusal reach the order page, and a connect error can name the host or user.
-            log.error(f"get_epic {ticker}: the order hold could not be written: {type(e).__name__}", exc_info=True)
+            log.error(f"get_epic {hide(ticker)}: the order hold could not be written: {type(e).__name__}", exc_info=True)
             done = f"the order hold could NOT be written ({type(e).__name__}; the log has the full error)"
         # always=True: a CACHED epic that is another company is a true wrong-instrument finding, emailed whether or
         # not the ticker has a live order (owner 2026-11-09: "if the instrument is incorrect it must be found before a
@@ -2593,7 +2614,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # Not asked for the evidence search (store=False): it acts on nothing, and its evidence is how clearance is earned.
     _blocked = _removed_epic_refusal(ticker) if store else None
     if _blocked and EPIC_REMOVED_ENFORCE:
-        log.error(f"get_epic {ticker}: {_blocked}")
+        log.error(f"get_epic {hide(ticker)}: {_said_of_removed(_blocked)}")
         _epic_alert(ticker, f"{ticker}: {_blocked}")
         return _no_epic(ticker, _blocked)
 
@@ -2603,9 +2624,9 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     if not y_name:
         why = _YNAME_WHY.get(ticker, "no company name")
         if os.environ.get("HVF_WEB_TIER") == "1":
-            log.warning(f"get_epic {ticker}: {why}")
+            log.warning(f"get_epic {hide(ticker)}: {hide_in(why, ticker, normalized)}")
         else:
-            log.error(f"get_epic {ticker}: not in the cache and {why} -- cannot check an IG result's identity, refusing")
+            log.error(f"get_epic {hide(ticker)}: not in the cache and {hide_in(why, ticker, normalized)} -- cannot check an IG result's identity, refusing")
             return _no_epic(ticker, f"not in the cache, and {why}, so an IG search result could not be identity-checked")
 
     # Step 2 — Cache miss: search IG. Try any human-provided name aliases first (user 2026-07-03),
@@ -2619,18 +2640,16 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
         LAST_EPIC_TERMS[ticker] = sent
     for _term in _terms:
         sent.append(_term)
-        from log_mask import hide_in
         log.info(hide_in(f"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...", ticker, _term))
         data = session.get("/markets", params={"searchTerm": _term}, version="1")
         markets = data.get("markets", [])
         if markets:
             if _term != code_term:
-                log.info(f"{ticker}: found via alias search term '{_term}'")
+                log.info(f"{hide(ticker)}: found via alias search term '{hide(_term)}'")
             break
     # The evidence search goes on to the company name; without a name there is nothing else to try.
     name_still_to_try = not store and bool(y_name)
     if not markets and not name_still_to_try:
-        from log_mask import hide_in
         log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {_terms})", ticker, *_terms))
         return _no_epic(ticker, "IG's market search returned no market for any search term tried")
     seen = list(markets)
@@ -2683,9 +2702,9 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                         if instrument_names_match(ticker, m.get("instrumentName", ""), y_name)]
             if matching:
                 best = max(matching, key=_epic_score)
-                log.warning(f"get_epic {ticker}: best-scored epic was a different company — "
-                            f"overridden by name match → {best.get('epic')} "
-                            f"({best.get('instrumentName')})")
+                log.warning(f"get_epic {hide(ticker)}: best-scored epic was a different company — "
+                            f"overridden by name match → {hide(best.get('epic'))} "
+                            f"({hide(best.get('instrumentName'))})")
             else:
                 # Fallback — retry the IG search by COMPANY NAME (user 2026-08-01). The ticker-based
                 # search returned no name match; this is normal for numeric-coded foreign tickers (Tokyo
@@ -2697,14 +2716,14 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                 already = [normalized] if store else sent
                 if name_term and name_term.lower() not in [t.lower() for t in already]:
                     try:
-                        from log_mask import hide, hide_in
                         log.info(f"get_epic {hide(ticker)}: no ticker-name match — retrying IG search by name "
                                  f"'{hide_in(name_term, name_term)}'")
                         sent.append(name_term)
                         name_markets = session.get("/markets", params={"searchTerm": name_term},
                                                    version="1").get("markets", [])
                     except Exception as e:
-                        log.warning(f"get_epic {ticker}: name search '{name_term}' failed: {e}")
+                        log.warning(f"get_epic {hide(ticker)}: name search '{hide(name_term)}' failed: "
+                                    f"{hide_in(e, ticker, name_term, quote_plus(name_term))}")
                         if not store:
                             raise      # a failed search is not "no match", and a 403 must stop the evidence run
                 seen.extend(name_markets)
@@ -2713,8 +2732,8 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                 if name_match:
                     markets = name_markets           # so the price check below sees the right set
                     best = max(name_match, key=_epic_score)
-                    log.info(f"get_epic {ticker}: resolved via company-name search '{name_term}' → "
-                             f"{best.get('epic')} ({best.get('instrumentName')})")
+                    log.info(f"get_epic {hide(ticker)}: resolved via company-name search '{hide(name_term)}' → "
+                             f"{hide(best.get('epic'))} ({hide(best.get('instrumentName'))})")
                 else:
                     try:
                         if store:
@@ -2727,10 +2746,9 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                     except Exception:
                         pass
                     if not seen:
-                        from log_mask import hide_in
                         log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {sent})", ticker, *sent))
                         return _no_epic(ticker, "IG's market search returned no market for any search term tried")
-                    log.error(f"get_epic {ticker}: no candidate matches Yahoo name '{y_name}' "
+                    log.error(f"get_epic {hide(ticker)}: no candidate matches Yahoo name '{hide(y_name)}' "
                               f"(ticker + name search) — refusing")
                     return _no_epic(ticker, f"{_IDENTITY}IG returned markets but none matches the company name Yahoo gives")
 
@@ -2742,21 +2760,21 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
         # Only the exception TYPE goes into the refusal and the message: its text can carry the database host, port or user
         # (pg8000 connect errors), and the refusal reaches the browser ("Create an order") and the missed-trade email. The
         # full error is in the log via exc_info, which the web order page's log capture (getMessage) never sees.
-        log.error(f"get_epic {ticker}: could not read the stored closes for the price check: {type(e).__name__} "
+        log.error(f"get_epic {hide(ticker)}: could not read the stored closes for the price check: {type(e).__name__} "
                   f"(full error in the traceback)", exc_info=True)
         return _no_epic(ticker, f"the stored closes for the price check could not be read ({type(e).__name__}; "
                                 f"the log has the full error)")
     if not close:
-        log.error(f"get_epic {ticker}: no stored close in the last 14 days -- the price check cannot confirm "
-                  f"{best.get('epic')}; refusing (not cached)")
+        log.error(f"get_epic {hide(ticker)}: no stored close in the last 14 days -- the price check cannot confirm "
+                  f"{hide(best.get('epic'))}; refusing (not cached)")
         return _no_epic(ticker, "there is no stored close in the last 14 days, so the IG price cannot confirm the instrument")
     if not _price_matches(best, close):
         priced = [m for m in markets if _price_matches(m, close)
                   and (not y_name or instrument_names_match(ticker, m.get("instrumentName", ""), y_name))]
         if priced:
             wrong, best = best, max(priced, key=_epic_score)
-            log.warning(f"get_epic {ticker}: {wrong.get('epic')} ({wrong.get('instrumentName')}) is not at the last "
-                        f"close {close} -- taking {best.get('epic')} ({best.get('instrumentName')})")
+            log.warning(f"get_epic {hide(ticker)}: {hide(wrong.get('epic'))} ({hide(wrong.get('instrumentName'))}) is not at "
+                        f"the last close {close} -- taking {hide(best.get('epic'))} ({hide(best.get('instrumentName'))})")
         else:
             try:
                 if store:
@@ -2767,7 +2785,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                                                for m in markets[:6]]))
             except Exception:
                 pass
-            log.error(f"get_epic {ticker}: best match {best.get('epic')} ({best.get('instrumentName')}, bid "
+            log.error(f"get_epic {hide(ticker)}: best match {hide(best.get('epic'))} ({hide(best.get('instrumentName'))}, bid "
                       f"{best.get('bid')}) is not at the last close {close} (or IG gave no price) -- refusing (not cached)")
             return _no_epic(ticker, "the best IG match is not at the last close or has no IG price, so its identity is not confirmed")
 
@@ -2788,7 +2806,6 @@ def _lost_insert(ticker: str, epic: str):
     """Step 3's insert wrote nothing: read the row that won and decide. Its epic equal to this search's is used; a
     different one is refused and kept, with an alert; no usable row, or an unreadable one, is refused naming why. The
     unconfirmed epic is never returned without the row confirming it."""
-    from log_mask import hide, hide_in      # a public Actions log: the refusal text is unchanged, only the log line is masked
     try:
         rows, hold = _epic_row(ticker)
     except Exception as exc:
@@ -3213,7 +3230,7 @@ def open_trade(
     epic = get_epic(ticker)
     if not epic:
         _why = epic_missing_why(ticker)
-        log.error(f"Cannot trade {ticker} — no epic found: {_why}")
+        log.error(f"Cannot trade {hide(ticker)} — no epic found: {_said_why(_why)}")
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction,
@@ -3241,7 +3258,7 @@ def open_trade(
         market_close = now_utc.replace(hour=21, minute=0,  second=0, microsecond=0)
         if not (market_open <= now_utc <= market_close):
             log.info(
-                f"Trade blocked — {ticker} ({epic}) is a US equity and the NYSE is closed "
+                f"Trade blocked — {hide(ticker)} ({hide(epic)}) is a US equity and the NYSE is closed "
                 f"(current: {now_utc.strftime('%H:%M')} UTC, window: 14:30–21:00 UTC)"
             )
             return None
@@ -3953,14 +3970,14 @@ def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, sign
     """A working order is never placed, amended or replaced without an epic (removed-row block or no
     mapping). Logs the real cause (epic_missing_why) and emails the missed-trade alert."""
     _why = epic_missing_why(ticker)
-    log.error(f"Cannot {action} working order for {ticker} — no epic found: {_why}")
+    log.error(f"Cannot {action} working order for {hide(ticker)} — no epic found: {_said_why(_why)}")
     try:
         from notify import alert_missed_trade
         alert_missed_trade(ticker, direction,
                            ("[working order] " if action == "place" else f"[working order {action}] ") + _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP"),
                            signal_summary)
     except Exception as e:
-        log.warning(f"{ticker}: could not send the no-epic alert: {type(e).__name__}: {e}")
+        log.warning(f"{hide(ticker)}: could not send the no-epic alert: {type(e).__name__}: {hide_in(e, ticker)}")
 
 
 def place_working_order(
@@ -4994,7 +5011,6 @@ def size_working_order(ticker: str, direction: str, entry, stop, target, profile
             log.info(f"{ticker}: working-order stop widened to IG minimum "
                      f"(distance {adj_stop_distance}) → stop level {stop}")
     except Exception as e:
-        from log_mask import hide, hide_in
         log.warning(f"Working-order size calc failed for {hide(ticker)}: {hide_in(e, ticker)}")
         if epic and not LAST_SIZE_ERROR.get(ticker) and not LAST_SIZE_SKIP.get(epic):
             LAST_SIZE_ERROR[ticker] = f"{type(e).__name__}: {e}"   # e.g. IG price/balance read failed after the epic resolved
@@ -5046,7 +5062,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     except Exception:
         _minq = WO_MIN_QUALITY
     if not isinstance(_q, (int, float)) or _q <= _minq:
-        from log_mask import hide, in_actions
         _why = f"{ticker}: HVF quality {_q} not > {_minq} — no working order (below quality floor)."
         LAST_ORDER_SKIP[ticker] = _why
         log.info(f"{hide(ticker)}: below the quality floor — no working order" if in_actions() else _why)
@@ -5104,7 +5119,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         # If a money path ends up on the bare code baseline, say so at ERROR. That is what happened
         # silently until 2026-09-04, and "it must have passed the filters" is not evidence.
         if _lim == trading_limits.limit_defaults():
-            from log_mask import hide, in_actions
             # P-178: the login and profile names are personal; an Actions log is public. The cause is the same line.
             log.error("%s: no personal trading limits found for login %s (engine profile %s) -- "
                       "gating on CODE DEFAULTS, not the account's saved criteria",
@@ -5122,7 +5136,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         # was tested against ("reason [evidence]"), is kept privately in LAST_ORDER_SKIP: the order page (WEB_MANUAL
         # only) and the bridge's unaccounted-trigger email read it. The bridge email is the only place the values of
         # a refused bridge order survive an Actions run, so they are stored there, not left only in the log.
-        from log_mask import hide, in_actions
         if _reason:
             LAST_ORDER_SKIP[ticker] = f"{_reason} [{_evidence}]"
             _detail = (": a personal limit refused it; the values are in the unordered-trigger email (bridge) or on the "
@@ -5134,7 +5147,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     except Exception as e:
         # This is the last checkpoint before the IG-facing path. An unavailable metric source cannot be
         # treated as evidence that every configured personal floor passed.
-        from log_mask import hide, hide_in
         log.warning(f"{hide(ticker)}: personal trading-limit evidence unavailable — no order: {hide_in(e, ticker)}")
         return None
 
@@ -5145,7 +5157,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     # the decision point — no missed-trade alert (the daily SNDK/AMD-class noise this
     # flag exists to remove); the HVF report still shows the funnel, labelled.
     if sig.get("hvf_tight_stop_intraday"):
-        from log_mask import hide, in_actions
         _why = (f"{ticker}: HVF stop too tight for IG intraday "
                 f"({sig.get('hvf_stop_pct')}% of price < {TIGHT_STOP_MIN_PCT}%) — no working order "
                 f"(structurally untradeable; shown in report).")
@@ -5158,7 +5169,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
     hvf_type = sig.get("hvf_type")
     if (hvf_type == "BULLISH" and direction != "BUY") or \
        (hvf_type == "BEARISH" and direction != "SELL"):
-        from log_mask import hide, in_actions
         _why = (f"{ticker}: HVF {hvf_type} conflicts with consensus {direction} — "
                 f"falling back to market-order path")
         LAST_ORDER_SKIP[ticker] = _why
@@ -5207,7 +5217,6 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                                       "size": size if size > 0 else None, "entry": entry, "stop": stop,
                                       "limit": None, "target": target})
         except Exception as e:
-            from log_mask import hide
             log.error(f"{hide(ticker)}: the skipped-order alert FAILED ({type(e).__name__}) -- the account holder "
                       f"was not emailed that this order was not placed; the reason is in LAST_ORDER_SKIP")
         return None

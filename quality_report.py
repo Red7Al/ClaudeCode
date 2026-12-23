@@ -140,6 +140,7 @@ import sys
 import datetime
 import logging
 import random
+from log_mask import hide, hide_in, in_actions      # a public Actions log does not name instruments (P-308)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("quality_report")
@@ -237,7 +238,7 @@ def fundamentals(ticker: str) -> dict:
         t = yf.Ticker(ticker)
         info = t.info
     except Exception as e:
-        log.warning(f"{ticker}: fundamentals fetch failed: {e}")
+        log.warning(f"{hide(ticker)}: fundamentals fetch failed: {hide_in(e, ticker)}")
         return f
     f["sector"] = info.get("sector")
     f["financial"] = info.get("sector") == "Financial Services"
@@ -1033,7 +1034,7 @@ def _changes(ticker: str, entry, stop, target, rr) -> tuple:
                 order by scan_time desc limit 1""", t=ticker)
         db.close()
     except Exception as e:
-        log.debug(f"{ticker}: change lookup failed: {e}")
+        log.debug(f"{hide(ticker)}: change lookup failed: {hide_in(e, ticker)}")
         return True, None
     if not rows:
         return True, None                      # first time we've reported this name
@@ -1062,8 +1063,9 @@ def _post(tweet: str, thread: list, ticker: str, name: str, rank: int, total: in
         return
     slack_url = os.environ.get("SLACK_TWITTER", "")
     if not slack_url:
-        log.warning("SLACK_TWITTER not set — quality report not posted. Skim tweet + thread below:\n"
-                    + tweet + "\n\n" + "\n\n".join(thread))
+        log.warning("SLACK_TWITTER not set — quality report not posted." + (
+            " The report is not printed to a public Actions log." if in_actions()
+            else " Skim tweet + thread below:\n" + tweet + "\n\n" + "\n\n".join(thread)))
         return
     blocks = [
         {"type": "header", "text": {"type": "plain_text",
@@ -1076,9 +1078,9 @@ def _post(tweet: str, thread: list, ticker: str, name: str, rank: int, total: in
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"```{part}```"}})
     try:
         requests.post(slack_url, json={"blocks": blocks}, timeout=10)
-        log.info(f"quality report posted for {ticker} ({len(thread)}-part thread)")
+        log.info(f"quality report posted for {hide(ticker)} ({len(thread)}-part thread)")
     except Exception as e:
-        log.error(f"quality report Slack post failed for {ticker}: {e}")
+        log.error(f"quality report Slack post failed for {hide(ticker)}: {hide_in(e, ticker)}")
 
 
 def publish_quality_reports(setups: list, limit: int = 10, changed_only: bool = False):
@@ -1105,7 +1107,7 @@ def publish_quality_reports(setups: list, limit: int = 10, changed_only: bool = 
         entry, stop, target, rr = r.get("h3_level"), r.get("stop_level"), r.get("target"), r.get("risk_reward")
         do_pub, note = _changes(tk, entry, stop, target, rr)
         if changed_only and not do_pub:
-            log.info(f"{tk}: entry/target/R:R unchanged — quality report skipped")
+            log.info(f"{hide(tk)}: entry/target/R:R unchanged — quality report skipped")
             continue
         # Per-market section header (user 2026-06-16: "top 10 by market") — one divider+header
         # per market group, only when actually posting (SLACK_TWITTER set) and the market changes.
@@ -1153,11 +1155,11 @@ def publish_long_report_for(r: dict, post: bool = True) -> list:
         return thread
     from notify import slack_enabled
     if not slack_enabled("twitter"):   # per-channel switch (user 2026-08-03)
-        log.info(f"Slack channel 'twitter' disabled — long quality report not posted for {tk}")
+        log.info(f"Slack channel 'twitter' disabled — long quality report not posted for {hide(tk)}")
         return thread
     slack_url = os.environ.get("SLACK_TWITTER", "")
     if not slack_url:
-        log.warning(f"SLACK_TWITTER not set — long quality report not posted for {tk}")
+        log.warning(f"SLACK_TWITTER not set — long quality report not posted for {hide(tk)}")
         return thread
     blocks = [{"type": "section", "text": {"type": "mrkdwn",
                "text": f"*Long report — {tk} ({r['name']}) — {len(thread)} part(s), copy each block:*"}}]
@@ -1165,9 +1167,9 @@ def publish_long_report_for(r: dict, post: bool = True) -> list:
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"```{part}```"}})
     try:
         requests.post(slack_url, json={"blocks": blocks}, timeout=10)
-        log.info(f"long quality report posted for {tk} ({len(thread)}-part thread)")
+        log.info(f"long quality report posted for {hide(tk)} ({len(thread)}-part thread)")
     except Exception as e:
-        log.error(f"long quality report Slack post failed for {tk}: {e}")
+        log.error(f"long quality report Slack post failed for {hide(tk)}: {hide_in(e, tk)}")
     return thread
 
 
@@ -1226,7 +1228,7 @@ def main():
                 res["index"] = idx
                 setups.append(res)
         except Exception as e:
-            log.warning(f"{tk}: re-scan failed: {e}")
+            log.warning(f"{hide(tk)}: re-scan failed: {hide_in(e, tk)}")
     publish_quality_reports(setups, limit=len(setups), changed_only=daily)
 
 

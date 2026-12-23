@@ -196,7 +196,8 @@ def test_a_cleared_removed_row_and_an_empty_hold_are_no_canaries(sweep, caplog):
     assert "checked 1 of 1: WRONG 0, NAME_REVIEW 0, UNVERIFIED 0, OK 1; could not check (Yahoo unreachable) 0; canaries 0/0" in caplog.text
 
 
-def test_a_row_that_cannot_be_checked_fails_the_sweep_and_names_the_cause(sweep, caplog):
+def test_a_row_that_cannot_be_checked_fails_the_sweep_and_names_the_cause(sweep, caplog, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     wire, _ = sweep
     wire([ASAHI, PLTR], names={"3407.T": ASAHI[3]})            # PLTR's name lookup raises KeyError
     _failed("only 1 of 2 rows were checked")
@@ -469,6 +470,7 @@ SYMBOL_ONLY = [("0006.HK", "AC.D.6HK.DAILY.IP", "Power Assets Holdings Ltd", "00
 
 @pytest.mark.parametrize("row", SYMBOL_ONLY, ids=lambda r: r[0])
 def test_a_name_that_is_only_the_symbol_is_no_name(row, monkeypatch, caplog):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     t, epic, desc, name = row
     db = _Sql([row])
     monkeypatch.setattr(ig_shim, "get_db", lambda: db)

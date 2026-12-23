@@ -32,7 +32,8 @@ def blocked(monkeypatch):
     return calls
 
 
-def test_update_without_an_epic_sends_nothing_and_names_the_cause(blocked, caplog):
+def test_update_without_an_epic_sends_nothing_and_names_the_cause(blocked, caplog, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     out = ig_shim.update_working_order("DIAAAA1", "SHOP", "BUY", 110.0, 99.0, 130.0, dict(EXISTING), "s", "u")
     assert out is None and blocked["put"] == []
     assert "removed-row block" in caplog.text

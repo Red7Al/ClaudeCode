@@ -298,6 +298,7 @@ DSN = "postgresql://postgres.abcd:s3cret@aws-0-eu-west-1.pooler.supabase.com:543
 def test_a_database_error_text_never_reaches_the_refusal_the_order_page_or_the_visible_log(monkeypatch, wired, caplog):
     """The reason is shown to a signed-in user ('Create an order') and mailed; the order page also forwards every log
     line (getMessage) that names the ticker. A connect error can carry the host, port or user."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)      # what a run outside Actions logs; Actions hides names (P-308)
     wired(_Db(), [CRP], "China Resources Power Holdings Company Limited",
           close_error=RuntimeError(f"connection to {DSN} refused"))
     monkeypatch.setattr(ig_shim, "_EPIC_VERIFIED_OVERRIDES", {})

@@ -330,6 +330,7 @@
 
 import os
 import account_scope                        # which working_orders rows belong to which trading account
+from log_mask import hide, hide_in      # a public Actions log does not name instruments (P-308)
 from db_pool import get_db as _pool_get_db   # resilient session-pooler connection (timeout+retry)
 from dotenv import load_dotenv; load_dotenv(override=True)
 import logging
@@ -463,7 +464,7 @@ def compute_volume_signal(ticker: str, hist_5m: pd.DataFrame) -> dict:
                 result["volume_signal"] = "LOW_VOLUME"
 
     except Exception as e:
-        log.warning(f"Volume signal failed for {ticker}: {e}")
+        log.warning(f"Volume signal failed for {hide(ticker)}: {hide_in(e, ticker)}")
     return result
 
 
@@ -590,7 +591,7 @@ def scan_intraday(ticker: str) -> dict:
         hist_h = t.history(period="5d",  interval="1h")
 
         if hist.empty:
-            log.warning(f"No intraday data for {ticker}")
+            log.warning(f"No intraday data for {hide(ticker)}")
             return result
 
         closes_5m = hist["Close"]
@@ -599,7 +600,7 @@ def scan_intraday(ticker: str) -> dict:
             # computed on 5m bars gives 10× more reactive signals than intended
             # (14-period = 1.2h instead of 14h). Return without RSI/MACD rather
             # than produce signals from the wrong timeframe silently.
-            log.warning(f"Intraday 1h data unavailable for {ticker} — RSI/MACD skipped")
+            log.warning(f"Intraday 1h data unavailable for {hide(ticker)} — RSI/MACD skipped")
             closes_1h = None
         else:
             closes_1h = hist_h["Close"]
@@ -670,7 +671,7 @@ def scan_intraday(ticker: str) -> dict:
         result["alert"] = " | ".join(alerts) if alerts else ""
 
     except Exception as e:
-        log.error(f"Intraday scan failed for {ticker}: {e}")
+        log.error(f"Intraday scan failed for {hide(ticker)}: {hide_in(e, ticker)}")
 
     return result
 
@@ -721,7 +722,7 @@ def hvf_watch_us_equities(session_tickers: set, notify_slack: bool = True,
                 developing.append(hvf)
             time.sleep(0.3)   # polite to Yahoo Finance
         except Exception as e:
-            log.warning(f"HVF watch failed for {ticker}: {e}")
+            log.warning(f"HVF watch failed for {hide(ticker)}: {hide_in(e, ticker)}")
 
     rank = {"TRIGGERED": 3, "READY": 2, "DEVELOPING": 1}
     tradeable.sort(key=lambda r: (rank.get(r.get("hvf_signal", ""), 0),
@@ -1362,10 +1363,10 @@ def upload_png_to_slack(png_bytes: bytes, filename: str, title: str,
         ).json()
         if not r3.get("ok"):
             raise RuntimeError(f"completeUploadExternal: {r3.get('error')}")
-        log.info(f"PNG attached to Slack ({len(png_bytes)} bytes -> {channel_id}): {filename}")
+        log.info(f"PNG attached to Slack ({len(png_bytes)} bytes -> {channel_id}): {hide(filename)}")
         return True
     except Exception as e:
-        log.error(f"Slack PNG upload failed ({filename}): {e}")
+        log.error(f"Slack PNG upload failed ({hide(filename)}): {hide_in(e, filename)}")
         return False
 
 
@@ -1468,7 +1469,7 @@ def render_x_post_card(r: dict):
         elif _os.path.exists(_pc_file):
             try:
                 hist = pd.read_pickle(_pc_file)
-                log.info(f"X card {ticker}: live price empty — using cached price history")
+                log.info(f"X card {hide(ticker)}: live price empty — using cached price history")
             except Exception:
                 hist = None
         if hist is None or hist.empty:
@@ -1773,7 +1774,7 @@ def render_x_post_card(r: dict):
         buf.seek(0)
         return buf.read()
     except Exception as e:
-        log.warning(f"X post card render failed for {ticker}: {e}")
+        log.warning(f"X post card render failed for {hide(ticker)}: {hide_in(e, ticker)}")
         return None
 
 
@@ -1825,7 +1826,7 @@ def render_3yr_history_card(r: dict):
         plt.close(fig); buf.seek(0)
         return buf.read()
     except Exception as e:
-        log.warning(f"3yr history card render failed for {ticker}: {e}")
+        log.warning(f"3yr history card render failed for {hide(ticker)}: {hide_in(e, ticker)}")
         return None
 
 
@@ -1885,7 +1886,7 @@ def _draft_fp_last(ticker: str) -> str:
         conn.close()
         return rows[0][0] if rows else ""
     except Exception as e:
-        log.debug(f"draft fp read failed for {ticker}: {e}")
+        log.debug(f"draft fp read failed for {hide(ticker)}: {hide_in(e, ticker)}")
         return ""
 
 
@@ -1898,7 +1899,7 @@ def _draft_fp_save(ticker: str, fp: str):
                  "posted_at = excluded.posted_at", t=ticker, f=fp)
         conn.close()
     except Exception as e:
-        log.warning(f"draft fp save failed for {ticker}: {e}")
+        log.warning(f"draft fp save failed for {hide(ticker)}: {hide_in(e, ticker)}")
 
 
 def _generate_x_drafts(tradeable: list, post: bool = True, collect: bool = False,
@@ -2445,9 +2446,9 @@ def _generate_x_drafts(tradeable: list, post: bool = True, collect: bool = False
 
         try:
             requests.post(slack_url, json={"blocks": blocks}, timeout=10)
-            log.info(f"X draft posted to SLACK_TWITTER for {ticker} ({len(tweet)} chars)")
+            log.info(f"X draft posted to SLACK_TWITTER for {hide(ticker)} ({len(tweet)} chars)")
         except Exception as e:
-            log.error(f"X draft Slack post failed (SLACK_TWITTER) for {ticker}: {e}")
+            log.error(f"X draft Slack post failed (SLACK_TWITTER) for {hide(ticker)}: {hide_in(e, ticker)}")
 
         # ── Attach the post card image + 3yr history via the shared Slack upload helper ───────────────────────────────
         # (Both used to be inline copies of the external-upload flow; deduped into
@@ -2465,7 +2466,7 @@ def _generate_x_drafts(tradeable: list, post: bool = True, collect: bool = False
                 _hist_png = render_3yr_history_card(r)
             except Exception as e:
                 _hist_png = None
-                log.error(f"3yr history PNG render failed for {ticker}: {e}")
+                log.error(f"3yr history PNG render failed for {hide(ticker)}: {hide_in(e, ticker)}")
             if _hist_png:
                 upload_png_to_slack(_hist_png,
                                     f"hist3yr_{ticker.replace('.', '_')}.png",
@@ -2479,7 +2480,7 @@ def _generate_x_drafts(tradeable: list, post: bool = True, collect: bool = False
             from quality_report import publish_long_report_for
             publish_long_report_for(r)
         except Exception as e:
-            log.error(f"long quality report failed for {ticker}: {e}")
+            log.error(f"long quality report failed for {hide(ticker)}: {hide_in(e, ticker)}")
 
         # Record the post: morning report picks top-X_PUBLISH_TOP_N/market of these for live X;
         # changed-detection saves the confirmations fingerprint (user 2026-06-17).
@@ -2567,7 +2568,7 @@ def run_us_monitor(notify_slack: bool = True) -> list:
     position_alerts = []
     for row in pos_rows:
         ticker, direction, open_price, stop_loss, deal_id = row
-        log.info(f"Scanning intraday: {ticker}")
+        log.info(f"Scanning intraday: {hide(ticker)}")
 
         scan = scan_intraday(ticker)
         scan["direction"]   = direction
@@ -2634,7 +2635,7 @@ def run_us_monitor(notify_slack: bool = True) -> list:
                                 else:
                                     size = 0.0
                             except Exception as e:
-                                log.warning(f"US Monitor sizing failed for {ticker}: {e}")
+                                log.warning(f"US Monitor sizing failed for {hide(ticker)}: {hide_in(e, ticker)}")
                                 size = 0.0   # skip on error — never floor to 0.5
                             limit_dist = round(stop_dist * DEFAULT_TARGET_RR, 4)
                             if size <= 0:
@@ -2646,8 +2647,8 @@ def run_us_monitor(notify_slack: bool = True) -> list:
                                         "instrument — no position placed (no INSUFFICIENT_FUNDS rejection).",
                                         sig.get("signal_summary", ""))
                                 except Exception as _e:
-                                    log.warning(f"{ticker}: missed-trade alert (margin too small) was NOT sent: "
-                                                f"{type(_e).__name__}: {_e}")
+                                    log.warning(f"{hide(ticker)}: missed-trade alert (margin too small) was NOT sent: "
+                                                f"{type(_e).__name__}: {hide_in(_e, ticker)}")
                                 continue
                             from signals import conf_names
                             _confs = conf_names(sig)
@@ -2672,16 +2673,16 @@ def run_us_monitor(notify_slack: bool = True) -> list:
                                 paper_trade=profile["paper_trade"]
                             )
                             if result:
-                                log.info(f"US Monitor NEW TRADE: {ticker} {sig['direction']}")
+                                log.info(f"US Monitor NEW TRADE: {hide(ticker)} {sig['direction']}")
                                 new_trades_placed += 1
                                 try:
                                     from trade_email import send_trade_email
                                     send_trade_email(ticker, sig["direction"], sig, result,
                                                      size=size, session_name="US_MONITOR")
                                 except Exception as e:
-                                    log.warning(f"Trade email failed for {ticker}: {e}")
+                                    log.warning(f"Trade email failed for {hide(ticker)}: {hide_in(e, ticker)}")
                     except Exception as e:
-                        log.warning(f"Monitor scan failed for {ticker}: {e}")
+                        log.warning(f"Monitor scan failed for {hide(ticker)}: {hide_in(e, ticker)}")
             else:
                 log.info(f"US Monitor: macro gate closed — {macro.get('gate_reason')} — no new entries")
         except Exception as e:

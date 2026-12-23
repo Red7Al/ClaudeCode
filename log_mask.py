@@ -14,7 +14,10 @@
 #     (PENDING, FILLED ...), wherever they appear;
 #   * on a TRADE LINE (one with a deal id, BUY or SELL, an entry/stop/limit/level/size/pnl value, "@ number", a
 #     pound sign, or a balance/available/equity/positions/deposit figure): every number, and the instrument written
-#     beside BUY/SELL or at the start of the message.
+#     beside BUY/SELL or at the start of the message;
+#   * in the yfinance library's OWN lines (logger "yfinance"), the symbol wherever that library writes one: "$X:",
+#     "symbol: X", "['X', 'Y']:", "ticker 'X'", a leading "X:" and a chart or quoteSummary URL (P-308). The reason
+#     Yahoo gave is kept. A symbol written some other way is not recognised.
 # What it cannot do: recognise an instrument named elsewhere in a sentence, or anything written with print().
 # A line that carries those must not put them in the log in the first place.
 #
@@ -43,6 +46,26 @@ AT_START = re.compile(rf"^(\s*){_TICKER}(?=:\s)")
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)*(?![\w])")
 # "2026-12-07 09:31:44,123 [INFO] " -- the log's own stamp is not a trade detail.
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\d[ T][\d:,.]+\s+(?:\[?[A-Z]+\]?\s+)?)?(.*)$", re.S)
+
+
+# The yfinance library names its symbol in these forms (read from run logs and yfinance 1.5.2's source, 2026-12-22).
+_YF_SYMBOL = r"[\w^.=&-]+"
+YAHOO_SHAPES = (
+    (re.compile(rf"\${_YF_SYMBOL}(?=:)"), "<instrument>"),                         # $X: possibly delisted
+    (re.compile(rf"(\bsymbols?(?:: |=)){_YF_SYMBOL}"), r"\1<instrument>"),          # ... for symbol: X
+    (re.compile(r"\[(?:'[^']*'(?:, )?)+\](?=:)"), "['<instrument>']"),             # ['X', 'Y']: (failed download)
+    (re.compile(r"(\bticker ')[^']+(?=')"), r"\1<instrument>"),                     # Failed to get ticker 'X'
+    (re.compile(rf"(/(?:quoteSummary|chart|timeseries|quote)/){_YF_SYMBOL}"), r"\1<instrument>"),
+    # "X: ..." at the start: capitals, digits and ^ . = & - only, so "YFRateLimitError:" and "1d:" stay.
+    (re.compile(r"^(?=[^:\s]*[A-Z^=.])[A-Z0-9^][A-Z0-9^.=&-]*(?=: )", re.M), "<instrument>"),
+)
+
+
+def mask_yahoo(message: str) -> str:
+    """A yfinance library message with its symbols hidden."""
+    for shape, replacement in YAHOO_SHAPES:
+        message = shape.sub(replacement, message)
+    return message
 
 
 def mask_line(line: str) -> str:
@@ -129,7 +152,11 @@ def install() -> None:
     unmasked = logging.Formatter.format
 
     def format(self, record):
-        return mask(unmasked(self, record))
+        out = unmasked(self, record)
+        if record.name == "yfinance" or record.name.startswith("yfinance."):
+            message = record.getMessage()
+            out = out.replace(message, mask_yahoo(message))
+        return mask(out)
 
     format._masks = True
     logging.Formatter.format = format
