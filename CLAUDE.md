@@ -352,6 +352,10 @@ workflow file changes, put today's date in its `name:`.
   **The Slack code stays (it may be used in future) but nothing posts to it now -- owner 2026-11-14:** `notify.slack_enabled`
   is OFF unless `slack_ch_<channel>` is explicitly on, and an unreadable config is OFF (measured that day: `alerts` was
   unset, therefore ON, with a webhook configured). `test_slack_is_off.py` also fails any module that posts without asking it.
+  **Aborted Order Bridge pass email (P-288; owner 2026-12-15):** P-143 "C": its own bucket `bridge_abort_emails`, at most 3 a
+  day (inside the shared daily total of 10, which may use up the places first). P-144 "A": it lists order details only for
+  Scanner Report triggers and counts the READY setups left out. P-145 "B": the error's words, masked and cut to 200
+  characters, go only in the holder's email body, never in the subject, and the bridge never logs them.
 - **The Order Bridge places orders for a user only if they have set up a trading profile (owner 2026-11-30).** Refusing a
   user without one is expected behaviour, not a fault (`hvf_web/order_bridge._already_working`).
 - **Instruments with no matching IG instrument are quarantined, originals kept, and index gaps are then filled (owner 2026-11-30).**

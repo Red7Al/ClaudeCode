@@ -24,12 +24,15 @@
 # 1.0.0   2026-06-30  Alex Hind   Initial build — snapshot pre-orders -> place_hvf_order_from_sig, 2h cadence.
 # ======================================================================================================================
 
+import hashlib
 import json
 import logging
 import os
+import re
+import traceback
 from typing import Optional
 
-from log_mask import hide, hide_in
+from log_mask import DIAGNOSTIC_LABEL, diagnostic, hide, hide_in
 import account_scope          # which working_orders rows belong to which trading account
 
 log = logging.getLogger("order_bridge")
@@ -70,14 +73,14 @@ def _candidates(login: str = None) -> list:
         _snap = scanner_snapshot_store.load_snapshot(_SNAPSHOT)
         records, snap_gen = _snap.get("records", []), _snap.get("generated_utc")
     except Exception as e:
-        log.warning(f"bridge: Scanner snapshot store unavailable ({e}); trying the local file")
+        log.warning(f"bridge: Scanner snapshot store unavailable ({type(e).__name__}); trying the local file")
         try:
             with open(_SNAPSHOT, encoding="utf-8") as fh:
                 _snap = json.load(fh)
             records, snap_gen = _snap.get("records", []), _snap.get("generated_utc")
         except Exception as e2:
             # Red, not green (2026-10-31 test review: an unreadable snapshot exited 0 having placed nothing).
-            raise IdentityUnresolved(f"the Scanner snapshot is unreadable ({e2}) -- no pass without it")
+            raise IdentityUnresolved("the Scanner snapshot is unreadable -- no pass without it", e2)
     if not records:
         raise IdentityUnresolved("the Scanner snapshot contains no records -- refusing to treat that as "
                                  "'nothing to do'")
@@ -86,16 +89,17 @@ def _candidates(login: str = None) -> list:
         _minq = float(cfg_num("bridge_min_quality", 50))
     except Exception:
         _minq = 50
-    report = None
+    report = report_error = None
     try:
         from hvf_web.server import report_order_sigs
         report = report_order_sigs(login, {"generated_utc": snap_gen, "records": records})
     except Exception as e:
-        log.warning(f"bridge: Scanner Report triggers unavailable ({e})")
+        report_error = e
+        log.warning(f"bridge: Scanner Report triggers unavailable ({type(e).__name__})")
     if report is None:
         # Fails closed and LOUD, as the duplicate guard does (2026-10-31 review): a green run that silently
         # ordered no trigger is how 40 of 66 went unordered. main() exits 1, so Cron Watch emails.
-        raise IdentityUnresolved("the Scanner Report's trigger history cannot be read -- no pass without it")
+        raise IdentityUnresolved("the Scanner Report's trigger history cannot be read -- no pass without it", report_error)
     from hvf_web.server import _trading_days_since, _summary_section
     # Two checks, BOTH must pass (2026-10-31 test review): no more than BRIDGE_MAX_TRIGGER_AGE_TRADING_DAYS weekdays
     # since the trigger date, AND -- when the summary built with this snapshot has the instrument's newest bar with
@@ -161,7 +165,96 @@ class IdentityUnresolved(RuntimeError):
 
     Raised rather than returned, because every historical bug in this area came from an empty result being
     read as "nothing to avoid". A caller that must place orders has to handle this explicitly.
+
+    str(exc) is safe for the public Actions log: the fixed message plus the TYPE of the underlying error, never its
+    words (P-145). .diagnostic is those words, masked and cut (log_mask.diagnostic): for the account holder's email
+    body only. .sqlstate is a database error's five-character code, or None.
     """
+
+    def __init__(self, message: str, cause: BaseException = None):
+        self.cause_type = type(cause).__name__ if cause is not None else None
+        self.diagnostic = diagnostic(cause) if cause is not None else None
+        fields = cause.args[0] if cause is not None and cause.args else None      # pg8000: a dict of error fields
+        code = str(fields.get("C")) if isinstance(fields, dict) else ""
+        self.sqlstate = code if re.fullmatch(r"[0-9A-Z]{5}", code) else None
+        super().__init__(f"{message} [{self.cause_type}]" if self.cause_type else message)
+
+
+# (words of the IdentityUnresolved message, cause class for the email, the guard that failed -- for the log)
+_ABORT_CLASSES = (("IG working orders", "IG unreadable", "working orders"),
+                  ("IG open positions", "IG unreadable", "positions"),
+                  ("trigger lookup", "database unreadable", "order history"),
+                  ("working_orders lookup", "database unreadable", "working orders"),
+                  ("contains no records", "snapshot empty", "candidates"),
+                  ("snapshot", "snapshot unreadable", "candidates"),
+                  ("Scanner Report", "report unreadable", "report"),
+                  ("trading profile", "no trading profile", "trading profile"))
+
+
+def _abort_class(message: str) -> tuple:
+    return next(((cls, guard) for needle, cls, guard in _ABORT_CLASSES if needle in message),
+                ("unclassified", "unknown"))
+
+
+def _abort(exc: Exception, cands: list, profile: dict) -> str:
+    """P-288: the pass stopped before ordering. Log the failed guard and email the account holder the order details of
+    each Scanner Report trigger (P-144 "A"; READY setups are only counted). Returns the label for summary["aborted"],
+    which is all the public log gets: no error words, no ticker. The error's masked words go in the email body only
+    (P-145 "B"), and only when the holder's own address resolved. Bucket bridge_abort_emails, cap 3 a day (P-143 "C").
+    A failed email never changes the pass's outcome: it stays aborted, exit 1."""
+    if isinstance(exc, IdentityUnresolved):
+        cls, guard = _abort_class(str(exc))
+        if exc.cause_type == "IGLoginBlocked":
+            cls = "IG logins paused"
+    else:       # not a refusal of a guard's own: it stops the pass the same way, and says where it was raised
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        log.error(f"bridge: unexpected {type(exc).__name__} at {os.path.basename(frame.filename)}:{frame.lineno}")
+        cls, guard = "unexpected error", "duplicate" if cands else "candidates"
+        exc = IdentityUnresolved("the pass stopped on an unexpected error", exc)
+    kind = exc.cause_type or type(exc).__name__
+    label = f"{guard} guard: {cls} ({kind}{f', SQLSTATE {exc.sqlstate}' if exc.sqlstate else ''})"
+    log.error(f"bridge: ABORTED before placing any order - {label}")
+    trig = []
+    try:
+        from ig_shim import _profile_recipients
+        from notify import _email_alert, format_order_details
+        recipients = _profile_recipients(profile)
+        trig = [r["_sig"] | {"ticker": r["ticker"]} for r in cands if (r.get("_sig") or {}).get("trig_date")]
+        subject = f"Order Bridge pass ABORTED -- no order placed ({cls})"
+        body = f"Cause: {label}\n\nNo order was placed this pass. "
+        if trig:
+            tickers = sorted(s["ticker"] for s in trig)
+            subject += f": {len(trig)} report trigger(s) -- " + ", ".join(tickers[:3])
+            subject += f" +{len(tickers) - 3} more" if len(tickers) > 3 else ""
+            # The daily dedupe is on the subject: the hash keeps a changed set from being dropped as a repeat.
+            of_set = "\n".join(sorted(f"{s['ticker']}|{s.get('direction')}" for s in trig))
+            tag = f" [{hashlib.sha1(of_set.encode('utf-8')).hexdigest()[:8]}]"
+            subject = subject[:200 - len(tag)] + tag
+            body += (f"None of the {len(trig)} report trigger(s) below was sent to IG this pass. Before placing one, check IG's "
+                     f"working orders and positions for that instrument: an earlier pass may already have placed it. "
+                     f"Markets Admin was not checked. No IG epic was looked up: find each on IG by name.\n\n")
+            body += "\n\n".join(format_order_details(
+                {"ticker": s["ticker"], "direction": s.get("direction"), "otype": "STOP/LIMIT",
+                 "entry": s.get("hvf_h3_level"), "stop": s.get("hvf_stop_level"), "limit": s.get("hvf_target"),
+                 "target": s.get("hvf_target"), "ig_units": False}) for s in trig) + "\n"
+        elif cands:
+            body += "No Scanner Report trigger was among the candidates; check IG before placing anything.\n"
+        else:
+            body += "No candidate list could be built; open the Scanner Report and check IG before placing anything.\n"
+        if exc.diagnostic:
+            body += (f"\n{DIAGNOSTIC_LABEL}: {exc.diagnostic}\n" if recipients else
+                     "\nThe error's own words are left out: the account holder's email address could not be confirmed, "
+                     "so this email went to the general list.\n")
+        if len(cands) > len(trig):
+            body += (f"\n{len(cands) - len(trig)} READY setup(s) not listed: not Scanner Report triggers; your limits "
+                     f"and Markets Admin were not checked\n")
+        if not _email_alert(subject, body, bucket="bridge_abort_emails", cap=3, reserved=True,
+                            kind="order_not_placed", recipients=recipients):
+            log.error(f"bridge: the ABORTED-pass email was not sent -- {len(trig)} report trigger(s) unordered")
+    except Exception as e:
+        log.error(f"bridge: the ABORTED-pass email failed ({type(e).__name__}) -- {len(trig)} report trigger(s) "
+                  f"unordered; cause was: {label}")
+    return label
 
 
 def _note_source(sources: Optional[dict], found: set, label: str) -> None:
@@ -251,7 +344,7 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
         # the same hazard as an empty identity set above: the bridge places on an instrument the account
         # already has a working order for. Not placing is the safe failure for a duplicate guard; the pass
         # is skipped and the next one picks the setups up.
-        raise IdentityUnresolved(f"working_orders lookup failed ({e}); refusing to place this pass")
+        raise IdentityUnresolved("working_orders lookup failed; refusing to place this pass", e)
     # IG's own working orders (owner 2026-11-14: never send an order again without checking it is not already there).
     # Our table misses an order IG accepted but whose row was never written (IG 5xx after accepting, no deal
     # reference, a failed insert), and the next pass would place it a second time. Fails CLOSED, like the table half:
@@ -269,8 +362,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
         _note_source(sources, at_ig, "IG working order")
         skip |= at_ig
     except Exception as e:
-        raise IdentityUnresolved(f"IG working orders could not be read ({type(e).__name__}: {e}); refusing to place "
-                                 f"this pass -- IG may already hold an order our table does not show")
+        raise IdentityUnresolved("IG working orders could not be read; refusing to place this pass -- IG may already "
+                                 "hold an order our table does not show", e)
     # Open positions, resolved to tickers through the same epic_lookup the account screens use.
     try:
         import ig_shim
@@ -285,8 +378,8 @@ def _already_working(owner: str = None, sources: Optional[dict] = None) -> set:
         skip |= held
     except Exception as e:
         # Owner 2026-11-14: check working orders AND positions before placing; not provably absent, do not place.
-        raise IdentityUnresolved(f"IG open positions could not be read ({type(e).__name__}: {e}); refusing to place "
-                                 f"this pass -- the account may already hold a position")
+        raise IdentityUnresolved("IG open positions could not be read; refusing to place this pass -- the account "
+                                 "may already hold a position", e)
     return skip
 
 
@@ -311,7 +404,7 @@ def _ordered_triggers(sigs: list, owner: str = None) -> set:
         finally:
             db.close()
     except Exception as e:
-        raise IdentityUnresolved(f"working_orders trigger lookup failed ({e}); refusing to place this pass")
+        raise IdentityUnresolved("working_orders trigger lookup failed; refusing to place this pass", e)
     done = set()
     for s in sigs:
         for tk, direction, placed, filled in rows or []:
@@ -363,9 +456,9 @@ def run_bridge() -> dict:
     profile = get_user_profile()
     try:
         cands = _candidates(trading_limits.login_for_profile(profile))
-    except IdentityUnresolved as exc:
-        log.error(f"bridge: ABORTED before placing any order - {exc}")
-        return {"candidates": 0, "attempted": 0, "placed": 0, "let_winners_run": None, "aborted": str(exc)}
+    except Exception as exc:
+        return {"candidates": 0, "attempted": 0, "placed": 0, "let_winners_run": None,
+                "aborted": _abort(exc, [], profile)}
     summary = {"candidates": len(cands), "attempted": 0, "placed": 0, "let_winners_run": None}
     if not cands:
         log.info("bridge: no report triggers and no READY setups within 1.5% - nothing to do.")
@@ -380,11 +473,10 @@ def run_bridge() -> dict:
         return summary
     try:
         skip = _already_working() | _ordered_triggers([r["_sig"] for r in cands if r.get("_sig")])
-    except IdentityUnresolved as exc:
+    except Exception as exc:
         # The duplicate guard could not be built, so we cannot prove this account is not already working
         # these instruments. Placing anyway risks a second live order. Abort the pass and say so loudly.
-        log.error(f"bridge: ABORTED before placing any order - {exc}")
-        summary["aborted"] = str(exc)
+        summary["aborted"] = _abort(exc, cands, profile)
         return summary
 
     from ig_shim import place_hvf_order_from_sig

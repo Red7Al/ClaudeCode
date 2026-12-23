@@ -50,6 +50,13 @@ def _run(monkeypatch, caplog, db, positions=_flat):
     return rc, placed, asked
 
 
+def _spy(monkeypatch):
+    """What stopped the pass: the log carries only its type (P-145); its words are on .diagnostic, for the email body."""
+    seen, real = [], order_bridge._abort
+    monkeypatch.setattr(order_bridge, "_abort", lambda exc, c, p: seen.append(exc) or real(exc, c, p))
+    return seen
+
+
 def test_the_control_a_readable_empty_table_and_flat_account_places_met(monkeypatch, caplog):
     """Without this, every abort below could be the harness failing rather than the guard refusing."""
     rc, placed, asked = _run(monkeypatch, caplog, _RowsDb([]))
@@ -61,23 +68,27 @@ def test_a_malformed_working_orders_row_refuses_the_pass(monkeypatch, caplog):
     rc, placed, asked = _run(monkeypatch, caplog, _RowsDb([()]))
     assert rc == 1 and placed == []
     assert asked == [], "the table half refused, so IG must not be asked"
-    assert "ABORTED before placing any order - working_orders lookup failed (tuple index out of range)" in caplog.text
+    assert "ABORTED before placing any order - working orders guard: database unreadable (IndexError)" in caplog.text
 
 
 def test_a_working_orders_read_that_drops_part_way_refuses_the_pass(monkeypatch, caplog):
     def partial():
         yield ("AAPL",)
         raise ConnectionError("connection reset after 1 row")
+    seen = _spy(monkeypatch)
     rc, placed, _ = _run(monkeypatch, caplog, _RowsDb(partial))
     assert rc == 1 and placed == []
-    assert "working_orders lookup failed (connection reset after 1 row)" in caplog.text
+    assert "working orders guard: database unreadable (ConnectionError)" in caplog.text
+    assert seen[0].diagnostic == "ConnectionError: connection reset after 1 row"
 
 
 def test_a_failed_close_after_a_good_read_refuses_the_pass(monkeypatch, caplog):
     """Conservative on purpose: the finally's error is not swallowed, so the pass aborts and names it."""
+    seen = _spy(monkeypatch)
     rc, placed, _ = _run(monkeypatch, caplog, _RowsDb([], close_fails=True))
     assert rc == 1 and placed == []
-    assert "working_orders lookup failed (server closed the connection unexpectedly)" in caplog.text
+    assert "working orders guard: database unreadable (ConnectionError)" in caplog.text
+    assert seen[0].diagnostic == "ConnectionError: server closed the connection unexpectedly"
 
 
 # ---- FINDINGS: IG answers that are read as "nothing held" ----
@@ -95,10 +106,12 @@ def _not_found(url):
     (_missing_key, "IGReadUnproven: GET /positions answered 200 without a 'positions' list")],
     ids=["404", "no_positions_key"])
 def test_an_open_positions_answer_that_is_not_a_positions_list_refuses_the_pass(monkeypatch, caplog, answer, cause):
+    seen = _spy(monkeypatch)
     rc, placed, asked = _run(monkeypatch, caplog, _RowsDb([]), positions=answer)
     assert asked == ["workingorders", "positions"]
     assert placed == [] and rc == 1, "IG did not say the account is flat; 'not held' is not proven"
-    assert f"IG open positions could not be read ({cause}" in caplog.text
+    assert "positions guard: IG unreadable (IGReadUnproven)" in caplog.text
+    assert seen[0].diagnostic.startswith(cause), seen[0].diagnostic
 
 
 @pytest.mark.parametrize("status,body,cause", [
@@ -117,8 +130,10 @@ def test_a_working_orders_answer_that_is_not_an_order_list_refuses_the_pass(monk
             return s2._response(url, status, body)
         return _flat(url)
     monkeypatch.setattr(ig_shim.requests, "get", get)
+    seen = _spy(monkeypatch)
     with caplog.at_level(logging.ERROR):
         rc = order_bridge.main()
     assert asked == ["workingorders"], "the pass aborts at the working-orders read, before /positions"
     assert placed == [] and rc == 1, "IG did not say it holds no working order; 'not there' is not proven"
-    assert f"IG working orders could not be read ({cause}" in caplog.text
+    assert "working orders guard: IG unreadable (IGReadUnproven)" in caplog.text
+    assert seen[0].diagnostic.startswith(cause), seen[0].diagnostic

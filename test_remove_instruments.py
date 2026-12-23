@@ -98,7 +98,7 @@ def test_ig_read_failing_is_unknown_and_confirm_refuses(world, monkeypatch, caps
     monkeypatch.setattr(ig_shim, "get_open_positions", down)
     r = _rows()[0]
     assert r["verdict"] == "UNKNOWN"
-    assert any("Alex" in u and "ConnectionError: IG 503" in u for u in r["unknowns"]), r["unknowns"]
+    assert any("Alex" in u and "IG open positions could not be read" in u and "[ConnectionError]" in u for u in r["unknowns"]), r["unknowns"]
     before = pathlib.Path(ri.REPORT).read_text(encoding="utf-8")
     assert _run("--confirm", "3IN.L") == 1
     assert "REFUSED: not every ticker is CLEAR" in capsys.readouterr().out
@@ -187,7 +187,7 @@ def test_unreadable_positions_raise_naming_the_cause(monkeypatch):
     def down():
         raise ConnectionError("IG 503")
     monkeypatch.setattr(ig_shim, "get_open_positions", down)
-    with pytest.raises(order_bridge.IdentityUnresolved, match="ConnectionError: IG 503"):
+    with pytest.raises(order_bridge.IdentityUnresolved, match=r"IG open positions could not be read;.*\[ConnectionError\]"):
         order_bridge._already_working("Alex")
 
 

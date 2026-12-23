@@ -15,7 +15,7 @@ REL = ('        released = config_store.set_value(key, json.dumps({"sent": sent}
 CB = ('        if on_send_failure:\n'
       '            on_send_failure()\n')
 DUP = '        return withheld("duplicate", "alert already emailed today, not repeated", log.info)'
-WITHHELD_END = ('            level(f"{why}: {subject} (kind={kind} ref={ref})\\nalert body (not sent):\\n{text}")\n'
+WITHHELD_END = ('            level(f"{why}: {subject} (kind={kind} ref={ref})\\nalert body (not sent):\\n{log_mask.without_diagnostic(text)}")\n'
                 '        return False\n')
 
 

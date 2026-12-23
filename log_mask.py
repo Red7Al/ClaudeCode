@@ -78,6 +78,50 @@ def mask(text: str) -> str:
     return "\n".join(mask_line(line) for line in text.split("\n"))
 
 
+# ---- an error's words for the account holder's email BODY only (P-145, owner 2026-12-15 "B") --------------------------
+# Never a subject, never a log line. Masked on the WHOLE text, then cut, so a secret cannot survive as a fragment.
+DIAGNOSTIC_CAP = 200
+MASK_INPUT_CAP = 1000     # the patterns slow down with the square of the length; this runs before the abort is logged
+DIAGNOSTIC_LABEL = "Diagnostic (masked, at most 200 characters)"
+# After one of these keys the REST OF THE LINE goes: a password may hold quotes, braces or spaces.
+_SECRET_KV = re.compile(r"(?i)((?<![A-Za-z0-9])(?:[\w-]*(?:password|passwd|pwd|secret|api[_-]?key|cookie)[\w-]*|pass|key)"
+                        r"(?![A-Za-z0-9])['\"]?(?:\s*[:=]|\s+is\b)\s*).+")
+_TOKEN_KV = re.compile(r"(?i)(?<![\w-])([\w-]*(?:token|authorization|cst|identifier|username|user|account[_-]?id"
+                       r"|client[_-]?id|session[_-]?id|session|host|dbname)[\w-]*)(['\"]?\s*[:=]\s*['\"]?)[^\s'\",;}]+")
+_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s'\"]*@")       # a password may hold "/"
+_URL_HOST = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:?#]+")
+_AUTH_SCHEME = re.compile(r"(?i)\b(Bearer\s+|Basic\s+(?=[A-Za-z0-9+/_-]{8}))[A-Za-z0-9+/=._~-]+")
+_FOR_USER = re.compile(r"(?i)\b(for user\s+)(\"[^\"]*\"|'[^']*'|\S+)")
+_HOSTNAME = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+(?:supabase\.(?:com|co)|ig\.com|resend\.com|yahoo\.com)\b")
+_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_LONG_TOKEN = re.compile(r"(?<![\w.-])(?:[A-Za-z0-9_-]{32,}|[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+                         r"|re_[A-Za-z0-9_]{12,})(?![\w-])")
+
+
+def diagnostic(exc, cap: int = DIAGNOSTIC_CAP) -> str:
+    """"<ExceptionType>: <its words>" on one line, with credentials, cookies, hosts, user names, tokens, emails, deal ids
+    and epics masked, cut to `cap` characters AFTER masking. "" for None."""
+    if exc is None:
+        return ""
+    text = str(exc)
+    if len(text) > MASK_INPUT_CAP:
+        # Whole words only: a secret cut in two (a URL before its "@") is not recognised and its first half would stay.
+        head = text[:MASK_INPUT_CAP]
+        text = head[:max(head.rfind(space) for space in " \t\r\n") + 1] + "(long text cut)"
+    for rx, repl in ((_URL_USERINFO, r"\1<credentials>@"), (_URL_HOST, r"\1<host>"), (_AUTH_SCHEME, r"\1<token>"),
+                     (_SECRET_KV, r"\1<secret>"), (_TOKEN_KV, r"\1\2<secret>"), (_FOR_USER, r"\1<user>"),
+                     (_HOSTNAME, "<host>"), (_IPV4, "<ip>"), (_LONG_TOKEN, "<token>"), (EPIC, "<epic>"),
+                     (DEAL, "<deal>"), (EMAIL, "<email>")):
+        text = rx.sub(repl, text)
+    text, name = " ".join(text.split()), type(exc).__name__
+    return (f"{name}: {text}" if text else name)[:cap]
+
+
+def without_diagnostic(body: str) -> str:
+    """An email body on its way to a log: the diagnostic line is left out (P-145: never in a log, private ones too)."""
+    return "\n".join(line for line in body.split("\n") if not line.startswith(DIAGNOSTIC_LABEL))
+
+
 def install() -> None:
     """Mask everything any logging handler writes from here on. Safe to call twice."""
     if getattr(logging.Formatter.format, "_masks", False):

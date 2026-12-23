@@ -64,9 +64,10 @@ def test_a_real_ig_503_on_positions_refuses_the_pass_and_leaks_no_account_data(m
     with pytest.raises(order_bridge.IdentityUnresolved) as ei:
         order_bridge._already_working("Alex")
     msg = str(ei.value)
-    assert "IG open positions could not be read (HTTPError: 503 Server Error" in msg, msg
-    assert "refusing to place" in msg
-    assert _ACCOUNT not in msg and _TOKEN not in msg, msg
+    assert "IG open positions could not be read" in msg and msg.endswith("[HTTPError]"), msg
+    assert "refusing to place" in msg and "503 Server Error" in ei.value.diagnostic, ei.value.diagnostic
+    for text in (msg, ei.value.diagnostic):
+        assert _ACCOUNT not in text and _TOKEN not in text, text
 
 
 def test_an_unreadable_epic_lookup_for_held_positions_refuses_the_pass(monkeypatch):
@@ -77,7 +78,7 @@ def test_an_unreadable_epic_lookup_for_held_positions_refuses_the_pass(monkeypat
     monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [{"market": {"epic": "KA.D.HELD.DAILY.IP"}}])
 
     with pytest.raises(order_bridge.IdentityUnresolved,
-                       match=r"IG open positions could not be read \(ConnectionError: pool exhausted\)"):
+                       match=r"IG open positions could not be read;.*\[ConnectionError\]"):
         order_bridge._already_working("Alex")
 
 
@@ -121,7 +122,8 @@ def test_an_unreadable_working_orders_table_refuses_the_pass_places_nothing_and_
 
     assert placed == [], "an order went to the engine although the working_orders table was never read"
     assert summary.get("placed") == 0 and summary.get("attempted") == 0, summary
-    assert "working_orders lookup failed (pool exhausted); refusing to place this pass" in summary.get("aborted", ""), summary
-    assert "ABORTED before placing any order - working_orders lookup failed (pool exhausted)" in caplog.text
+    assert summary.get("aborted") == "working orders guard: database unreadable (ConnectionError)", summary
+    assert "ABORTED before placing any order - working orders guard: database unreadable (ConnectionError)" in caplog.text
+    assert "pool exhausted" not in caplog.text, "an error's words reached the public log"
     assert ig_calls == [], f"the refused pass still talked to IG: {ig_calls}"
     assert order_bridge.main() == 1

@@ -143,6 +143,25 @@ the pause: ...`, with the sender's own failure above it; that email is not tried
 A pause with any other refusal in it sends its lift email without the daily limit. How long IG's limit lasts is unproven
 (P-86).
 
+#### An aborted Order Bridge pass (P-288; owner 2026-11-14 and 2026-12-15)
+
+When a pass stops before ordering (IG logins paused, IG or the database unreadable, the snapshot or report unreadable, no
+trading profile, or any other error before the order loop), nothing is placed, the run exits 1 and the account holder is
+emailed (`order_bridge._abort`):
+
+- The public log has one line, `bridge: ABORTED before placing any order - <guard> guard: <cause class> (<error type>[,
+  SQLSTATE <code>])`; guard is candidates, report, order history, working orders, positions, trading profile or duplicate.
+  No error words and no ticker.
+- The email lists the order details of each Scanner Report trigger (P-144 "A"); READY setups are only counted. Check IG's
+  working orders and positions before placing any of them.
+- The error's own words, masked (`log_mask.diagnostic`) and cut to 200 characters, are in the body only (P-145 "B"), and
+  left out when the holder's address cannot be confirmed (the email then goes to the general list).
+- One email a day per subject: the cause class plus a hash of the trigger and direction set, so a changed set is emailed
+  again. Own bucket `bridge_abort_emails`, at most 3 a day (P-143 "C"), reserved, inside the daily total of 10 (section 8).
+- Not sent: the log has an error with the count of triggers unordered. A withheld email is in `email_log` with its body; a
+  send that FAILS records no body, so that order list is only rebuilt by a later pass.
+- Not covered: a run that fails before Python starts (for example the workflow's own steps) still only posts to Slack.
+
 #### IG's block page (P-127, owner 2026-12-14; `app_config` key `ig_login_pause:<account>:deny`)
 
 Applies only to HTTP 403 with no errorCode and an HTML page titled exactly `Custom Deny Page for IG Sites`. Any other
@@ -515,7 +534,8 @@ process and restores it if `UNIVERSE` lost anything but the list. It refuses unl
 ticker still in another market is BLOCKED ("also in ..."). No database write, no IG order, no `get_epic` or search;
 stored rows are kept. It does log in to IG (POST /session per trading login; a refused login writes the shared
 `ig_login_pause` record) and a live run needs `HVF_LIVE=1`. IG is read through
-`order_bridge._already_working(login)`, so an unreadable position list is UNKNOWN, not "none".
+`order_bridge._already_working(login)`, so an unreadable position list is UNKNOWN, not "none". That UNKNOWN names
+the failed read and the underlying error's type, not its words.
 Fix every pinned-count line it prints in the same change, then rule 6 confirmation of the exact list comes first.
 
 ## Per-user markets migration (`migrate_markets_on.py`, P-21 step 1; manual, never scheduled)
@@ -597,7 +617,7 @@ The website's Gmail fallback for password emails is not recorded.
 
 `app_config` key `alert_emails:<day>` holds one count for every alert bucket: at most 10 a UTC day in all, and 10 per
 bucket. Ordinary alerts stop when 6 have gone; reserved ones may use all 10: Cron Watch FAILING and STOPPED RUNNING, IG
-reconciliation stopped or not checkable, report triggers unaccounted for, trading state audit findings, a stale or
+reconciliation stopped or not checkable, report triggers unaccounted for, an aborted Order Bridge pass, trading state audit findings, a stale or
 unreadable published snapshot, and an IG login code or configuration fault. The same subject goes once a day. The count
 is read then written, not locked, so the limit is approximate. Never counted or capped: order-not-placed, trade and
 working-order emails, the live-order data-quality email, IG pause emails sent directly and the allowance pause start,

@@ -88,7 +88,7 @@ def test_a_real_503_on_positions_after_a_good_working_orders_read_places_nothing
         assert order_bridge.main() == 1
     assert placed == [], "an order went to the engine although the open positions were never read"
     assert asked == ["workingorders", "positions"]
-    assert "ABORTED before placing any order - IG open positions could not be read (HTTPError: 503" in caplog.text
+    assert "ABORTED before placing any order - positions guard: IG unreadable (HTTPError)" in caplog.text
 
 
 def test_a_timeout_on_positions_places_nothing_and_names_the_timeout(monkeypatch, caplog):
@@ -99,7 +99,7 @@ def test_a_timeout_on_positions_places_nothing_and_names_the_timeout(monkeypatch
     with caplog.at_level(logging.ERROR):
         assert order_bridge.main() == 1
     assert placed == []
-    assert "IG open positions could not be read (ReadTimeout: " in caplog.text
+    assert "positions guard: IG unreadable (ReadTimeout)" in caplog.text
 
 
 def test_a_position_ig_already_holds_is_not_ordered_again_and_the_pass_is_not_an_abort(monkeypatch):
@@ -124,7 +124,7 @@ def test_igs_block_page_on_the_bridge_login_places_nothing_exits_1_and_pauses_no
     with caplog.at_level(logging.ERROR):
         assert order_bridge.main() == 1
     assert placed == [] and asked == [], "nothing may be asked of IG, or placed, on a login IG refused"
-    assert "ABORTED before placing any order - IG working orders could not be read (HTTPError: 403" in caplog.text
+    assert "ABORTED before placing any order - working orders guard: IG unreadable (HTTPError)" in caplog.text
     assert "ig_login_pause:ACC" not in ig["store"], "one block page must not pause every job"
     assert [e["subject"] for e in ig["emails"]] == [SINGLE]
 
@@ -135,7 +135,7 @@ def test_igs_block_page_on_the_bridge_login_places_nothing_exits_1_and_pauses_no
     with caplog.at_level(logging.ERROR):
         assert order_bridge.main() == 1
     assert placed == [] and len(ig["posts"]) == 1, "the refused runner must send no other login"
-    assert "IG working orders could not be read (IGRunnerDenied: IG's block page refused this runner's login" in caplog.text
+    assert "working orders guard: IG unreadable (IGRunnerDenied)" in caplog.text
 
 
 def test_paused_ig_logins_place_nothing_exit_1_and_send_no_login(ig, monkeypatch, caplog):
@@ -151,7 +151,7 @@ def test_paused_ig_logins_place_nothing_exit_1_and_send_no_login(ig, monkeypatch
     with caplog.at_level(logging.ERROR):
         assert order_bridge.main() == 1
     assert placed == [] and asked == [] and len(ig["posts"]) == 1
-    assert "IG working orders could not be read (IGLoginBlocked: " in caplog.text
+    assert "working orders guard: IG logins paused (IGLoginBlocked)" in caplog.text
 
 
 def test_no_trading_profile_refuses_even_when_every_source_reads_clean(monkeypatch):

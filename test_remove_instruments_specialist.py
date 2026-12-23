@@ -92,7 +92,7 @@ def test_ig_working_orders_unreadable_is_unknown(world, monkeypatch):
         raise TimeoutError("IG read timed out")
     monkeypatch.setattr(ig_shim, "get_working_orders", down)
     r = _rows()[0]
-    assert r["verdict"] == "UNKNOWN" and any("TimeoutError: IG read timed out" in u for u in r["unknowns"]), r
+    assert r["verdict"] == "UNKNOWN" and any("IG working orders could not be read" in u and "[TimeoutError]" in u for u in r["unknowns"]), r
 
 
 # ------------------------------------------------------------------------------------------ BLOCKED, each source named

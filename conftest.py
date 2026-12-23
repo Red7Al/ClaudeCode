@@ -366,6 +366,16 @@ def _bridge_unaccounted_alert_offline(request, monkeypatch):
     except Exception:
         return
     monkeypatch.setattr(order_bridge, "_alert_unaccounted", lambda unordered, sigs: [])
+    # The ABORTED-pass email (P-288) reads the holder's address and sends: offline too. The real _abort still runs, so
+    # its log line and label are the real ones.
+    real_abort = order_bridge._abort
+
+    def offline_abort(exc, cands, profile):
+        with monkeypatch.context() as m:
+            m.setattr("ig_shim._profile_recipients", lambda profile: None)
+            m.setattr("notify._email_alert", lambda *a, **k: True)
+            return real_abort(exc, cands, profile)
+    monkeypatch.setattr(order_bridge, "_abort", offline_abort)
 
 
 @pytest.fixture(autouse=True)

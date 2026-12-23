@@ -1364,7 +1364,7 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
         if log_mask.in_actions():       # public: the subject and body can name a trade anywhere; they are in email_log
             level(f"{why} (kind={kind} ref={ref})")
         else:
-            level(f"{why}: {subject} (kind={kind} ref={ref})\nalert body (not sent):\n{text}")
+            level(f"{why}: {subject} (kind={kind} ref={ref})\nalert body (not sent):\n{log_mask.without_diagnostic(text)}")
         return False
 
     if not (os.environ.get("RESEND_API_KEY")

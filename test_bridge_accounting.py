@@ -1,6 +1,12 @@
 """P-04 check 1: a report trigger in the ordering window ends a bridge pass ordered, skipped with a recorded
 reason, or too old. Anything else is emailed."""
+import pathlib
+import re
+
 import pytest
+from pg8000.exceptions import DatabaseError
+
+import log_mask
 from hvf_web import order_bridge
 
 SIG = lambda t: {"ticker": t, "direction": "BUY", "trig_date": "2026-11-06", "hvf_h3_level": 10.0}
@@ -231,3 +237,232 @@ def test_only_the_post_limit_caller_mails_and_never_the_manual_button():
     assert counts == {"ig_shim.py": 7}, counts
     # WEB_MANUAL ("Create an order") is shown the reason on the page: it is not also mailed.
     assert 'email=(session_name != "WEB_MANUAL")' in pathlib.Path("ig_shim.py").read_text(encoding="utf8")
+
+
+# --- P-288: an ABORTED pass is emailed to the account holder (P-143 "C", P-144 "A", P-145 "B") --------------------------
+HOLDER = ["holder@example.invalid"]
+# What a driver can say: a host, a user and a password. None of it may reach a log, a subject or the summary.
+_CRED = ('connection to server at "aws-0-eu-west-2.pooler.supabase.com" (3.8.1.2) failed: password authentication failed '
+         'for user "postgres.abcdefgh" ' + "padding " * 60 + "password=hunter2")
+
+
+def _wire_abort(monkeypatch, recipients=HOLDER, sends=True):
+    """The real run_bridge over the real MET report trigger (test_bridge_report_triggers), the REAL duplicate guard over
+    a database and an IG that the test breaks. Returns (mails, placed)."""
+    import account_scope, ig_shim
+    import test_bridge_report_triggers as trg
+    real_working, real_ordered = order_bridge._already_working, order_bridge._ordered_triggers
+    placed = trg._wire(monkeypatch, [trg.MET_SCAN], {"MET": [trg.MET_SETUP]})
+    monkeypatch.setattr(order_bridge, "_already_working", real_working)
+    monkeypatch.setattr(order_bridge, "_ordered_triggers", real_ordered)
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda owner=None: ["p1"])
+    monkeypatch.setattr(account_scope, "row_identities", lambda owner=None: ["Alex", "p1"])
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _Db([]))
+    monkeypatch.setattr(ig_shim, "get_working_orders", lambda: [])
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [])
+    monkeypatch.setattr(ig_shim, "_profile_recipients", lambda profile: recipients)
+    mails = []
+    monkeypatch.setattr("notify._email_alert", lambda subject, text, **k: mails.append((subject, text, k)) or sends)
+    return mails, placed
+
+
+def _fail(monkeypatch, target, exc):
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(target, boom)
+
+
+class _GuardDb:
+    """The database fails only on the statement holding `needle`."""
+    def __init__(self, needle, exc): self.needle, self.exc = needle, exc
+    def run(self, sql, **kw):
+        if self.needle in " ".join(sql.split()):
+            raise self.exc
+        return []
+    def close(self): pass
+
+
+def _fail_sql(monkeypatch, needle, exc):
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _GuardDb(needle, exc))
+
+
+def test_an_ig_login_pause_mails_the_holder_the_met_order_and_places_nothing(monkeypatch, caplog):
+    import ig_shim
+    mails, placed = _wire_abort(monkeypatch)
+    block = {"since": "2026-12-22 05:00 UTC", "reason": "HTTP 403", "last_try": 0, "count": 1, "status": 403}
+    _fail(monkeypatch, "ig_shim.get_working_orders", ig_shim.IGLoginBlocked(block))
+    with caplog.at_level("DEBUG"):
+        assert order_bridge.main() == 1
+    assert placed == []
+    (subject, text, kw), = mails
+    assert kw == {"bucket": "bridge_abort_emails", "cap": 3, "reserved": True, "kind": "order_not_placed",
+                  "recipients": HOLDER}
+    assert re.fullmatch(r"Order Bridge pass ABORTED -- no order placed \(IG logins paused\): 1 report trigger\(s\) -- "
+                        r"MET \[[0-9a-f]{8}\]", subject), subject
+    assert text.startswith("Cause: working orders guard: IG logins paused (IGLoginBlocked)\n")
+    assert "check IG's working orders and positions" in text
+    for line in ("Instrument: MET", "Direction: BUY", "Entry (order level): 98.449997", "Stop level: 97.464684",
+                 "Take-profit (limit): 105.614998"):
+        assert line in text, line
+    diag, = [l for l in text.splitlines() if l.startswith(log_mask.DIAGNOSTIC_LABEL)]
+    assert "IG logins paused since 2026-12-22 05:00 UTC" in diag and "next test login after" in diag
+    abort_line, = [r.getMessage() for r in caplog.records if "ABORTED before placing" in r.getMessage()]
+    assert abort_line == ("bridge: ABORTED before placing any order - working orders guard: IG logins paused "
+                          "(IGLoginBlocked)")
+    assert "paused since" not in caplog.text
+
+
+_DB_ERROR = DatabaseError({"S": "FATAL", "C": "28P01", "M": _CRED})
+
+
+@pytest.mark.parametrize("breaks,label,cls", [
+    (lambda mp: _fail_sql(mp, "select distinct ticker from working_orders", _DB_ERROR),
+     "working orders guard: database unreadable (DatabaseError, SQLSTATE 28P01)", "database unreadable"),
+    (lambda mp: _fail_sql(mp, "select ticker, direction, placed_at", _DB_ERROR),
+     "order history guard: database unreadable (DatabaseError, SQLSTATE 28P01)", "database unreadable"),
+    (lambda mp: _fail(mp, "ig_shim.get_working_orders", ConnectionError(_CRED)),
+     "working orders guard: IG unreadable (ConnectionError)", "IG unreadable"),
+    (lambda mp: _fail(mp, "ig_shim.get_open_positions", ConnectionError(_CRED)),
+     "positions guard: IG unreadable (ConnectionError)", "IG unreadable"),
+    (lambda mp: _fail(mp, "account_scope.row_identities", RuntimeError(_CRED)),
+     "duplicate guard: unexpected error (RuntimeError)", "unexpected error"),
+    (lambda mp: _fail(mp, "trading_limits.login_for_profile", RuntimeError(_CRED)),
+     "candidates guard: unexpected error (RuntimeError)", "unexpected error"),
+    (lambda mp: _fail(mp, "hvf_web.server.report_order_sigs", DatabaseError({"C": "57014", "M": _CRED})),
+     "report guard: report unreadable (DatabaseError, SQLSTATE 57014)", "report unreadable"),
+], ids=["table", "history", "ig_orders", "ig_positions", "unexpected_guard", "unexpected_candidates", "report"])
+def test_each_failed_guard_is_named_and_its_words_reach_only_the_email_body(monkeypatch, caplog, breaks, label, cls):
+    mails, placed = _wire_abort(monkeypatch)
+    breaks(monkeypatch)
+    with caplog.at_level("DEBUG"):
+        summary = order_bridge.run_bridge()
+    assert placed == [] and summary["aborted"] == label
+    (subject, text, kw), = mails
+    assert f"({cls})" in subject
+    diag, = [l for l in text.splitlines() if l.startswith(log_mask.DIAGNOSTIC_LABEL)]
+    assert "password authentication failed" in diag and len(diag.split("): ", 1)[1]) <= 200
+    for secret in ("hunter2", "supabase", "postgres.abcdefgh", "3.8.1.2"):
+        assert secret not in text, secret
+    public = caplog.text + str(summary)
+    for word in ("password authentication", "hunter2", "supabase"):
+        assert word not in public and word not in subject, word
+    abort_line, = [r.getMessage() for r in caplog.records if "ABORTED before placing" in r.getMessage()]
+    assert abort_line.endswith(label) and "MET" not in abort_line
+
+
+@pytest.mark.parametrize("records,cls", [(None, "snapshot unreadable"), ([], "snapshot empty")])
+def test_a_snapshot_abort_is_mailed_with_no_candidate_list(monkeypatch, caplog, records, cls):
+    import scanner_snapshot_store
+    mails, _ = _wire_abort(monkeypatch)
+    if records is None:
+        _fail(monkeypatch, "scanner_snapshot_store.load_snapshot", OSError(_CRED))
+        monkeypatch.setattr(order_bridge, "_SNAPSHOT", "no_such_dir/snapshot.json")
+    else:
+        monkeypatch.setattr(scanner_snapshot_store, "load_snapshot", lambda p: {"records": records})
+    with caplog.at_level("DEBUG"):
+        summary = order_bridge.run_bridge()
+    (subject, text, kw), = mails
+    assert subject == f"Order Bridge pass ABORTED -- no order placed ({cls})"
+    assert summary["aborted"].startswith(f"candidates guard: {cls} (")
+    assert "No candidate list could be built" in text and "ORDER DETAILS" not in text
+    assert "password authentication" not in caplog.text and "hunter2" not in caplog.text
+
+
+def test_no_trading_profile_is_its_own_class(monkeypatch):
+    import account_scope
+    mails, _ = _wire_abort(monkeypatch)
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda owner=None: [])
+    assert order_bridge.run_bridge()["aborted"] == \
+        "trading profile guard: no trading profile (IdentityUnresolved)"
+    assert "Diagnostic" not in mails[0][1]
+
+
+def test_every_raise_site_in_the_source_has_a_class():
+    src = pathlib.Path("hvf_web/order_bridge.py").read_text(encoding="utf8")
+    sites = re.findall(r'raise IdentityUnresolved\(\s*f?"([^"]{12,}?)["{]', src)
+    assert len(sites) >= 8, sites
+    for message in sites:
+        assert order_bridge._abort_class(message)[0] != "unclassified", message
+
+
+def _ready_and_triggers(monkeypatch, triggers):
+    """_candidates returns the given (ticker, direction) triggers and two READY setups; the guard then fails."""
+    cands = [dict(ticker=t, _sig=dict(SIG(t), direction=d), current_price=10) for t, d in triggers]
+    cands += [dict(ticker=t, direction="BULL", status="READY", entry=10, stop=9, target=12) for t in ("RDY1", "RDY2")]
+    monkeypatch.setattr(order_bridge, "_candidates", lambda login=None: cands)
+
+
+def _subject_for(monkeypatch, triggers):
+    mails, _ = _wire_abort(monkeypatch)
+    _ready_and_triggers(monkeypatch, triggers)
+    _fail(monkeypatch, "ig_shim.get_working_orders", ConnectionError("x"))
+    order_bridge.run_bridge()
+    (subject, text, _), = mails
+    return subject, text
+
+
+def test_only_report_triggers_are_listed_and_ready_setups_are_counted(monkeypatch):
+    subject, text = _subject_for(monkeypatch, [("AAA", "BUY")])
+    assert "Instrument: AAA" in text and "RDY" not in text + subject
+    assert ("2 READY setup(s) not listed: not Scanner Report triggers; your limits and Markets Admin were not "
+            "checked") in text
+
+
+def test_a_changed_trigger_set_has_a_new_subject_so_it_is_not_dropped_as_a_duplicate(monkeypatch):
+    base = [("AAA", "BUY"), ("BBB", "BUY"), ("CCC", "BUY"), ("DDD", "BUY")]
+    first = _subject_for(monkeypatch, base)[0]
+    assert _subject_for(monkeypatch, list(reversed(base)))[0] == first, "the same set must be the same subject"
+    assert _subject_for(monkeypatch, base[:3] + [("EEE", "BUY")])[0] != first
+    assert _subject_for(monkeypatch, base[:3] + [("DDD", "SELL")])[0] != first
+    assert "4 report trigger(s) -- AAA, BBB, CCC +1 more [" in first
+
+
+def test_the_subject_is_cut_at_200_and_keeps_the_set_hash(monkeypatch):
+    long_ = [(c * 100, "BUY") for c in "ABC"]
+    a, b = _subject_for(monkeypatch, long_)[0], _subject_for(monkeypatch, long_ + [("D", "BUY")])[0]
+    assert len(a) == 200 and len(b) == 200 and a != b and re.search(r" \[[0-9a-f]{8}\]$", a)
+
+
+def test_with_no_holder_address_the_error_words_are_left_out_and_it_says_so(monkeypatch):
+    mails, _ = _wire_abort(monkeypatch, recipients=None)
+    _fail(monkeypatch, "ig_shim.get_working_orders", ConnectionError(_CRED))
+    order_bridge.run_bridge()
+    (subject, text, kw), = mails
+    assert kw["recipients"] is None and "password authentication" not in text
+    assert "The error's own words are left out" in text and "Instrument: MET" in text
+
+
+def test_a_withheld_abort_email_is_an_error_naming_the_count_and_no_ticker(monkeypatch, caplog):
+    mails, _ = _wire_abort(monkeypatch, sends=False)
+    _fail(monkeypatch, "ig_shim.get_working_orders", ConnectionError("x"))
+    with caplog.at_level("INFO"):
+        assert order_bridge.main() == 1
+    line, = [r for r in caplog.records if "was not sent" in r.getMessage()]
+    assert line.levelname == "ERROR" and "1 report trigger(s) unordered" in line.getMessage()
+    assert "MET" not in line.getMessage()
+
+
+def test_a_failed_abort_email_is_logged_by_type_and_the_pass_still_exits_1(monkeypatch, caplog):
+    _wire_abort(monkeypatch)
+    _fail(monkeypatch, "ig_shim.get_working_orders", ConnectionError("x"))
+    _fail(monkeypatch, "notify._email_alert", RuntimeError("smtp password=hunter2"))
+    assert order_bridge.main() == 1
+    assert ("the ABORTED-pass email failed (RuntimeError) -- 1 report trigger(s) unordered; cause was: "
+            "working orders guard: IG unreadable (ConnectionError)") in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+@pytest.mark.parametrize("in_actions", [False, True])
+def test_a_withheld_alert_never_prints_the_diagnostic_but_keeps_it_in_email_log(monkeypatch, caplog, in_actions):
+    """P-145 "never in a log" (security 1b): the real _email_alert with no sender, so the alert is withheld."""
+    import notify, trade_email
+    kept = []
+    monkeypatch.setattr(trade_email, "record_email", lambda *a, **k: kept.append(k["body"]) or "ref1")
+    monkeypatch.setattr(log_mask, "in_actions", lambda: in_actions)
+    for name in ("RESEND_API_KEY", "YAHOO_USER", "YAHOO_APP_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    body = f"Cause: x\n\n{log_mask.DIAGNOSTIC_LABEL}: RuntimeError: secretwords\nInstrument: AAA\n"
+    with caplog.at_level("DEBUG"):
+        assert notify._email_alert("S", body) is False
+    assert "secretwords" not in caplog.text and kept == [body]
+    assert ("Instrument: AAA" in caplog.text) is (not in_actions)

@@ -71,7 +71,8 @@ def test_unreadable_ig_open_positions_refuse_the_pass_naming_the_cause(monkeypat
 
     with pytest.raises(order_bridge.IdentityUnresolved) as ei:
         order_bridge._already_working()
-    assert "IG open positions could not be read (RuntimeError: IG unavailable)" in str(ei.value)
+    assert "IG open positions could not be read" in str(ei.value) and str(ei.value).endswith("[RuntimeError]")
+    assert ei.value.diagnostic == "RuntimeError: IG unavailable"
     assert "refusing to place" in str(ei.value)
 
 
@@ -120,7 +121,8 @@ def test_unreadable_ig_working_orders_refuse_the_pass_naming_the_cause(monkeypat
 
     with pytest.raises(order_bridge.IdentityUnresolved) as ei:
         order_bridge._already_working()
-    assert "ConnectionError: IG 403" in str(ei.value) and "refusing to place" in str(ei.value)
+    assert str(ei.value).endswith("[ConnectionError]") and "refusing to place" in str(ei.value)
+    assert ei.value.diagnostic == "ConnectionError: IG 403"
 
 
 # ---- 2026-11-29: an epic held by several tickers skips ALL of them (rows as read from epic_lookup, ctid order) ----

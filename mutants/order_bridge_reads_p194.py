@@ -24,10 +24,10 @@ MUTANTS = [
       _CLOSE.replace("            db.close()", "            try:\n                db.close()\n"
                                                 "            except Exception:\n                pass")),
     m("trigger_guard_fail_open", "hvf_web/order_bridge.py",
-      '        raise IdentityUnresolved(f"working_orders trigger lookup failed ({e}); refusing to place this pass")',
+      '        raise IdentityUnresolved("working_orders trigger lookup failed; refusing to place this pass", e)',
       "        return set()"),
     m("table_error_not_named", "hvf_web/order_bridge.py",
-      '        raise IdentityUnresolved(f"working_orders lookup failed ({e}); refusing to place this pass")',
+      '        raise IdentityUnresolved("working_orders lookup failed; refusing to place this pass", e)',
       '        raise IdentityUnresolved("working_orders lookup failed; refusing to place this pass")'),
     m("table_read_after_ig", "hvf_web/order_bridge.py",
       "    try:\n        from db_pool import get_db\n        db = get_db()\n        try:\n            # SCOPED",

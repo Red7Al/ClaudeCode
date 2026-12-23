@@ -11,17 +11,17 @@ def m(id_, file, find, replace):
     return {"id": id_, "file": file, "find": find, "replace": replace, "tests": T}
 
 
-_POS = ('        raise IdentityUnresolved(f"IG open positions could not be read ({type(e).__name__}: {e}); refusing to place "\n'
-        '                                 f"this pass -- the account may already hold a position")')
-_WO = ('        raise IdentityUnresolved(f"IG working orders could not be read ({type(e).__name__}: {e}); refusing to place "\n'
-       '                                 f"this pass -- IG may already hold an order our table does not show")')
+_POS = ('        raise IdentityUnresolved("IG open positions could not be read; refusing to place this pass -- the account "\n'
+        '                                 "may already hold a position", e)')
+_WO = ('        raise IdentityUnresolved("IG working orders could not be read; refusing to place this pass -- IG may already "\n'
+       '                                 "hold an order our table does not show", e)')
 
 MUTANTS = [
     # ---- the open-position half (P-162) ----
     m("positions_fail_open", "hvf_web/order_bridge.py", _POS,
       '        log.warning(f"bridge: open-position lookup failed, duplicate guard is weaker this pass: {e}")'),
     m("positions_cause_dropped", "hvf_web/order_bridge.py", _POS,
-      '        raise IdentityUnresolved("IG open positions could not be read; refusing to place this pass")'),
+      _POS.replace('position", e)', 'position")')),
     m("positions_wrong_exception", "hvf_web/order_bridge.py", _POS,
       _POS.replace("raise IdentityUnresolved(", "raise RuntimeError(")),
     m("positions_not_skipped", "hvf_web/order_bridge.py",
@@ -44,23 +44,22 @@ MUTANTS = [
       '        _note_source(sources, at_ig, "IG working order")'),
     # ---- the table half ----
     m("table_fail_open", "hvf_web/order_bridge.py",
-      '        raise IdentityUnresolved(f"working_orders lookup failed ({e}); refusing to place this pass")',
+      '        raise IdentityUnresolved("working_orders lookup failed; refusing to place this pass", e)',
       "        pass"),
     m("no_profile_places", "hvf_web/order_bridge.py",
       "    if not account_scope.row_profile_ids(owner):\n        raise IdentityUnresolved(",
       "    if False:\n        raise IdentityUnresolved("),
     # ---- what the pass does with the refusal ----
     m("abort_places_anyway", "hvf_web/order_bridge.py",
-      '        summary["aborted"] = str(exc)\n        return summary',
+      '        summary["aborted"] = _abort(exc, cands, profile)\n        return summary',
       "        skip = set()"),
     m("abort_not_recorded", "hvf_web/order_bridge.py",
-      '        summary["aborted"] = str(exc)\n        return summary',
-      "        return summary"),
+      '        summary["aborted"] = _abort(exc, cands, profile)\n        return summary',
+      "        _abort(exc, cands, profile)\n        return summary"),
     m("abort_exits_0", "hvf_web/order_bridge.py",
       '    return 1 if summary.get("aborted") else 0', "    return 0"),
     m("abort_cause_not_logged", "hvf_web/order_bridge.py",
-      '        log.error(f"bridge: ABORTED before placing any order - {exc}")\n        summary["aborted"] = str(exc)',
-      '        summary["aborted"] = str(exc)'),
+      '    log.error(f"bridge: ABORTED before placing any order - {label}")\n', ""),
     m("held_ticker_ordered", "hvf_web/order_bridge.py",
       "        if tk in skip:\n            continue", "        if False:\n            continue"),
     # ---- the other caller: remove_instruments ----

@@ -103,5 +103,5 @@ def test_unreadable_open_positions_place_nothing_and_exit_1_naming_the_cause(mon
 
     assert order_bridge.main() == 1
     assert placed == [], "an order went to the engine although the open positions were never read"
-    assert "ABORTED before placing any order - IG open positions could not be read (ConnectionError: IG 503)" \
+    assert "ABORTED before placing any order - positions guard: IG unreadable (ConnectionError)" \
         in caplog.text
