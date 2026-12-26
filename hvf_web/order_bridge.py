@@ -29,7 +29,9 @@ import json
 import logging
 import os
 import re
+import sys
 import traceback
+from datetime import datetime, timezone
 from typing import Optional
 
 from log_mask import DIAGNOSTIC_LABEL, diagnostic, hide, hide_in
@@ -180,6 +182,11 @@ class IdentityUnresolved(RuntimeError):
         super().__init__(f"{message} [{self.cause_type}]" if self.cause_type else message)
 
 
+class SnapshotNotFetched(IdentityUnresolved):
+    """P-348: the workflow could not fetch the snapshot, so there is no candidate list. str() is the fetch script's
+    fixed cause text (safe for the public log)."""
+
+
 # (words of the IdentityUnresolved message, cause class for the email, the guard that failed -- for the log)
 _ABORT_CLASSES = (("IG working orders", "IG unreadable", "working orders"),
                   ("IG open positions", "IG unreadable", "positions"),
@@ -201,8 +208,13 @@ def _abort(exc: Exception, cands: list, profile: dict) -> str:
     each Scanner Report trigger (P-144 "A"; READY setups are only counted). Returns the label for summary["aborted"],
     which is all the public log gets: no error words, no ticker. The error's masked words go in the email body only
     (P-145 "B"), and only when the holder's own address resolved. Bucket bridge_abort_emails, cap 3 a day (P-143 "C").
-    A failed email never changes the pass's outcome: it stays aborted, exit 1."""
-    if isinstance(exc, IdentityUnresolved):
+    A failed email never changes the pass's outcome: it stays aborted, exit 1.
+    A SnapshotNotFetched (P-348) has no candidates to know of; its subject carries the pass time, so the daily
+    dedupe does not drop a second lost pass (the bucket cap still applies)."""
+    unfetched = isinstance(exc, SnapshotNotFetched)
+    if unfetched:
+        cls, guard = "snapshot not fetched", "candidates"
+    elif isinstance(exc, IdentityUnresolved):
         cls, guard = _abort_class(str(exc))
         if exc.cause_type == "IGLoginBlocked":
             cls = "IG logins paused"
@@ -212,7 +224,8 @@ def _abort(exc: Exception, cands: list, profile: dict) -> str:
         cls, guard = "unexpected error", "duplicate" if cands else "candidates"
         exc = IdentityUnresolved("the pass stopped on an unexpected error", exc)
     kind = exc.cause_type or type(exc).__name__
-    label = f"{guard} guard: {cls} ({kind}{f', SQLSTATE {exc.sqlstate}' if exc.sqlstate else ''})"
+    detail = str(exc) if unfetched else kind
+    label = f"{guard} guard: {cls} ({detail}{f', SQLSTATE {exc.sqlstate}' if exc.sqlstate else ''})"
     log.error(f"bridge: ABORTED before placing any order - {label}")
     trig = []
     try:
@@ -222,7 +235,11 @@ def _abort(exc: Exception, cands: list, profile: dict) -> str:
         trig = [r["_sig"] | {"ticker": r["ticker"]} for r in cands if (r.get("_sig") or {}).get("trig_date")]
         subject = f"Order Bridge pass ABORTED -- no order placed ({cls})"
         body = f"Cause: {label}\n\nNo order was placed this pass. "
-        if trig:
+        if unfetched:
+            subject += f", pass of {datetime.now(timezone.utc):%H:%M} UTC"
+            body += ("The candidates are unknown, so no order list is available. Open the Scanner Report, and check "
+                     "IG's working orders and positions before placing anything.\n")
+        elif trig:
             tickers = sorted(s["ticker"] for s in trig)
             subject += f": {len(trig)} report trigger(s) -- " + ", ".join(tickers[:3])
             subject += f" +{len(tickers) - 3} more" if len(tickers) > 3 else ""
@@ -550,13 +567,30 @@ def run_bridge() -> dict:
     return summary
 
 
-def main() -> int:
+def fetch_failed() -> int:
+    """P-348, the workflow's failure step: the snapshot was not fetched. Email the account holder through the one
+    aborted-pass email. Reads FETCH_CAUSE (fetch_ionos_evening.sh's fixed text) and FETCH_RC. No IG, no order."""
+    cause = os.environ.get("FETCH_CAUSE") or (f"the fetch step failed (exit {os.environ.get('FETCH_RC') or '?'}) "
+                                              f"without recording a cause; see the run log")
+    profile = None
+    try:
+        from run_session import get_user_profile
+        profile = get_user_profile()
+    except Exception as e:
+        log.warning(f"bridge: trading profile unreadable ({type(e).__name__}) -- the email goes to the general list")
+    _abort(SnapshotNotFetched(cause), [], profile)
+    return 0
+
+
+def main(argv: Optional[list] = None) -> int:
     """The workflow's entry. An ABORTED pass exits 1 so the run shows red and Cron Watch emails: 2026-10-26 the
     06:00 and 08:00 passes aborted (no database login) and the runs reported success, so nobody was told."""
+    if "--fetch-failed" in (argv or []):
+        return fetch_failed()
     summary = run_bridge()
     return 1 if summary.get("aborted") else 0
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

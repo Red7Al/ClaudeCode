@@ -469,14 +469,14 @@ def _fetch(tmp_path, env_extra):
 def test_the_fetch_script_reads_the_evening_folder_by_default(tmp_path):
     r, remote, dest = _fetch(tmp_path, {})
     assert r.returncode == 0, r.stderr
-    assert remote.strip() == "test -f /home/www/data/evening/snapshot.json && cat /home/www/data/evening/snapshot.json"
+    assert remote.strip() == "test -f /home/www/data/evening/snapshot.json || exit 44; cat /home/www/data/evening/snapshot.json"
     assert json.loads((dest / "snapshot.json").read_text(encoding="utf-8")) == {"ok": 1}
 
 
 def test_the_fetch_script_reads_the_given_source_folder(tmp_path):
     r, remote, _dest = _fetch(tmp_path, {"IONOS_SRC_DIR": "/home/www/site/hvf_web"})
     assert r.returncode == 0, r.stderr
-    assert remote.strip() == "test -f /home/www/site/hvf_web/snapshot.json && cat /home/www/site/hvf_web/snapshot.json"
+    assert remote.strip() == "test -f /home/www/site/hvf_web/snapshot.json || exit 44; cat /home/www/site/hvf_web/snapshot.json"
 
 
 def test_the_bridge_reads_the_sites_pair_and_the_other_reader_is_unchanged():
@@ -487,7 +487,7 @@ def test_the_bridge_reads_the_sites_pair_and_the_other_reader_is_unchanged():
     for name in ("Fetch the latest Scanner snapshot", "Fetch the report summary"):
         assert by[name]["env"]["IONOS_SRC_DIR"] == "${{ secrets.IONOS_DIR }}/hvf_web", name
     assert "age > 36" in by["Fetch the latest Scanner snapshot"]["run"]
-    assert "2026-12-06" in wf["name"]
+    assert "2026-12-26" in wf["name"]
     # The site's pair is where the summary jobs install it.
     rs = open(".github/workflows/trading-report-summary.yml", encoding="utf-8").read()
     assert "${IONOS_DIR}/hvf_web/report_summary.json" in rs

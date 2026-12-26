@@ -1,4 +1,4 @@
-name: Order Bridge (snapshot -> IG working orders, 2026-12-06)
+name: Order Bridge (snapshot -> IG working orders, 2026-12-26)
 
 # Database -> IG working-order bridge (hvf_web/order_bridge.py) for the FULL scanned universe.
 #
@@ -56,6 +56,7 @@ jobs:
       # IONOS outside the web root (/home/www/data/evening) and the bridge fetches it over SSH. It is the
       # EVENING snapshot on purpose: the bridge trades on it all day.
       - name: Fetch the latest Scanner snapshot
+        id: snapshot
         env:
           IONOS_HOST:    ${{ secrets.IONOS_HOST }}
           IONOS_USER:    ${{ secrets.IONOS_USER }}
@@ -67,8 +68,10 @@ jobs:
           IONOS_SRC_DIR: ${{ secrets.IONOS_DIR }}/hvf_web
         run: |
           set -euo pipefail
+          # The script names the cause (SSH failure, missing file ...) and retries only its own read (P-348).
+          # fetch_rc is what the email step below runs on.
           bash .github/scripts/fetch_ionos_evening.sh snapshot.json hvf_web || {
-            echo "::error::no evening snapshot on IONOS. Run Scanner Snapshot Publish."
+            echo "fetch_rc=$?" >> "$GITHUB_OUTPUT"
             exit 1
           }
           python - <<'PY'
@@ -99,10 +102,11 @@ jobs:
           IONOS_PORT:    ${{ secrets.IONOS_PORT || '22' }}
           IONOS_SSH_KEY: ${{ secrets.IONOS_SSH_KEY }}
           IONOS_SRC_DIR: ${{ secrets.IONOS_DIR }}/hvf_web
+          IONOS_FETCH_LEVEL: warning      # best effort: the bridge carries on without this file
         run: |
           set -uo pipefail
           bash .github/scripts/fetch_ionos_evening.sh report_summary.json hvf_web || {
-            echo "no evening summary on IONOS - the bridge reads the database"; exit 0; }
+            echo "report summary not fetched (cause above) - the bridge reads the database"; exit 0; }
           python -c "import json; s=json.load(open('hvf_web/report_summary.json', encoding='utf-8')); n=json.load(open('hvf_web/snapshot.json', encoding='utf-8')); print('summary', s.get('generated_utc'), '| snapshot', n.get('generated_utc'), '| in use:', s.get('generated_utc') == n.get('generated_utc'))"
 
       # PAUSED 2026-12-06 (P-66): the sweep runs as a DRY RUN. It reads and logs; it writes nothing.
@@ -149,6 +153,28 @@ jobs:
           SLACK_ORDERS:                ${{ secrets.SLACK_ORDERS }}
           SLACK_TRADES:                ${{ secrets.SLACK_TRADES }}
           SLACK_ALERTS:                ${{ secrets.SLACK_ALERTS }}
+      # P-348: no snapshot means no candidate list, so the account holder is told by email (owner 2026-11-14).
+      # Its own step, with mail and database secrets only: nothing here can reach IG.
+      - name: Email the account holder that the snapshot was not fetched
+        if: failure() && steps.snapshot.outputs.fetch_rc != ''
+        timeout-minutes: 8
+        env:
+          FETCH_RC:             ${{ steps.snapshot.outputs.fetch_rc }}
+          FETCH_CAUSE:          ${{ steps.snapshot.outputs.fetch_cause }}
+          SUPABASE_USER:        ${{ secrets.SUPABASE_USER }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          RESEND_API_KEY:       ${{ secrets.RESEND_API_KEY }}
+          YAHOO_USER:           ${{ secrets.YAHOO_USER }}
+          YAHOO_APP_PASSWORD:   ${{ secrets.YAHOO_APP_PASSWORD }}
+          # NOT secrets: ig_shim (which looks up the account holder's address) reads these four as it is imported.
+          # Without them the import fails and no email goes; with these words no IG login can succeed.
+          IG_API_KEY:    no-ig-in-this-step
+          IG_USERNAME:   no-ig-in-this-step
+          IG_PASSWORD:   no-ig-in-this-step
+          IG_ACCOUNT_ID: no-ig-in-this-step
+          # A full pool: each database wait gives up after 30 s, not 120, so the email goes before the step's timeout.
+          DB_POOL_FULL_PATIENCE_SECS: "30"
+        run: python -m hvf_web.order_bridge --fetch-failed
       - name: Alert on failure
         if: failure()
         env:

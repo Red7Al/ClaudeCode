@@ -160,7 +160,27 @@ emailed (`order_bridge._abort`):
   again. Own bucket `bridge_abort_emails`, at most 3 a day (P-143 "C"), reserved, inside the daily total of 10 (section 8).
 - Not sent: the log has an error with the count of triggers unordered. A withheld email is in `email_log` with its body; a
   send that FAILS records no body, so that order list is only rebuilt by a later pass.
-- Not covered: a run that fails before Python starts (for example the workflow's own steps) still only posts to Slack.
+- Not covered: a run that fails in the workflow before the pass starts still only posts to Slack (and is listed by Cron
+  Watch), for example the dependency install, or a fetched snapshot refused as corrupt or older than 36 hours. A failed
+  fetch is covered (next paragraph).
+
+**The snapshot could not be fetched (P-348).** `.github/scripts/fetch_ionos_evening.sh` (also used by Thread
+Precompute) tries a read that SSH could not make (ssh exit 255) 3 times, 15 s apart, 20 s connect timeout; nothing else
+is retried and no order step is. Its exits, each with a fixed cause (never ssh's own words, host, user or path):
+
+| Exit | Meaning |
+|---|---|
+| 2 | file name refused |
+| 3 | the file is not on IONOS: run Scanner Snapshot Publish |
+| 4 | SSH failed 3 times (network unreachable, timed out, refused, name, host key, login, closed, or not recognised) |
+| 5 | the file could not be read on IONOS |
+| 6 | what arrived is not valid JSON |
+
+In the Order Bridge a failed snapshot fetch then runs its own step (`python -m hvf_web.order_bridge --fetch-failed`;
+mail and database secrets only, the four `IG_*` names set to a literal placeholder): the account holder is emailed the
+cause and that the candidates are unknown, so there is no order list. The subject carries the pass time, so each lost
+pass is emailed, within the `bridge_abort_emails` cap of 3 a day. With the database down it still sends (general list if
+the holder's address cannot be read).
 
 #### IG's block page (P-127, owner 2026-12-14; `app_config` key `ig_login_pause:<account>:deny`)
 
