@@ -30,7 +30,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Written by** — price_store, during the daily price refresh (Morning Chain step 1).
 
-**Watch out** — 4.5-year retention. run_price_history_prune.py exists for it and its VACUUM must NEVER be scheduled. At ~343 MB this is the reason the 500 MB free tier is a live constraint.
+**Watch out** — 4.5-year retention. run_price_history_prune.py exists for it and its VACUUM must NEVER be scheduled. At ~343 MB this is the reason the 500 MB free tier is a live constraint. `price_store.upsert_bars` never writes a bar whose open or close is outside its low-high, from any source, over a stored bar or as a new one; each is logged and counted in `price_audit_log.notes` by the audit (P-353). Bars stored before that are not repaired.
 
 | column | type | null |
 |---|---|---|

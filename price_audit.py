@@ -158,16 +158,10 @@ def _today():
 
 
 def _newest_closed_bar(df):
-    """The newest bar date that HAS a close -- the bars price_store._df_to_rows actually writes. A row Yahoo returns
-    with no close is never stored, so it must not count as delivered (2026-10-31: the 10-30 bar of every European
-    and crypto instrument was absent from price_history while this audit reported 11 of 1,990 missing)."""
-    if df is None or df.empty:
-        return None
-    close = df["Close"]
-    if getattr(close, "ndim", 1) > 1:              # a MultiIndex frame not yet flattened
-        close = close.iloc[:, 0]
-    closed = close.dropna()
-    return max(pd.Timestamp(i).date() for i in closed.index) if len(closed) else None
+    """The newest bar date price_store.upsert_bars would write. A row Yahoo returns with no close, or with its open or
+    close outside low-high, is never stored, so it must not count as delivered (2026-10-31: the 10-30 bar of every
+    European and crypto instrument was absent from price_history while this audit reported 11 of 1,990 missing)."""
+    return max((r[0] for r in price_store.valid_rows(df)), default=None)
 
 
 def _prev_weekday(d):
@@ -250,17 +244,15 @@ def audit_ticker(ticker, yahoo_symbol, window_days, source, db, last_bar=None):
     stored = price_store.get_bars(ticker, start, end, db=db)
     if stored is not None and not stored.empty:
         s_close = stored["Close"]
-        for idx, c in dl["Close"].items():
-            if pd.isna(c):
-                continue
-            ts = pd.Timestamp(idx).normalize()
+        for bd, _o, _h, _l, c, _v in price_store.valid_rows(dl):   # a refused bar corrects nothing
+            ts = pd.Timestamp(bd)
             if ts in s_close.index:
                 old = float(s_close.loc[ts])
-                drift = abs(old - float(c)) / float(c) * 100 if c else 0.0
+                drift = abs(old - c) / c * 100 if c else 0.0
                 if drift > DISCREPANCY_TOL_PCT:
                     discrepancies += 1
                     max_drift = max(max_drift, drift)
-                    log.info(f"{ticker} {ts.date()}: stored {old:g} -> source {float(c):g} ({drift:.2f}% drift) - correcting")
+                    log.info(f"{ticker} {ts.date()}: stored {old:g} -> source {c:g} ({drift:.2f}% drift) - correcting")
 
     written = price_store.upsert_bars(ticker, dl, source, db=db, yahoo_symbol=yahoo_symbol)
     return written, discrepancies, (max_drift or None)
@@ -349,6 +341,7 @@ def _ig_verify(ticker, db):
 
 def run(mode, window_days, source, tickers=None, slack=False, use_ig=None, max_seconds=None):
     t0 = time.time()
+    refused_before = price_store.refused_bars
     uni = _universe()
     if tickers:
         uni = {tk: uni.get(tk, tk) for tk in tickers}
@@ -437,6 +430,10 @@ def run(mode, window_days, source, tickers=None, slack=False, use_ig=None, max_s
 
         dur = time.time() - t0
         notes = f"{checked} checked; IG fixes {ig_corrected}; double-checked {ig_dc}; pruned {pruned}"
+        refused = price_store.refused_bars - refused_before
+        refused_note = f"refused {refused} bar(s) with open or close outside low-high" if refused else ""
+        if refused_note:
+            notes += "; " + refused_note
         if ig_login_note:
             notes += f"; {ig_login_note} - no IG cross-check this run"
         if prev_note:
@@ -457,7 +454,8 @@ def run(mode, window_days, source, tickers=None, slack=False, use_ig=None, max_s
                 f"Price audit [{mode}] done: ") + f"{checked} instruments, {tot_written} bars written, "
                f"{tot_disc} YF + {ig_corrected} IG discrepancies corrected, {ig_dc} double-checked "
                f"(max drift {max_drift:.2f}%), pruned {pruned}, {dur:.0f}s"
-               + (f"; {ig_login_note} - no IG cross-check" if ig_login_note else ""))
+               + (f"; {ig_login_note} - no IG cross-check" if ig_login_note else "")
+               + (f"; {refused_note}" if refused_note else ""))
     log.info(summary)
     if slack:
         try:

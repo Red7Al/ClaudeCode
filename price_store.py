@@ -12,8 +12,9 @@
 #
 # Public API:
 #   ensure_schema(db=None)                       create table + indexes (idempotent)
-#   upsert_bars(ticker, df, source, db=None)     bulk UPSERT a yfinance-shaped OHLCV frame (Yahoo wicks verified
-#                                                against hourly bars, corrections kept); returns rows written
+#   upsert_bars(ticker, df, source, db=None)     bulk UPSERT a yfinance-shaped OHLCV frame; a bar whose open or
+#                                                close is outside its low-high is refused, then Yahoo wicks are
+#                                                verified against hourly bars (corrections kept); returns rows written
 #   get_bars(ticker, start, end, db=None)        read OHLCV as a yfinance-shaped DataFrame (or None)
 #   get_bars_or_fetch(ticker, yahoo_symbol, ...) Supabase first; on miss/stale, fetch YF + write-through
 #   latest_bar_date(ticker, db=None)             most recent stored bar_date (or None)
@@ -31,6 +32,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 from db_pool import get_db
+from log_mask import hide
 
 log = logging.getLogger("price_store")
 
@@ -86,6 +88,12 @@ WICK_AGREE_PCT = 1.0
 # (XRO.AX hourly high 61.57 vs daily 58.96), and Japan was not proven; the first backfill under a universal
 # check changed 42 Japanese / Australian lows by up to 7% on that unproven evidence and was reverted.
 WICK_CHECK_SUFFIXES = (".L",)
+
+# Float rounding only, not a tolerance for bad prints: an adjusted close can land one float step above the high it
+# equals.
+RANGE_ROUNDING = 1e-9
+# Bars upsert_bars has refused in this process (P-353). The price audit reports it.
+refused_bars = 0
 
 # How much history to keep (user 2026-06-29: record 3 years; delete anything older).
 # Raised to 5 years (user 2026-08-02): the squeeze-history replay wants the deepest window the price
@@ -153,6 +161,34 @@ def _df_to_rows(df):
     return rows
 
 
+def _outside_range(o, h, l, c):
+    """True when the open or the close is outside the bar's low-high. A missing value cannot be judged."""
+    return any(v is not None and ((h is not None and v > h + abs(h) * RANGE_ROUNDING) or
+                                  (l is not None and v < l - abs(l) * RANGE_ROUNDING)) for v in (o, c))
+
+
+def valid_rows(df):
+    """_df_to_rows without the bars upsert_bars would refuse, for a caller that reports what will be stored."""
+    return [r for r in _df_to_rows(df) if not _outside_range(*r[1:5])]
+
+
+def _refuse_invalid(ticker, source, rows):
+    """(rows to write, dates refused). A bar whose open or close is outside its low-high is never written, from any
+    source, over a stored bar or as a new one (P-353: Yahoo's III.L 2026-12-21 close 3111.75, high 2644)."""
+    global refused_bars
+    good, refused = [], set()
+    for row in rows:
+        bd, o, h, l, c, _v = row
+        if _outside_range(o, h, l, c):
+            refused.add(bd)
+            log.warning(f"{hide(ticker)} {bd}: bar REFUSED, not written - open or close outside low-high "
+                        f"(O {o} H {h} L {l} C {c}, source {source})")
+        else:
+            good.append(row)
+    refused_bars += len(refused)
+    return good, refused
+
+
 def _intraday_extremes(yahoo_symbol, dates):
     """{bar_date: (high, low, last close)} from Yahoo's hourly bars, for the days asked. Hourly covers ~730
     days; an older or unanswered day is simply absent."""
@@ -211,13 +247,18 @@ def _verify_wicks(ticker, yahoo_symbol, rows, intraday=None):
 def upsert_bars(ticker, df, source, db=None, chunk=400, yahoo_symbol=None):
     """Bulk-UPSERT a yfinance OHLCV frame for one ticker. ON CONFLICT updates the bar + source +
     updated_at (so an audit correction overwrites a stale value). Returns the number of rows written.
-    Yahoo bars pass _verify_wicks first; IG bars (the cross-check's truth) do not."""
+    Bars from ANY source whose open or close is outside low-high are refused first (_refuse_invalid): not written,
+    logged, counted. The remaining Yahoo bars then pass _verify_wicks; IG bars (the cross-check's truth) do not."""
     rows = _df_to_rows(df)
     if not rows:
         return 0
+    rows, refused = _refuse_invalid(ticker, source, rows)   # FIRST: the wick check would rebuild a high/low round a bad close
     fixes = []
     if source != "IG":
         rows, fixes = _verify_wicks(ticker, yahoo_symbol, rows)
+    fixes = [f for f in fixes if f[0] not in refused]     # no correction record for a bar that is not written
+    if not rows:
+        return 0
     own = db is None
     if own:
         db = get_db()
