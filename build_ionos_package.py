@@ -15,7 +15,7 @@ def include_path(relative: Path) -> bool:
     if not parts:
         return False
     # The admin Change Requests tab reads these source-of-record registers at runtime. They are protected
-    # by the API's admin gate and the root .htaccess denial for direct .txt requests.
+    # by the API's admin gate and the root .htaccess, which refuses every file it does not list as public.
     if parts[0] == "ChangeRequests":
         return len(parts) == 2 and relative.suffix.lower() == ".txt"
     if parts[0] in {
@@ -163,6 +163,8 @@ def build(output: Path = DEFAULT_OUTPUT) -> tuple:
                 contents = cache_bust(relative, source.read(), stamp)
             archive.writestr(info, contents, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
             # Apache serves the domain root directly; retain the package copy used by Flask as well.
+            # A file mirrored here is public only once the root .htaccess allow-list names it too
+            # (test_htaccess_default_deny.py compares the two).
             # app.js is mirrored the same way, because index.html loads it relatively — if only the
             # hvf_web/ copy shipped, the root page would load and then fail to find its script.
             if relative in ("hvf_web/index.html", "hvf_web/app.js", "hvf_web/best_settings.js",

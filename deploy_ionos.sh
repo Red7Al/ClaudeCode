@@ -268,9 +268,31 @@ REMOTE
 say "Verifying the live site"
 fail=0
 
+# A file that is not public must be refused. requirements.txt ships in every release and holds no secret.
+check_private_refused() {
+  local path url got
+  for path in 'requirements%2Etxt' 'api/%252e%252e/%252e%252e/%252e%252e/requirements.txt'; do
+    url="$SITE/$path"
+    got=$(curl -s -o /dev/null --path-as-is --max-time 30 -w '%{http_code}' "$url" || true)
+    case "$got" in
+      403) echo "  private file refused (403): /$path" ;;
+      000|"") echo "  private file NOT CHECKED: no HTTP answer from $url - run: curl -sI --path-as-is '$url' (403 expected)"
+              fail=1 ;;
+      *) echo "  private file NOT REFUSED: $url answered http $got, expected 403 - the .htaccess rules on the"
+         echo "               host are not protecting the web root. Restore the backup or fix .htaccess and redeploy."
+         fail=1 ;;
+    esac
+  done
+}
+check_private_refused
+
 code=$(curl -s -o /tmp/ionos_status.txt -w '%{http_code}' "$SITE/api/status" || true)
 if [ "$code" = "200" ] && grep -q 'generated_utc' /tmp/ionos_status.txt; then
   echo "  /api/status  200 OK  $(cat /tmp/ionos_status.txt)"
+elif [ "$code" = "403" ]; then
+  echo "  /api/status  FAILED (http 403) - .htaccess is refusing the API: its /api rewrite or REDIRECT_STATUS condition"
+  echo "               does not behave as expected on this host. The site's data is down; restore the backup."
+  fail=1
 else
   echo "  /api/status  FAILED (http $code) - the CGI adapter is the usual cause; check cgi-bin/app.py is 755"
   fail=1

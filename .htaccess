@@ -27,17 +27,17 @@ Options -Indexes
 RewriteEngine On
 RewriteBase /
 
+# Only paths in plain form are considered at all.
+RewriteRule (?:%|(?:^|/)\.\.(?:/|$)) - [F]
+
 # Durable local fallbacks and the hosted virtual environment are never public assets.
 RewriteRule ^(?:data|docs|\.venv_linux)(?:/|$) - [F,L,NC]
 
-# Reject direct requests for server-side source/configuration, operational output and internal data. Flask may
-# still read these files after an /api/* rewrite; THE_REQUEST limits the rule to a browser asking for the file.
-RewriteCond %{THE_REQUEST} "\s/+[^?\s]*\.(?:py|sql|md|txt|key|env|json|log|zip|docx|pkl)(?:[?\s])" [NC]
-RewriteRule ^ - [F,L]
-
-# The adapter is an internal rewrite target, not a second public API prefix.
-RewriteCond %{THE_REQUEST} "\s/+cgi-bin/" [NC]
-RewriteRule ^cgi-bin/ - [F,L]
-
-# Static HTML is served by Apache; only API traffic enters the Flask CGI application.
+# Only API traffic enters the Flask CGI application.
 RewriteRule ^api(?:/(.*))?$ cgi-bin/app.py/api/$1 [L,QSA]
+
+# DEFAULT DENY. A browser may fetch the page, its two scripts and its one image; every other path is
+# refused. A new public file in the web root must be added to this list. REDIRECT_STATUS is empty only on
+# the browser's own request, so the /api rewrite above still reaches the adapter.
+RewriteCond %{ENV:REDIRECT_STATUS} ^$
+RewriteRule !^(?:index\.html|app\.js|best_settings\.js|intro_card\.png)?$ - [F]

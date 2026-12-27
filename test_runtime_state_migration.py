@@ -186,11 +186,7 @@ def test_ionos_shared_hosting_routes_only_api_to_protected_cgi_adapter():
     adapter = (build_ionos_package.ROOT / "cgi-bin" / "app.py").read_text(encoding="utf-8")
 
     assert "RewriteRule ^api" in htaccess and "cgi-bin/app.py/api/$1" in htaccess
-    assert "data|docs|\\.venv_linux" in htaccess
-    assert "THE_REQUEST" in htaccess
-    for suffix in ("json", "log", "zip", "docx", "pkl", "txt"):
-        assert suffix in htaccess
-    assert 'RewriteRule ^cgi-bin/ - [F,L]' in htaccess
+    # What is refused is tested by running the rules in test_htaccess_default_deny.py.
     assert 'ROOT = Path(__file__).resolve().parents[1]' in adapter
     assert 'hosted["SCRIPT_NAME"] = ""' in adapter
     assert 'hosted["PATH_INFO"] = unquote(request_path) or "/"' in adapter

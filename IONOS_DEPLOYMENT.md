@@ -79,7 +79,17 @@ overwritten with the current release's copy:
 
 `deploy_ionos.sh` enforces exactly that: it aborts if the archive would overwrite any other protected path,
 which is how both of these were caught when first introduced. Everything else under `data/` — credentials,
-the IG close audit trail, runtime caches — stays untouched. The
-packaged `.htaccess` explicitly denies public access to those paths and to server-side source/configuration.
-It also denies direct access to internal JSON, logs, archives, documents and generated guides; those remain
-available only through the authenticated Flask API where applicable.
+the IG close audit trail, runtime caches — stays untouched.
+
+## What the web root serves
+
+The packaged `.htaccess` refuses everything by default. A browser may fetch only `/`, `index.html`, `app.js`,
+`best_settings.js`, `intro_card.png` and `/api/*`; anything else, including data, documents and generated
+guides, is answered 403 and remains available only through the authenticated Flask API where applicable.
+A path that is not in plain form once decoded (it still holds a `%`, or has a `..` segment) is refused too.
+
+To add a public file, mirror it into the web root in `build_ionos_package.py` **and** name it in the
+`.htaccess` allow-list; `test_htaccess_default_deny.py` fails if the two differ. The suite has no Apache, so
+it reads the rules itself; the proof on the host is `deploy_ionos.sh`, which fails the deploy if a private
+file is not refused or if `/api/status` does not answer. A failed check means the release is already on the
+host: restore the backup the deploy printed, or fix and deploy again.
