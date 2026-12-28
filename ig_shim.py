@@ -1351,18 +1351,23 @@ def _saved_daily_cap(ids: list) -> int:
     """min(saved, MAX_TRADES_PER_INSTRUMENT_PER_DAY) for the account's "Max trades per instrument / day"; unset or 0
     is the maximum. Reads the stored user settings themselves and RAISES when they cannot be read, or hold no record for
     any of the account's ids: web_users falls back to a local copy and then to defaults, which would read as "unset"
-    (P-396)."""
+    (P-396). The entry, its `settings` and its `limits`: absent or {} is nothing saved; present but not a dict (null,
+    [], text, number) is damaged and RAISES."""
     import web_store
     available, users, _revision = web_store.read_json_store_versioned("web_users")
     if not available or not isinstance(users, dict):
         raise _BadCapSetting("the stored user settings could not be read")
-    records = [name for name in ids if name in users]   # the account's ids; only the login has a user record
+    records = [name for name in ids if isinstance(users.get(name), dict)]   # the account's ids; only the login has a user record
     if not records:
         raise _BadCapSetting("no stored settings record for this account")
     saved = None
     for name in records:
-        saved = (((users[name] or {}).get("settings") or {}).get("limits") or {}).get(
-            "max_trades_per_instrument_per_day")
+        block = users[name]
+        for level in ("settings", "limits"):
+            block = block.get(level, {})
+            if not isinstance(block, dict):
+                raise _BadCapSetting(f"the stored {level} record for this account is damaged")
+        saved = block.get("max_trades_per_instrument_per_day")
     if saved is None:
         return MAX_TRADES_PER_INSTRUMENT_PER_DAY
     if isinstance(saved, bool) or not isinstance(saved, (int, float)) or saved < 0 or not float(saved).is_integer():

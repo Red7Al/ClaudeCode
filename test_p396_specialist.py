@@ -73,7 +73,7 @@ def test_a_row_promoted_today_counts_today(w):
 def test_a_login_whose_settings_record_is_broken_is_refused(w):
     w.users["Carl"] = "not a record"
     _refused_with(w, "working", "TRADE_CAP_UNREAD",
-                  "the saved Max trades per instrument / day could not be read (AttributeError)")
+                  "no stored settings record for this account")
 
 
 def test_no_stored_users_document_at_all_is_unread_not_unset(w):
@@ -144,3 +144,28 @@ def test_the_email_heading_does_not_invite_an_order_over_the_cap(w, broken, head
     w.db.broken = broken
     _working(w)
     assert heading in w.mail[0][1]
+
+
+@pytest.mark.parametrize("path", [_working, _promote, _market])
+@pytest.mark.parametrize("entry", [None, [], "", 0, False])
+def test_an_account_entry_that_is_not_a_record_is_refused_not_given_5(w, path, entry):
+    """quant-dev 2026-12-28: a null entry is a damaged record, not an account with nothing saved."""
+    w.users["Carl"] = entry
+    assert not path(w)
+    assert w.ig.posts == []
+    (subject, _text, to), = w.mail
+    assert subject == "Order NOT placed: ARM BUY (TRADE_CAP_UNREAD)" and to == [HOLDER]
+
+
+def test_a_promoted_row_with_no_queued_time_says_so_and_keeps_its_note(w):
+    w.db.add("working_orders", deal_id="WATCH-1", status="WATCHING", placed_at=None, notes="kept", direction="BUY")
+    assert _promote(w) is True
+    assert w.db.c.execute("select notes from working_orders").fetchall() == [("kept | queued unknown",)]
+
+
+def test_a_bad_saved_value_is_in_the_email_and_not_in_the_log(w, caplog):
+    w.cap(-7319)
+    assert _working(w) is None
+    assert "-7319" in w.mail[0][1]
+    lines = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert any("not a whole number" in x for x in lines) and not any("-7319" in x for x in lines)

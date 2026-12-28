@@ -70,4 +70,13 @@ MUTANTS = [
     m("reached_class_dropped", NO, '"max trades per instrument / day reached",', '"never matches this",'),
     m("reached_heading_dropped", NO, '    "TRADE_CAP": "ORDER DETAILS (not ordered on purpose -- placing it yourself would go beyond your daily cap)",\n', ""),
     m("unread_heading_dropped", NO, '    "TRADE_CAP_UNREAD": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",\n', ""),
+    m("no_record_is_5", IG, '        raise _BadCapSetting("no stored settings record for this account")', "        return MAX_TRADES_PER_INSTRUMENT_PER_DAY"),
+    m("damaged_record_is_5", IG, "if isinstance(users.get(name), dict)]", "if name in users]"),
+    m("empty_record_refused", IG, "if isinstance(users.get(name), dict)]", "if users.get(name)]"),
+    m("queued_note_dropped", IG, " || 'queued ' || coalesce(cast(placed_at as text), 'unknown')", ""),
+    m("old_note_lost", IG, "notes = coalesce(notes || ' | ', '') || 'queued '", "notes = 'queued '"),
+    m("queued_unknown_nulls_notes", IG, "coalesce(cast(placed_at as text), 'unknown')", "cast(placed_at as text)"),
+    m("value_in_log", IG, "detail = e.log_safe if isinstance(e, _BadCapSetting)", "detail = str(e) if isinstance(e, _BadCapSetting)"),
+    m("damaged_block_is_5", IG, "            if not isinstance(block, dict):\n                raise _BadCapSetting",
+      "            block = block or {}\n            if not isinstance(block, dict):\n                raise _BadCapSetting"),
 ]

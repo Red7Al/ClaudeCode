@@ -75,7 +75,8 @@ saved number, never above 5; 0 or unset is 5. A trade is one IG deal opened or f
 placed that day (partial closes once; WATCHING, cancelled, expired, deleted and paper rows not at all). Amendments are
 exempt; a direction flip is checked before the old order is deleted, not counting that order. If IG does not delete it, the check runs again,
 counting it. A promoted WATCHING row's `placed_at` becomes the time it was sent to IG, and its `notes` keep
-"queued <earlier time>". An account with no stored settings record is refused and emailed, not given 5. A refusal, or a setting or
+"queued <earlier time>". An account with no stored settings record, or whose entry, `settings` or `limits` is present but not a set of named
+values, is refused and emailed, not given 5. A refusal, or a setting or
 count that cannot be read, sends nothing to IG and emails the account holder the order.
 Lifecycle WATCHING → PENDING → FILLED / CANCELLED / EXPIRED lives in `working_orders`; only
 `working_order_state.classify` may interpret a row's absence from IG's book.

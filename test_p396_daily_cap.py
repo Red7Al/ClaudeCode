@@ -348,3 +348,27 @@ def test_a_promotion_notes_when_the_row_was_queued(w, before, after):
     assert _promote(w) is True
     (notes, placed), = w.db.c.execute("select notes, placed_at from working_orders").fetchall()
     assert notes == after + EARLIER.isoformat() and placed == NOW.isoformat()
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("damaged", [None, [], "", "text", 0, 3])
+@pytest.mark.parametrize("level", ["settings", "limits"])
+def test_a_damaged_block_is_refused_not_given_5(w, path, level, damaged):
+    """quant-dev 2026-12-28: present but not a dict is a damaged record, not an account with nothing saved."""
+    w.users["Carl"] = {"settings": damaged} if level == "settings" else {"settings": {"limits": damaged}}
+    _refused_with(w, path, "TRADE_CAP_UNREAD", f"the stored {level} record for this account is damaged")
+
+
+KEY = "max_trades_per_instrument_per_day"
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("record", [{}, {"settings": {}}, {"settings": {"limits": {}}},
+                                    {"settings": {"limits": {KEY: None}}}, {"settings": {"limits": {KEY: 0}}}])
+@pytest.mark.parametrize("held, sent", [(4, 1), (5, 0)])
+def test_nothing_saved_is_5_on_each_path(w, path, record, held, sent):
+    w.users["Carl"] = record
+    w.db.trades(held)
+    PATHS[path](w)
+    assert len(w.ig.posts) == sent
+
