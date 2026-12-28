@@ -877,6 +877,10 @@ def alert_circuit_breaker(user: str, ticker: str, reason: str):
 # Corrective actions are written for a reader without the pattern jargon in their
 # head (user 2026-06-11): each one explains the MECHANISM (what the numbers mean
 # and why the trade was blocked) before saying what to do about it.
+_UNCHECKED_ACTION = (
+    "No order was sent to IG: the database could not be read (the error is named above), so it could not be checked "
+    "whether this account already holds an order or position on this instrument. Check IG working orders and "
+    "positions for this instrument first; place it by hand from the details below only if it is not there.")
 _MISSED_TRADE_CLASSES = [
     # (class, substring matched in reason, corrective action)
     # Order request failed AFTER it may have reached IG (owner 2026-11-14): three distinct classes, listed FIRST so a word
@@ -895,11 +899,9 @@ _MISSED_TRADE_CLASSES = [
      "orders and positions for this instrument first; an earlier run may already have placed it. Then place the order "
      "by hand from the details below if you want it; a later Order Bridge pass will try again once the database "
      "answers."),
-    # P-368: the duplicate checks could not run. Before the classes below, so the quoted error cannot reclassify it.
-    ("BINDINGS_UNREAD", "login/profile bindings could not be read",
-     "No order was sent to IG: the database could not be read (the error is named above), so it could not be checked "
-     "whether this account already holds an order or position on this instrument. Check IG working orders and "
-     "positions for this instrument first; place it by hand from the details below only if it is not there."),
+    # P-368, P-375: the duplicate checks could not run. Before the classes below, so the quoted error cannot reclassify it.
+    ("BINDINGS_UNREAD", "login/profile bindings could not be read", _UNCHECKED_ACTION),
+    ("HOLDINGS_UNREAD", "cannot be checked whether this account already holds", _UNCHECKED_ACTION),
     ("ORDER_LIVE_AT_IG", "live at ig (deal",
      "IG holds this order: do NOT place it again. The reason above says whether our own record was written; if it "
      "was not, our pages may not show it."),
@@ -1032,6 +1034,7 @@ _ORDER_HEADINGS = {
     "ORDER_HOLD": "ORDER DETAILS (this ticker is on hold -- read the reason before placing anything)",
     "HOLD_UNREAD": "ORDER DETAILS (do NOT place it until you know this ticker is not on hold)",
     "BINDINGS_UNREAD": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",
+    "HOLDINGS_UNREAD": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",
     "WRONG_INSTRUMENT": ("ORDER DETAILS (instrument not confirmed -- find it on IG by name, then check IG working orders "
                          "and positions before placing anything)"),
     "RISK_CAP": "ORDER DETAILS (not ordered on purpose -- placing it yourself would risk more than the cap)",

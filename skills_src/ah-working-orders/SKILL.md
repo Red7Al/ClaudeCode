@@ -41,7 +41,8 @@ Key behaviours (all in `ig_shim.py`):
 - `update_working_order` — a **re-signal at new levels AMENDS** the existing order, never
   duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe, under every
   identity of the account: login name and bound profile ids, `account_scope.identities_for_order`). If those
-  bindings cannot be read, no order is placed and the reason is shown, and emailed unless placed by hand.
+  bindings, or our own `positions` or `working_orders` rows, cannot be read, no order is placed and the reason is
+  shown, and emailed unless placed by hand (P-368, P-375). This check reads our tables, not IG.
 - `delete_working_order` — cancels (e.g. on a direction change).
 - `get_working_orders` — `GET /workingorders` (v2) — what IG currently holds. Only a 200 with a `workingOrders` list
   counts (an empty list is "none"); an HTTP 404 or a 200 without the list raises `ig_shim.IGReadUnproven`, never

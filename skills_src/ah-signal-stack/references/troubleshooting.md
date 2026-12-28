@@ -47,6 +47,8 @@ The signal was valid; ig_shim refused at execution. Classes (alert_missed_trade)
 - **NO_EPIC** — no IG market confirmed for the ticker; **WRONG_INSTRUMENT** — the identity check refused the market held
 - **BINDINGS_UNREAD** — the login/profile bindings could not be read, so duplicates could not be checked and nothing
   was sent; check IG working orders and positions before placing by hand;
+- **HOLDINGS_UNREAD** — the same, but it was our record of open positions or of pending orders that could not be read
+  (the email names which);
 - **ORDER_HOLD** — hand-set `epic_lookup.order_hold`; **STEP_FAILED** — a step failed before sizing (error quoted);
   **HOLD_UNREAD** — a WATCHING row was not promoted because the hold could not be read;
   **IG_API_ERROR** — IG refused the request

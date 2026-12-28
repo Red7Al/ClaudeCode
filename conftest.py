@@ -57,9 +57,12 @@ def _clear_account_scope_cache():
 @pytest.fixture
 def order_bindings(monkeypatch):
     """For tests of place_working_order with a faked database: the P-368 binding read answers (the id stands for
-    itself). Without it the order is refused before the duplicate checks, and a "nothing placed" test proves nothing."""
+    itself) and no open position is held (P-375: an unreadable positions table refuses the order). Without it the order
+    is refused before the duplicate checks, and a "nothing placed" test proves nothing."""
     import account_scope
+    import ig_shim
     monkeypatch.setattr(account_scope, "identities_for_order", lambda uid: [uid])
+    monkeypatch.setattr(ig_shim, "_open_position_deal", lambda ticker, ids: None)
 
 
 @pytest.fixture(autouse=True)

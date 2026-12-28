@@ -23,6 +23,8 @@
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
+# P-375   2026-12-28              place_working_order refuses the order, and emails the account holder, when our record of open
+#                                 positions or pending orders cannot be read (was: a warning, and the order was placed).
 # P-175   2026-12-18              get_open_positions / get_working_orders return a list only when IG answered 200 with a list
 #                                 at the key; a 404 or a 200 without it raises IGReadUnproven (was: read as "none").
 #                                 tickers_for_epics logs a counts-only warning for epics not in epic_lookup.
@@ -3961,30 +3963,43 @@ def _set_working_order_status(deal_id: str, status: str, fill_deal_id: str = Non
 
 def _get_pending_working_order(ticker: str, user_ids: list):
     """Return the most recent PENDING or WATCHING working-order row for ticker under any of the account's
-    `user_ids` (account_scope.identities_for_order), or None.
-    WATCHING rows have no capital committed but still block duplicate entries."""
+    `user_ids` (account_scope.identities_for_order), or None when there is none.
+    WATCHING rows have no capital committed but still block duplicate entries.
+    A failed read RAISES: it must never look like "none pending" (P-375)."""
+    db = get_db()
     try:
-        db = get_db()
-        try:
-            rows = db.run(
-                """select deal_id, entry_level, stop_level, limit_level, direction,
-                          otype, good_till, size, status
-                   from   working_orders
-                   where  ticker = :t and user_id = any(:ids) and status in ('PENDING','WATCHING')
-                   order  by placed_at desc limit 1""",
-                t=ticker, ids=user_ids
-            )
-        finally:
-            db.close()
-        if not rows:
-            return None
-        return {"deal_id": rows[0][0], "entry_level": float(rows[0][1] or 0),
-                "stop_level": float(rows[0][2] or 0), "limit_level": float(rows[0][3] or 0),
-                "direction": rows[0][4], "otype": rows[0][5], "good_till": rows[0][6],
-                "size": float(rows[0][7] or 0), "status": rows[0][8]}
-    except Exception as ex:
-        log.warning(f"Pending working-order lookup failed for {ticker}: {ex}")
+        rows = db.run(
+            """select deal_id, entry_level, stop_level, limit_level, direction,
+                      otype, good_till, size, status
+               from   working_orders
+               where  ticker = :t and user_id = any(:ids) and status in ('PENDING','WATCHING')
+               order  by placed_at desc limit 1""",
+            t=ticker, ids=user_ids
+        )
+    finally:
+        db.close()
+    if not rows:
         return None
+    return {"deal_id": rows[0][0], "entry_level": float(rows[0][1] or 0),
+            "stop_level": float(rows[0][2] or 0), "limit_level": float(rows[0][3] or 0),
+            "direction": rows[0][4], "otype": rows[0][5], "good_till": rows[0][6],
+            "size": float(rows[0][7] or 0), "status": rows[0][8]}
+
+
+def _open_position_deal(ticker: str, user_ids: list):
+    """The deal id of an open position on ticker under any of the account's `user_ids`, or None when there is none.
+    A failed read RAISES: it must never look like "none held" (P-375)."""
+    db = get_db()
+    try:
+        for uid in user_ids:
+            # cast: positions.user_id is a uuid, and one of the identities is the login name (P-368).
+            rows = db.run("select deal_id from positions where ticker = :t and cast(user_id as text) = :u limit 1",
+                          t=ticker, u=uid)
+            if rows:
+                return rows[0][0] or "no deal id recorded"
+        return None
+    finally:
+        db.close()
 
 
 def _good_till_str(dt) -> str:
@@ -4070,15 +4085,15 @@ def place_working_order(
             proximity_pct = WO_PROXIMITY_PCT
     proximity_pct = float(proximity_pct or WO_PROXIMITY_PCT)
 
-    # P-368: both duplicate checks match every identity of the account. If they cannot be listed, no order.
-    try:
-        ids = _account_scope.identities_for_order(user_id)
-    except Exception as e:
-        why = (f"the login/profile bindings could not be read ({type(e).__name__}), so it cannot be checked whether "
+    def _refuse_unchecked(what, e):
+        """A read the duplicate checks need failed: no order (P-368, P-375; owner 2026-11-14: check it is not there
+        first). `what` names the read. Returns None, place_working_order's "not placed"."""
+        why = (f"{what} could not be read ({type(e).__name__}), so it cannot be checked whether "
                f"this account already holds an order or position on this instrument")
         LAST_ORDER_SKIP[ticker] = f"{why} -- nothing sent to IG"
-        log.error(f"{hide(ticker)}: order refused, the login/profile bindings could not be read "
+        log.error(f"{hide(ticker)}: order refused, {what} could not be read "
                   f"({type(e).__name__}): {hide_in(e, ticker)}")
+        to, summary = recipients, signal_summary
         try:
             from notify import alert_missed_trade
             # What the order would have carried. The epic is looked up only after this check: the caller's, if it sized one.
@@ -4088,39 +4103,39 @@ def place_working_order(
                      "entry": entry_level, "stop": stop_level, "limit": None if _let_run else limit_level,
                      "target": limit_level, "let_run": _let_run, "good_till": _good_till_str(_expiry), **(setup or {})}
             order["epic"] = order.get("epic") or "not looked up: the order was refused before the lookup"
-            if not recipients:   # no known holder: the owner only, with no order details (as _refuse_on_gate)
+            if not to:   # no known holder: the owner only, with no order details (as _refuse_on_gate)
                 from config import EMAIL_RECIPIENTS
-                recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
-            alert_missed_trade(ticker, direction, f"[working order] {why}", signal_summary, recipients=recipients,
+                to, summary, order = list(EMAIL_RECIPIENTS), "", None
+            alert_missed_trade(ticker, direction, f"[working order] {why}", summary, recipients=to,
                                email=(session_name != "WEB_MANUAL"), order=order, user_id=user_id)
         except Exception as e:
             log.error(f"{hide(ticker)}: the refused-order alert FAILED ({type(e).__name__}) -- nothing was emailed")
         return None
 
+    # P-368: both duplicate checks match every identity of the account. If they cannot be listed, no order.
+    try:
+        ids = _account_scope.identities_for_order(user_id)
+    except Exception as e:
+        return _refuse_unchecked("the login/profile bindings", e)
+
     # Step 0a — an open position on this ticker already carries the exposure;
     # do not stack a pending order on top of it.
     try:
-        db = get_db()
-        try:
-            pos_rows = []
-            for uid in ids:
-                # cast: positions.user_id is a uuid, and one of the identities is the login name (P-368).
-                pos_rows = pos_rows or db.run(
-                    "select deal_id from positions where ticker = :t and cast(user_id as text) = :u limit 1",
-                    t=ticker, u=uid)
-        finally:
-            db.close()
-        if pos_rows:
-            log.info(f"{ticker}: open position exists ({pos_rows[0][0]}) — not placing a working order")
-            return None
+        held = _open_position_deal(ticker, ids)
     except Exception as e:
-        log.warning(f"{ticker}: open-position dedup check failed: {e}")
+        return _refuse_unchecked("our record of open positions", e)
+    if held:
+        log.info(f"{ticker}: open position exists ({held}) — not placing a working order")
+        return None
 
     # Step 0b — UPDATE-not-duplicate (user 2026-06-10): re-signal for a ticker
     # with a PENDING order amends it (levels moved) or skips (unchanged). Runs
     # BEFORE circuit breakers — an amend adds no new exposure, so a full session
     # cap must not freeze an existing order on stale levels.
-    existing = _get_pending_working_order(ticker, ids)
+    try:
+        existing = _get_pending_working_order(ticker, ids)
+    except Exception as e:
+        return _refuse_unchecked("our record of pending orders", e)
     if existing:
         # No epic (removed-row block / no mapping): neither delete the old order nor amend it blind.
         if not get_epic(ticker):
