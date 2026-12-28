@@ -415,6 +415,17 @@ afresh. Setting `order_hold` to NULL alone does not release it: the removed-row 
 UPDATE epic_lookup_removed SET cleared_at = now(), cleared_note = 'why' WHERE ticker = '2502.T' AND cleared_at IS NULL;
 ```
 
+### P-27 row move (BEZ.L, SDR.L, SNR.L; owner-approved 2026-12-04; run once)
+
+`move_p27_epic_rows.py` moves those three `epic_lookup` rows to `epic_lookup_removed` (`cleared_at` null), in one
+transaction. It refuses on an unread IG login, a login with a bound profile that IG was not asked about, any IG or database working order that is not finished, any position, or a
+row count other than three. Run the dry run first; exit 0 is clear or moved, 2 refused, 1 a step failed.
+
+```bash
+HVF_LIVE=read ./.venv/Scripts/python.exe move_p27_epic_rows.py          # dry run, writes nothing
+HVF_LIVE=1    ./.venv/Scripts/python.exe move_p27_epic_rows.py --apply
+```
+
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 
 A ticker with an uncleared `epic_lookup_removed` row (`cleared_at` null) and no cached or pinned epic is not searched on
