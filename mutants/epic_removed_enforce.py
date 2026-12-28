@@ -33,8 +33,8 @@ W = G + ["test_working_order_no_epic.py", "test_epic_why_surfaced.py", "test_epi
          "test_ig_order_mutation_adds.py", "test_working_order_unconfirmed.py", "test_trailing_stop.py",
          "test_through_stop_guard.py", "test_risk_cap_qa.py", "test_reconcile_fills.py"]
 MUTANTS += [
-    m("existing_order_check_off", "ig_shim.py", "        if not get_epic(ticker):\n            log.error(f\"{ticker}: pending order",
-      "        if False:\n            log.error(f\"{ticker}: pending order", W),
+    m("existing_order_check_off", "ig_shim.py", "        epic = get_epic(ticker)\n        if not epic:\n            log.error(f\"{ticker}: pending order",
+      "        epic = get_epic(ticker)\n        if False:\n            log.error(f\"{ticker}: pending order", W),
     m("existing_order_check_no_return", "ig_shim.py",
       "_refuse_working_order_no_epic(ticker, direction, \"amend or replace\", signal_summary)\n            return None\n",
       "_refuse_working_order_no_epic(ticker, direction, \"amend or replace\", signal_summary)\n", W),

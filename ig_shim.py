@@ -4240,10 +4240,10 @@ def place_working_order(
                 if why:
                     why += f"; the pending {existing['direction']} order was left in place, not replaced"
                     return _refuse_over_cap(why, _unsent_order(epic))
-                flip_within_cap = True
             log.info(f"{ticker}: pending {existing['direction']} order exists but new signal is "
                      f"{direction} — deleting old order and placing fresh")
-            delete_working_order(existing["deal_id"], reason=f"direction changed to {direction}")
+            # Not deleted: the old order may still stand or have filled, so the cap is asked again, counting it.
+            flip_within_cap = delete_working_order(existing["deal_id"], reason=f"direction changed to {direction}")
         else:
             moved = max(
                 abs(entry_level - existing["entry_level"]) / max(existing["entry_level"], 1e-9),
@@ -4879,7 +4879,7 @@ def _promote_watching_order(row) -> bool:
             db.run(
                 """update working_orders
                    set deal_id = :v_new_id, deal_ref = :v_new_ref,
-                       status = 'PENDING', otype = :v_otype, updated_at = now()
+                       status = 'PENDING', otype = :v_otype, updated_at = now(), placed_at = now()
                    where deal_id = :v_old_id""",
                 v_new_id=new_id, v_new_ref=new_ref, v_otype=real_otype, v_old_id=deal_id
             )
