@@ -897,6 +897,10 @@ MAX_CALL_PUT_RATIO_BEAR   = 0.8 # Call/put ratio below this = bearish options si
 # outcome_date and return_pct -- but a pruned trigger can no longer be RE-derived from raw bars.
 PRICE_HISTORY_RETENTION_YEARS = 4.05
 
+# Database size alert (P-371, run_cron_watch.check_db_size). Supabase's page says "500 MB" with no unit; this is the
+# smaller (decimal) reading, so the alert is early rather than late. Compared with the sum of every database.
+DB_SIZE_LIMIT_BYTES = 500_000_000
+
 # Senator scoring
 MIN_SENATOR_TRADES = 5          # Minimum trades for a senator to qualify
 

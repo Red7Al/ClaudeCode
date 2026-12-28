@@ -554,6 +554,7 @@ def _main_with_only_the_reconcile_check(monkeypatch, *argv):
     monkeypatch.setattr(rf, "LIVE_FROM", "2000-01-01T00:00:00")
     monkeypatch.setattr(cw, "check", lambda **kw: 0)
     monkeypatch.setattr(cw, "check_account_requests", lambda dry_run=False: 0)
+    monkeypatch.setattr(cw, "check_db_size", lambda dry_run=False: 0)
     monkeypatch.setattr("sys.argv", ["run_cron_watch.py", *argv])
     return cw.main()
 

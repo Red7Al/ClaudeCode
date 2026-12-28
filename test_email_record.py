@@ -428,6 +428,7 @@ def test_the_run_log_names_the_reconciler_apart_from_the_jobs(monkeypatch, caplo
     monkeypatch.setattr(cw, "check", lambda **k: 0)
     monkeypatch.setattr(cw, "check_account_requests", lambda dry_run=False: 0)
     monkeypatch.setattr(cw, "check_reconcile", lambda dry_run=False: 1)
+    monkeypatch.setattr(cw, "check_db_size", lambda dry_run=False: 0)
     monkeypatch.setattr("sys.argv", ["run_cron_watch.py"])
     with caplog.at_level(logging.ERROR):
         assert cw.main() == 1

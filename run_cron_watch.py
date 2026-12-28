@@ -425,6 +425,99 @@ def check_reconcile(dry_run: bool = False, now=None) -> int:
     return 1 if stale else 0
 
 
+# ── Database size (P-371, 2026-12-28). The free tier allows "500 MB" and nothing told anyone how near it was. Every
+# database counts: Supabase's page sums them all. Read once a UTC day. Told on first reaching each level; a level is told again only after
+# the size has fallen 1 point of the limit below it.
+DB_SIZE_CHECK = "db_size"
+DB_SIZE_LEVELS = (95, 98, 100)      # per cent of config.DB_SIZE_LIMIT_BYTES
+
+
+def _database_sizes() -> list:
+    """[(database, bytes)], largest first. Raises when the read fails or returns nothing: never a zero size."""
+    from db_pool import get_db
+    db = get_db()
+    try:
+        rows = db.run("select datname, pg_database_size(datname) from pg_database order by 2 desc, 1") or []
+    finally:
+        db.close()
+    if not rows:
+        raise RuntimeError("pg_database returned no rows")
+    return [(str(name), int(size)) for name, size in rows]
+
+
+def _db_size_text(sizes: list, limit: int, last: dict) -> str:
+    """The email body. `last` is the stored record, or None when it could not be read."""
+    total = sum(size for _name, size in sizes)
+    lines = [f"- {name}: {size:,} bytes" for name, size in sizes]
+    lines.append(f"Total: {total:,} bytes, {100 * total / limit:.2f}% of the {limit:,} byte limit")
+    lines.append("")
+    lines.append('Headroom (the plan says "500 MB" without saying which unit):')
+    for reading, bound in (("500 MB = 500,000,000 bytes", limit),
+                           ("500 MiB = 524,288,000 bytes", limit // 1_000_000 * 1_048_576)):
+        left = bound - total
+        lines.append(f"- {reading}: {left:,} bytes left" if left >= 0 else f"- {reading}: OVER by {-left:,} bytes")
+    lines.append("")
+    if last is None:
+        lines.append("Change since last email: unknown, the record of it could not be read.")
+    elif last.get("emailed_total") is None:
+        lines.append("Change since last email: no earlier size email is recorded.")
+    else:
+        lines.append(f"Change since last email ({last.get('emailed_at')}): {total - int(last['emailed_total']):+,} bytes")
+    lines.append("")
+    lines.append("Deleting rows frees no space (docs/OPS_RUNBOOK.md, Database size).")
+    return "\n".join(lines)
+
+
+def check_db_size(dry_run: bool = False) -> int:
+    """One reading a UTC day; a failed reading or an unsent email is tried again the next hour.
+    1 when the size could not be checked, or an email that was due did not go; else 0."""
+    import config
+    import web_store
+    readable, last = web_store.read_json_store(web_store.CHECK_KEY.format(DB_SIZE_CHECK))
+    last = dict(last or {}) if readable else None
+    read_today = str((last or {}).get("at", "")).startswith(time.strftime("%Y-%m-%d", time.gmtime()))
+    if read_today and not last.get("unsent") and not dry_run:
+        log.info("database size: already read today (%s): %s bytes", last["at"], last.get("total"))
+        return 0
+    try:
+        sizes = _database_sizes()
+    except Exception as exc:
+        cause = f"{type(exc).__name__}: {exc}"
+        log.error("database size could not be read: %s", cause)
+        if not dry_run:
+            _notify("⚠ Database size could not be checked",
+                    "The size could not be read, so how near the database is to its limit is UNKNOWN.\n"
+                    f"Cause: {cause}", reserved=True)
+        return 1
+    limit = config.DB_SIZE_LIMIT_BYTES
+    total = sum(size for _name, size in sizes)
+    told = set((last or {}).get("told") or [])
+    kept = {level for level in told if total * 100 > limit * (level - 1)}          # the rest are re-armed
+    due = {level for level in DB_SIZE_LEVELS if total * 100 >= limit * level} - kept
+    text = _db_size_text(sizes, limit, last)
+    log.info("database size: %s bytes, %.2f%% of the limit%s", f"{total:,}", 100 * total / limit,
+             f"; alert due at {max(due)}%" if due else "")
+    if dry_run:
+        log.info("dry run, nothing sent or saved:\n%s", text)
+        return 0 if readable else 1
+    went = bool(due) and _notify(f"⚠ Database size has reached {max(due)}% of its limit", text, reserved=True)
+    if not readable:        # which levels were told is unknown: never overwrite the record with a guess
+        log.error("database size: the record of what was already emailed could not be read (cause above)")
+        if due:
+            return 0 if went else 1
+        _notify("⚠ Database size check is incomplete",
+                "The record of what was already emailed could not be read from the database (the Cron Watch run log "
+                f"has the cause).\n\n{text}", reserved=True)
+        return 1
+    record = {**last, "total": total, "told": sorted(kept | due if went else kept),
+              "unsent": bool(due) and not went}
+    if went:
+        record.update(emailed_total=total, emailed_at=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()))
+    if not web_store.record_check(DB_SIZE_CHECK, record):
+        log.error("database size: the result was not recorded (cause above); the next run judges from the old record")
+    return 1 if due and not went else 0
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     ap = argparse.ArgumentParser(description=__doc__)
@@ -446,11 +539,21 @@ def main() -> int:
         log.error("IG reconciliation heartbeat check failed: %s", exc)
         _notify("⚠ IG reconciliation could not be checked", f"{type(exc).__name__}: {exc}", reserved=True)
         reconciler = 1
+    size = 0
+    try:
+        size = check_db_size(dry_run=a.dry_run)
+    except Exception as exc:
+        log.error("database size check failed: %s: %s", type(exc).__name__, exc)
+        if not a.dry_run:
+            _notify("⚠ Database size could not be checked", f"{type(exc).__name__}: {exc}", reserved=True)
+        size = 1
     if failing:
         log.error("%d job(s) NEWLY failing or stale", failing)
     if reconciler:
         log.error("IG reconciliation (not a scheduled job): newly stopped, or could not be checked")
-    return 1 if failing or reconciler else 0
+    if size:
+        log.error("database size (not a scheduled job): could not be checked, or its email did not go")
+    return 1 if failing or reconciler or size else 0
 
 
 if __name__ == "__main__":

@@ -629,7 +629,19 @@ is ever written to ChangeRequests by this tool.
 
 ## 7. Database size
 
-Free-tier allowance is 500 MB. At 2026-08-23 it is **399 MB** after pruning.
+Free-tier allowance is 500 MB. At 2026-08-23 it was **399 MB** after pruning; on 2026-12-28 all databases together
+were 494,852,917 bytes (read only).
+
+**Size alert (P-371).** Cron Watch (`run_cron_watch.check_db_size`), once a UTC day, sums `pg_database_size` over every
+database and compares it with `config.DB_SIZE_LIMIT_BYTES` (500,000,000). It emails on first reaching 95, 98 and
+100 per cent (one email, naming the highest, if several are reached at once), with the bytes per database, the total,
+the headroom for 500 MB and for 500 MiB, and the change since the last size email. A level is told again only after
+the size has fallen to 1 point of the limit below it (95 re-arms at 470,000,000 bytes). The record is
+`web_json_store` key `check:db_size` (`web_store.record_check`), written at each reading; later runs that day log
+the recorded figure and read nothing, so a level reached after the reading is told the next day. The run goes red when
+the size cannot be read (emailed with the cause), the record cannot be read and nothing is due (emailed), or a due
+email did not go; a failed reading and an unsent email are tried again the next hour. `--dry-run` reads, logs the
+figures, sends and saves nothing.
 
 ```sql
 select pg_size_pretty(pg_database_size(current_database()));
@@ -672,7 +684,7 @@ The website's Gmail fallback for password emails is not recorded.
 
 `app_config` key `alert_emails:<day>` holds one count for every alert bucket: at most 10 a UTC day in all, and 10 per
 bucket. Ordinary alerts stop when 6 have gone; reserved ones may use all 10: Cron Watch FAILING and STOPPED RUNNING, IG
-reconciliation stopped or not checkable, report triggers unaccounted for, an aborted Order Bridge pass, trading state audit findings, a stale or
+reconciliation stopped or not checkable, the database size alerts, report triggers unaccounted for, an aborted Order Bridge pass, trading state audit findings, a stale or
 unreadable published snapshot, and an IG login code or configuration fault. The same subject goes once a day to the same
 recipients (two account holders with one subject each get it). The count
 is read then written, not locked, so the limit is approximate. Never counted or capped: order-not-placed, trade and

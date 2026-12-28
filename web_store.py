@@ -25,6 +25,7 @@ import json
 import os
 import logging
 import threading
+from datetime import datetime, timezone
 
 log = logging.getLogger("web_store")
 
@@ -196,6 +197,16 @@ def read_json_store_revision(store_key: str):
 def save_json_store(store_key: str, payload) -> bool:
     """Unconditional compatibility upsert used for reference caches and explicit migrations."""
     return save_json_store_versioned(store_key, payload) is not None
+
+
+# ── Check results ──────────────────────────────────────────────────────────────────────────────────────
+CHECK_KEY = "check:{}"              # web_json_store: one document per check, its last result
+
+
+def record_check(name: str, result: dict) -> bool:
+    """Store a check's last result, stamped `at` (UTC). False when it was not stored; the cause is logged."""
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return save_json_store(CHECK_KEY.format(name), {**result, "at": at})
 
 
 # ── Batch activity ───────────────────────────────────────────────────────────────────────────────────

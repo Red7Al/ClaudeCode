@@ -82,7 +82,7 @@ MUTANTS = [
     m('reconcile_told_always_saved', 'run_cron_watch.py', '    if went:                                        # not told', '    if True:                                        # not told'),
     m('reconcile_stopped_not_reserved', 'run_cron_watch.py',
       'step reconcile_fills.py --apply",\n                reserved=True)', 'step reconcile_fills.py --apply")'),
-    m('main_ignores_reconciler', 'run_cron_watch.py', 'return 1 if failing or reconciler else 0', 'return 1 if failing else 0'),
+    m('main_ignores_reconciler', 'run_cron_watch.py', 'return 1 if failing or reconciler or size else 0', 'return 1 if failing or size else 0'),
     m('account_request_kind_lost', 'run_cron_watch.py', 'html="<pre>" + _html.escape(body) + "</pre>", kind="account_request")', 'html="<pre>" + _html.escape(body) + "</pre>")'),
     # ---- other reserved alerts ----
     m('stale_snapshot_not_reserved', 'check_snapshot_publication.py', 'days stale", detail, alert, reserved=True)', 'days stale", detail, alert)'),

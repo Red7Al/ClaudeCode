@@ -288,6 +288,7 @@ def test_cron_watch_main_fails_when_the_reconciler_has_stopped(monkeypatch):
         if hasattr(cw, name):
             monkeypatch.setattr(cw, name, lambda *a, **k: 0)
     monkeypatch.setattr(cw, "check_reconcile", lambda dry_run=False: 1)
+    monkeypatch.setattr(cw, "check_db_size", lambda dry_run=False: 0)
 
     assert cw.main() == 1
 

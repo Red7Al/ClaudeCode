@@ -1,4 +1,4 @@
-name: Cron Watch (job failures + account requests — 2026-12-19)
+name: Cron Watch (job failures + account requests + database size — 2026-12-28)
 
 # Tells somebody when a scheduled job fails, stops running, or recovers.
 #
