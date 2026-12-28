@@ -256,12 +256,13 @@ def run(user=None, on_date=None, apply=False, require_window=True, now=None, win
     try:
         from hvf_web import server, web_users as _wu
         import ig_shim
+        import trading_limits
         from db_pool import get_db
         user = user or server._OWNER
         on_date = str(on_date or today_utc())
         summary["date"] = on_date
         limits = (_wu.get_settings(user) or {}).get("limits") or {}
-        summary["enabled"] = str(limits.get(SETTING) or "") in ("1", "True", "true")
+        summary["enabled"] = trading_limits.auto_close_on(limits.get(SETTING))
         if ig_shim.session_for(user) is None:
             log.warning("no IG credentials for %s; nothing to do", user)
             return summary

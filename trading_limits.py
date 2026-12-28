@@ -48,6 +48,12 @@ import logging
 log = logging.getLogger("trading_limits")
 
 
+def auto_close_on(value) -> bool:
+    """Whether a stored auto_close_failed_opens limit means ON. The one reading of it, shared by
+    auto_close_failed_opens (which closes positions) and the settings page (which shows the box)."""
+    return str(value or "") in ("1", "True", "true")
+
+
 def limit_defaults() -> dict:
     """Code defaults for a user's personal trading limits, sourced from config.py so they track the shared
     engine's baseline. Mirrors hvf_web/server.py's _limit_defaults() — kept minimal here (just the fields

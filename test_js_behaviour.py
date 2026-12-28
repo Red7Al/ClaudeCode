@@ -3024,10 +3024,16 @@ def test_it_defaults_to_off_by_being_absent_rather_than_false():
     touched it has no key at all -- which auto_close_failed_opens.py reads as off. Both paths are off,
     which is the only safe default for something that sells."""
     import pathlib
+
+    import trading_limits
     src = pathlib.Path("auto_close_failed_opens.py").read_text(encoding="utf-8")
 
-    assert 'str(limits.get(SETTING) or "") in ("1", "True", "true")' in src, (
-        "anything other than an explicit 1/True must read as OFF")
+    assert "trading_limits.auto_close_on(limits.get(SETTING))" in src, (
+        "the auto-closer and the settings page read the setting through one function")
+    for off in (None, "", 0, "0", False, "no", "on", 2):
+        assert not trading_limits.auto_close_on(off), f"anything other than an explicit 1/True must read as OFF: {off!r}"
+    for on in (1, "1", True, "true"):
+        assert trading_limits.auto_close_on(on), on
 
 
 # ── Every element the client reaches for must exist (P-29 / P-30, user 2026-09-06) ────────────────────

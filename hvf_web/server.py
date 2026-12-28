@@ -630,6 +630,8 @@ def _limit_defaults() -> dict:
             # user preference must never be able to mark a broken target level as valid. Mirrors
             # trading_limits.limit_defaults() -- the two default sets are asserted equal by a test.
             "max_risk_reward": 0.0,
+            # P-398: a key missing here is dropped on load, and the page box then cannot show what is stored.
+            "auto_close_failed_opens": 0,            # off unless the user turns it on
             "min_quality": int(getattr(_cfg, "MIN_PUBLISH_QUALITY", 25)),
             "min_trade": float(getattr(_cfg, "MIN_TRADE", 25)),
             "min_volume_score": int(getattr(_cfg, "MIN_VOLUME_SCORE", 1)),   # personal VolumeScore floor (user 2026-07-27, P-03) — default 1
@@ -678,6 +680,9 @@ def _limit_defaults() -> dict:
 def _user_limits(s: dict) -> dict:
     d = _limit_defaults()
     d.update({k: v for k, v in (s.get("limits") or {}).items() if k in d})
+    # P-398: the box shows what auto_close_failed_opens will act on; a stored "0" must not arrive as ticked.
+    import trading_limits
+    d["auto_close_failed_opens"] = int(trading_limits.auto_close_on(d["auto_close_failed_opens"]))
     return d
 
 
@@ -834,7 +839,7 @@ def api_config():
                 cur[k] = float(v)
         for k in ("min_quality", "min_volume_score", "require_above_vwap", "require_atr_expanding", "max_trades_per_instrument_per_day", "bounce_lookback_hours",
                   "adaptive_filters", "rebalance_weeks", "max_open", "wo_lifespan_days",
-                  "let_winners_run", "let_winners_run_trail", "let_winners_run_stop"):
+                  "let_winners_run", "let_winners_run_trail", "let_winners_run_stop", "auto_close_failed_opens"):
             v = b.get(k)
             if isinstance(v, (int, float)) and v >= 0:
                 cur[k] = int(v)
