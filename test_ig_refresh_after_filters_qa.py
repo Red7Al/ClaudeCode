@@ -14,10 +14,10 @@ _FUNCS = ("saveStatus", "saveLimits", "renderIgAccount", "showIgPanel", "loadOrd
           "paintOrderFilterAudit", "loadPositionFilterAudit", "paintPositionBreach", "_whyHead")
 
 _PREAMBLE = textwrap.dedent("""
-    global.AUTH = "token"; global.MY_LIMITS = {}; global.WIN = null;
+    global.AUTH = "token"; global.MY_LIMITS = {auto_close_failed_opens: 0}; global.WIN = null;
     const EL = {};
     const mk = id => ({id, innerHTML: "", textContent: "", value: "", checked: false, disabled: false,
-                       className: "", style: {}, classList: {toggle(){}, contains(){ return false; }}});
+                       className: "", style: {}, dataset: {}, classList: {toggle(){}, contains(){ return false; }}});
     global.$ = id => EL[id] || (EL[id] = mk(id));
     global.document = {querySelectorAll: () => []};
     const _esc = s => String(s ?? ""), disp = t => String(t || ""), nm40 = n => String(n || "");

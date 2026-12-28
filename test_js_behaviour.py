@@ -4029,7 +4029,7 @@ def _save_limits_preamble(ok: str) -> str:
     control so the IN-FLIGHT state can be observed before the round trip completes."""
     return textwrap.dedent(f"""
         global.AUTH = "token";
-        global.MY_LIMITS = {{}};
+        global.MY_LIMITS = {{auto_close_failed_opens: 0}};
         // saveLimits' success branch reads WIN. Without it Node raises a ReferenceError INSIDE the .then,
         // the .catch swallows it, and the run ends on "Save failed." -- which looks exactly like a product
         // bug and is purely a missing stub. Left named so the next reader does not re-diagnose it.
@@ -4037,7 +4037,7 @@ def _save_limits_preamble(ok: str) -> str:
         const msgs = [];
         global.$ = (id) => {{
             if (id.indexOf("lim-msg") === 0) return {{style: {{}}, set textContent(v) {{ msgs.push(v); }}}};
-            if (id.indexOf("lim-") === 0) return {{value: "1", checked: true}};
+            if (id.indexOf("lim-") === 0) return {{value: "1", checked: true, dataset: {{}}}};
             return null;
         }};
         let release;
@@ -4275,12 +4275,12 @@ def test_a_save_that_never_reaches_the_server_also_clears_the_hourglass():
     src = _extract("saveStatus") + "\n" + _extract("saveLimits")
     preamble = textwrap.dedent("""
         global.AUTH = "token";
-        global.MY_LIMITS = {};
+        global.MY_LIMITS = {auto_close_failed_opens: 0};
         global.WIN = null;
         const msgs = [];
         global.$ = (id) => {
             if (id.indexOf("lim-msg") === 0) return {style: {}, set textContent(v) { msgs.push(v); }};
-            if (id.indexOf("lim-") === 0) return {value: "1", checked: true};
+            if (id.indexOf("lim-") === 0) return {value: "1", checked: true, dataset: {}};
             return null;
         };
         let reject;

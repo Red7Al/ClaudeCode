@@ -2055,6 +2055,13 @@ function saveLimits(){
   lim.require_above_vwap=$("lim-require_above_vwap").checked?1:0;
   lim.require_atr_expanding=$("lim-require_atr_expanding").checked?1:0;
   lim.auto_close_failed_opens=$("lim-auto_close_failed_opens").checked?1:0;
+  // P-398: this box arms the closing of real positions. Until the settings have loaded, an unticked box says
+  // nothing about his choice, so nothing is saved. Once loaded it is sent only when he has changed it, so a tab
+  // left open does not re-send an old tick; "unsettled" keeps it being sent while a change is unconfirmed.
+  if(!("auto_close_failed_opens" in MY_LIMITS)){saveStatus(["lim-msg","lim-msg3","lim-msg4"]).fail("Not saved: your settings have not loaded. Reload the page.");return;}
+  const box=$("lim-auto_close_failed_opens").dataset;
+  const sendBox=+box.unsettled>0||lim.auto_close_failed_opens!==(+MY_LIMITS.auto_close_failed_opens?1:0);
+  if(sendBox)box.unsettled=(+box.unsettled||0)+1; else delete lim.auto_close_failed_opens;
   lim.adaptive_filters=0;   // compatibility only; the unused Adaptive Filters UI has been removed
   lim.let_winners_run=($("lim-let_winners_run")||{}).checked?1:0;   // "Let winners run" report opt-in, default OFF (user 2026-08-02)
   const _er=$("lim-email_recipients"); if(_er)lim.email_recipients=(_er.value||"").split(",").map(x=>x.trim()).filter(Boolean);
@@ -2068,6 +2075,7 @@ function saveLimits(){
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({limits:lim})})
     .then(r=>{if(r.ok){_setMsg("Saved.",true);
       MY_LIMITS={...MY_LIMITS,...lim};
+      if(sendBox)box.unsettled-=1;
       // THE IG BREACH VERDICTS ARE DECIDED BY THESE FILTERS, so a saved change makes both panels stale --
       // "TX not meeting criteria" and "Orders not meeting criteria" would otherwise keep answering
       // against the settings as they were before the save (owner 2026-09-18). Invalidated rather than
