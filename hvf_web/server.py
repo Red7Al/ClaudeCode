@@ -836,7 +836,8 @@ def api_config():
     if "limits" in body:
         # PER-USER trading limits (user 2026-07-10): stored on the user's record. They gate THIS user's
         # own web actions (manual place-on-IG / pin-to-pre-orders) and their view — the shared automated
-        # engine + detection keep using the config.py baseline (one scan, one IG account).
+        # engine + detection keep using the config.py baseline (one scan, one IG account). Some limits the engine
+        # does read: max_trades_per_instrument_per_day is enforced before every new IG order (ig_shim, P-396).
         s = _wu.get_settings(name)
         cur = s.get("limits") or {}
         b = body["limits"] or {}

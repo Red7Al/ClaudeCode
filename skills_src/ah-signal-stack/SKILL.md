@@ -89,8 +89,9 @@ TRIGGERED halves it (the breakout is the price vote).
   (MAX_SPREAD_TO_STOP_RATIO); 15 retries × 20s.
 - **Tight-stop guard**: stop ≥ 0.5% of price on instruments ≥ 500pt (the SNDK noise-stop
   class).
-- **Caps**: 5 trades/instrument/day (MAX_TRADES_PER_INSTRUMENT_PER_DAY); session caps
-  AUS 3 / UK 3 / US 4.
+- **Caps**: trades/instrument/day is the account's "Max trades per instrument / day", at most 5
+  (MAX_TRADES_PER_INSTRUMENT_PER_DAY), checked before every new IG order including working orders
+  (`ig_shim._daily_cap_refusal`, P-396); session caps AUS 3 / UK 3 / US 4 (market orders only).
 - **Intraday guard**: blocked if the instrument has moved > 2.0× ATR from today's open
   (INTRADAY_GUARD_ATR_MULTIPLIER).
 

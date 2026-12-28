@@ -883,6 +883,16 @@ _UNCHECKED_ACTION = (
     "positions for this instrument first; place it by hand from the details below only if it is not there.")
 _MISSED_TRADE_CLASSES = [
     # (class, substring matched in reason, corrective action)
+    # P-396, ig_shim._daily_cap_refusal. FIRST: each names its own cause, so a quoted word cannot reclassify it.
+    ("TRADE_CAP_UNREAD", "daily trade cap could not be checked",
+     "No order was sent to IG: it could not be checked (the cause is named above) how many times this instrument has "
+     "been traded today against your Max trades per instrument / day. Check IG working orders, positions and today's "
+     "deals for this instrument first; then place it by hand from the details below only if you are within your cap. "
+     "If the saved value is named as the cause, save it again under Configuration."),
+    ("TRADE_CAP", "max trades per instrument / day reached",
+     "No order was sent to IG: this account has already reached its Max trades per instrument / day for this "
+     "instrument today (UTC). The setting is under Configuration; it cannot go above 5. Placing it by hand would go "
+     "beyond the cap."),
     # Order request failed AFTER it may have reached IG (owner 2026-11-14): three distinct classes, listed FIRST so a word
     # in the quoted cause can never reclassify them, and so one state's alert never dedupes away another's escalation.
     # A ticker in no scanned market (owner 2026-12-14, P-140): a fixed state, so no "later pass will retry".
@@ -1038,6 +1048,8 @@ _ORDER_HEADINGS = {
     "WRONG_INSTRUMENT": ("ORDER DETAILS (instrument not confirmed -- find it on IG by name, then check IG working orders "
                          "and positions before placing anything)"),
     "RISK_CAP": "ORDER DETAILS (not ordered on purpose -- placing it yourself would risk more than the cap)",
+    "TRADE_CAP": "ORDER DETAILS (not ordered on purpose -- placing it yourself would go beyond your daily cap)",
+    "TRADE_CAP_UNREAD": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",
 }
 
 

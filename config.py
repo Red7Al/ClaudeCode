@@ -775,6 +775,7 @@ SESSION_TRADE_CAPS = {"AUS": 3, "UK": 3, "US": 4}
 # Per-INSTRUMENT daily trade cap — stops over-concentration in one name
 # (e.g. 3x USDJPY in a single Asia session, which ate the budget on 2026-06-09).
 # Raised 2 → 5 (user 2026-06-12 — XAUUSD blocked at 2/2 with valid signals).
+# The ceiling for a user's own "Max trades per instrument / day" (P-396, ig_shim._daily_cap_refusal).
 MAX_TRADES_PER_INSTRUMENT_PER_DAY = 5
 
 # Trade-open email recipients (user 2026-06-09). Sent via Yahoo SMTP (trade_email.py,

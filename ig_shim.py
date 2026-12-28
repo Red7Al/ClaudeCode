@@ -23,6 +23,9 @@
 #
 # Version History:
 # ----------------------------------------------------------------------------------------------------------------------
+# P-396   2026-12-28              (owner "8 - yes") "Max trades per instrument / day" is enforced before every new IG order
+#                                 (market, working order, WATCHING promotion), per account, ticker and UTC day, at
+#                                 min(saved, 5). An unreadable setting or count sends nothing and emails the holder.
 # P-375   2026-12-28              place_working_order refuses the order, and emails the account holder, when our record of open
 #                                 positions or pending orders cannot be read (was: a warning, and the order was placed).
 # P-175   2026-12-18              get_open_positions / get_working_orders return a list only when IG answered 200 with a list
@@ -1300,24 +1303,29 @@ def _order_gate(ticker, session_name, bull, market=None, location=None):
         return f"market gate failed closed: the trade gate raised {type(e).__name__}"
 
 
-def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True, user_id=""):
+def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True, user_id="",
+                    daily_cap=False):
     """Refuse an order on the gate: record why for the order page, log it (ERROR when it failed closed, INFO otherwise)
     and, only for a fail-closed or no-market refusal and email=True, email the account holder the order details
     (CLAUDE.md failed-order alert rule; one email per ticker/direction/day, owner 2026-12-15, P-141). No IG call, no
     get_epic. The ERROR line is public (Actions logs): it names no instrument and no raw exception text; the page
     (LAST_ORDER_SKIP) and the email carry the cause.
-    With no known account holder (recipients empty) the owner alone is told, with no order details (security SME)."""
+    With no known account holder (recipients empty) the owner alone is told, with no order details (security SME).
+    daily_cap (P-396): a refusal by _daily_cap_refusal, always emailed; its values are not logged in Actions."""
     LAST_ORDER_SKIP[ticker] = why
     failed_closed = why.startswith("market gate failed closed")
     if failed_closed:
         _kind = re.search(r"\b\w*(?:Error|Exception)\b", why)
         log.error(f"<instrument>: order refused, market gate failed closed"
                   f"{f' ({_kind.group(0)})' if _kind else ''}; the cause is on the order page and in the alert email.")
+    elif daily_cap:
+        log.info(f"{hide(ticker)}: order refused by the daily trade cap"
+                 + ("" if in_actions() else f" -- {why}"))     # the count and cap are the user's own values (P-178)
     else:
         # `why` can quote the instrument itself (config_store.no_market_reason: "market of <ticker> unknown ...").
         log.info(f"{hide(ticker)}: {hide_in(why, ticker)}.")
     from config_store import NO_MARKET_NEEDLE
-    if (failed_closed or NO_MARKET_NEEDLE in why) and email:
+    if (failed_closed or NO_MARKET_NEEDLE in why or daily_cap) and email:
         try:
             from notify import alert_missed_trade
             if not recipients:
@@ -1326,7 +1334,80 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
             alert_missed_trade(ticker, direction, why, signal_summary, recipients=recipients, email=True,
                                order=order, user_id=user_id)
         except Exception as e:
-            log.error(f"<instrument>: market-gate refusal email failed ({type(e).__name__}) -- the reason is on the order page")
+            log.error(f"<instrument>: {'daily-cap' if daily_cap else 'market-gate'} refusal email failed "
+                      f"({type(e).__name__}) -- the reason is on the order page")
+
+
+class _BadCapSetting(ValueError):
+    """The saved daily cap cannot be used. The text is our own, so it is safe to quote in an email."""
+
+
+def _saved_daily_cap(ids: list) -> int:
+    """min(saved, MAX_TRADES_PER_INSTRUMENT_PER_DAY) for the account's "Max trades per instrument / day"; unset or 0
+    is the maximum. Reads the stored user settings themselves and RAISES when they cannot be read: web_users falls back
+    to a local copy and then to defaults, which would read as "unset" (P-396)."""
+    import web_store
+    available, users, _revision = web_store.read_json_store_versioned("web_users")
+    if not available or not isinstance(users, dict):
+        raise _BadCapSetting("the stored user settings could not be read")
+    saved = None
+    for name in ids:       # the account's login name and profile ids; only the login has a user record
+        if name in users:
+            saved = (((users[name] or {}).get("settings") or {}).get("limits") or {}).get(
+                "max_trades_per_instrument_per_day")
+    if saved is None:
+        return MAX_TRADES_PER_INSTRUMENT_PER_DAY
+    if isinstance(saved, bool) or not isinstance(saved, (int, float)) or saved < 0 or not float(saved).is_integer():
+        raise _BadCapSetting(f"the saved Max trades per instrument / day is {saved!r}, not a whole number of 0 or more")
+    return min(int(saved) or MAX_TRADES_PER_INSTRUMENT_PER_DAY, MAX_TRADES_PER_INSTRUMENT_PER_DAY)
+
+
+def _trades_today(ticker: str, user_ids: list, replacing: str = None) -> int:
+    """The account's distinct IG deals on `ticker` opened or filled this UTC day, plus PENDING orders sent this day,
+    across positions, trade_log (a partial close is the same deal) and working_orders. Paper, WATCHING, cancelled,
+    expired and deleted rows are not trades. `replacing`: the pending order a new one is about to replace. A failed
+    read RAISES (P-396)."""
+    since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    db = get_db()
+    try:
+        return int(db.run(
+            """select count(distinct d.k) from (
+                   select coalesce(deal_id, 'p:' || cast(id as text)) as k from positions
+                     where ticker = :t and cast(user_id as text) = any(:ids)
+                       and not coalesce(paper_trade, false) and opened_at >= :since
+                   union all
+                   select coalesce(deal_id, 't:' || cast(id as text)) from trade_log
+                     where ticker = :t and cast(user_id as text) = any(:ids)
+                       and not coalesce(paper_trade, false) and opened_at >= :since
+                   union all
+                   select coalesce(fill_deal_id, deal_id, 'w:' || cast(id as text)) from working_orders
+                     where ticker = :t and user_id = any(:ids) and not coalesce(paper_trade, false)
+                       and ((status = 'FILLED' and filled_at >= :since) or (status = 'PENDING' and placed_at >= :since))
+               ) d where d.k <> coalesce(cast(:skip as text), '')""",
+            t=ticker, ids=list(user_ids), since=since, skip=replacing)[0][0])
+    finally:
+        db.close()
+
+
+def _daily_cap_refusal(ticker: str, user_id: str, replacing: str = None) -> Optional[str]:
+    """THE daily-cap check, asked before every new order sent to IG (P-396, owner 2026-12-28 "8 - yes"). None when
+    one more trade is within the account's cap, else the refusal reason: the cap is reached, or it cannot be checked."""
+    what = "the login/profile bindings could not be read"
+    try:
+        ids = _account_scope.identities_for_order(user_id)
+        what = "the saved Max trades per instrument / day could not be read"
+        cap = _saved_daily_cap(ids)
+        what = "our record of today's trades could not be read"
+        n = _trades_today(ticker, ids, replacing)
+    except Exception as e:
+        cause = str(e) if isinstance(e, _BadCapSetting) else f"{what} ({type(e).__name__})"
+        detail = "a bad saved value" if isinstance(e, _BadCapSetting) else hide_in(e, ticker)   # the value stays out
+        log.error(f"{hide(ticker)}: the daily trade cap could not be checked, {what} ({type(e).__name__}): {detail}")
+        return f"daily trade cap could not be checked: {cause} -- nothing sent to IG"
+    if n >= cap:
+        return (f"max trades per instrument / day reached: {n} of {cap} trades on {ticker} today (UTC) "
+                f"-- nothing sent to IG")
+    return None
 
 
 def calculate_position_size(epic: str, stop_distance: float,
@@ -3033,6 +3114,7 @@ def check_circuit_breakers(user_id: str, ticker: str, session_name: str = None,
            trigger there is no need to check price spread"). HVF working orders are pending STOP
            orders at the pattern's own entry/stop/target, so the spread at scan time doesn't gate
            them — set by place_working_order (the HVF path).
+        4. Per-session daily trade cap. (The per-instrument daily cap is _daily_cap_refusal, P-396.)
 
     Returns:
         (True, "OK")           — trade is allowed
@@ -3123,9 +3205,8 @@ def check_circuit_breakers(user_id: str, ticker: str, session_name: str = None,
         except Exception as e:
             log.warning(f"Spread check failed for {ticker}: {e}")
 
-    # Checks 4 & 5 — per-instrument and per-session daily trade caps.
-    # Stops one instrument (e.g. 3x USDJPY) or one session (Asia) consuming the
-    # whole day's budget and starving higher-conviction later setups. One query.
+    # Check 4 — per-session daily trade cap (the per-instrument cap is _daily_cap_refusal, P-396).
+    # Stops one session (Asia) consuming the whole day's budget and starving higher-conviction later setups.
     # Counts ALL of today's trade intents:
     #   trade_log       trades opened today and already closed
     #   positions       trades opened today and still open (was MISSING — caps
@@ -3137,23 +3218,13 @@ def check_circuit_breakers(user_id: str, ticker: str, session_name: str = None,
         grp = session_name.split("_")[0].upper() if session_name else None
         db = get_db()
         try:
-            inst_n, sess_n = db.run(
+            sess_n = db.run(
                 # ALL THREE SUB-SELECTS ARE OWNER-SCOPED (2026-09-12). Another user's trade must not
-                # consume this account's per-instrument or per-session cap -- the accounts are
-                # separate at IG (ig_shim.session_for) and their books have no bearing on each other.
+                # consume this account's per-session cap -- the accounts are separate at IG
+                # (ig_shim.session_for) and their books have no bearing on each other.
                 # Note the two parameters: working_orders.user_id is TEXT and carries both identity
                 # namespaces, while positions/trade_log.user_id are UUID. See account_scope.
                 """select
-                     (select count(*) from trade_log
-                        where ticker = :t and date(opened_at) = current_date
-                          and user_id = any(:uids))
-                   + (select count(*) from positions
-                        where ticker = :t and date(opened_at) = current_date
-                          and user_id = any(:uids))
-                   + (select count(*) from working_orders
-                        where ticker = :t and status = 'PENDING'
-                          and date(placed_at) = current_date
-                          and user_id = any(:ids)),
                      (select count(*) from trade_log
                         where session like :g and date(opened_at) = current_date
                           and user_id = any(:uids))
@@ -3164,14 +3235,11 @@ def check_circuit_breakers(user_id: str, ticker: str, session_name: str = None,
                         where session like :g and status = 'PENDING'
                           and date(placed_at) = current_date
                           and user_id = any(:ids))""",
-                t=ticker, g=(grp + "%") if grp else "%",
+                g=(grp + "%") if grp else "%",
                 ids=_account_scope.row_identities(), uids=_account_scope.row_profile_ids()
-            )[0]
+            )[0][0]
         finally:
             db.close()
-        if inst_n >= MAX_TRADES_PER_INSTRUMENT_PER_DAY:
-            return False, (f"Per-instrument daily cap: {ticker} already traded "
-                           f"{inst_n}/{MAX_TRADES_PER_INSTRUMENT_PER_DAY} today")
         if grp:
             cap = SESSION_TRADE_CAPS.get(grp, MAX_TRADES_PER_SESSION)
             if sess_n >= cap:
@@ -3185,7 +3253,7 @@ def check_circuit_breakers(user_id: str, ticker: str, session_name: str = None,
         try:
             from notify import alert_system_error
             alert_system_error(session=session_name or "TRADING", component="check_circuit_breakers",
-                               summary=f"Trade-cap check failed for {ticker} — caps not enforced this attempt",
+                               summary=f"Session trade-cap check failed for {ticker} — session cap not enforced this attempt",
                                detail=str(e))
         except Exception:
             pass
@@ -3232,12 +3300,12 @@ def open_trade(
                          "entry": None, "stop": None, "limit": None}, user_id=user_id)
         return None
 
-    # Step 1 — Circuit breakers (session_name enables per-session + per-instrument caps)
+    # Step 1 — Circuit breakers (session_name enables the per-session cap)
     ok, reason = check_circuit_breakers(user_id, ticker, session_name)
     if not ok:
         log.warning(f"Trade blocked — circuit breaker: {reason}")
-        # Clear "tradeable signal not placed" alert — covers per-session/per-instrument
-        # caps, daily-loss, max-positions, wide-spread (user 2026-06-09: make cap blocks
+        # Clear "tradeable signal not placed" alert — covers the per-session
+        # cap, daily-loss, max-positions, wide-spread (user 2026-06-09: make cap blocks
         # impossible to miss). Shows the reason + the signals that fired.
         try:
             from notify import alert_missed_trade
@@ -3425,6 +3493,15 @@ def open_trade(
             alert_missed_trade(ticker, direction, reason, signal_summary)
         except Exception:
             pass
+        return None
+
+    # The per-instrument daily cap (P-396): after the market checks, so the email carries the epic and final stop.
+    _why = _daily_cap_refusal(ticker, user_id)
+    if _why:
+        _refuse_on_gate(ticker, direction, _why, signal_summary, _profile_recipients({"user_id": user_id}),
+                        {"ticker": ticker, "epic": epic, "direction": direction, "otype": "MARKET", "size": size,
+                         "entry": "market price", "stop": f"{stop_distance} points from the fill",
+                         "limit": f"{limit_distance} points from the fill"}, user_id=user_id, daily_cap=True)
         return None
 
     # Step 5 — Live trade: build and submit order
@@ -4085,6 +4162,21 @@ def place_working_order(
             proximity_pct = WO_PROXIMITY_PCT
     proximity_pct = float(proximity_pct or WO_PROXIMITY_PCT)
 
+    def _unsent_order(epic=None):
+        """What the order would have carried, for a refusal made before IG's units and order type are known."""
+        _expiry = datetime.now(timezone.utc) + timedelta(days=good_till_days)
+        _let_run = bool(let_run and LIVE_LET_WINNERS_RUN_ENABLED)   # as the placement path decides it
+        order = {"ticker": ticker, "direction": direction, "otype": "STOP/LIMIT", "size": size,
+                 "entry": entry_level, "stop": stop_level, "limit": None if _let_run else limit_level,
+                 "target": limit_level, "let_run": _let_run, "good_till": _good_till_str(_expiry), **(setup or {})}
+        order["epic"] = epic or order.get("epic") or "not looked up: the order was refused before the lookup"
+        return order
+
+    def _refuse_over_cap(why, order):
+        """P-396: the daily cap refused a new order. Returns None, place_working_order's "not placed"."""
+        _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, user_id=user_id, daily_cap=True)
+        return None
+
     def _refuse_unchecked(what, e):
         """A read the duplicate checks need failed: no order (P-368, P-375; owner 2026-11-14: check it is not there
         first). `what` names the read. Returns None, place_working_order's "not placed"."""
@@ -4096,13 +4188,8 @@ def place_working_order(
         to, summary = recipients, signal_summary
         try:
             from notify import alert_missed_trade
-            # What the order would have carried. The epic is looked up only after this check: the caller's, if it sized one.
-            _expiry = datetime.now(timezone.utc) + timedelta(days=good_till_days)
-            _let_run = bool(let_run and LIVE_LET_WINNERS_RUN_ENABLED)   # as the placement path decides it
-            order = {"ticker": ticker, "direction": direction, "otype": "STOP/LIMIT", "size": size,
-                     "entry": entry_level, "stop": stop_level, "limit": None if _let_run else limit_level,
-                     "target": limit_level, "let_run": _let_run, "good_till": _good_till_str(_expiry), **(setup or {})}
-            order["epic"] = order.get("epic") or "not looked up: the order was refused before the lookup"
+            # The epic is looked up only after this check: the caller's, if it sized one.
+            order = _unsent_order()
             if not to:   # no known holder: the owner only, with no order details (as _refuse_on_gate)
                 from config import EMAIL_RECIPIENTS
                 to, summary, order = list(EMAIL_RECIPIENTS), "", None
@@ -4136,14 +4223,24 @@ def place_working_order(
         existing = _get_pending_working_order(ticker, ids)
     except Exception as e:
         return _refuse_unchecked("our record of pending orders", e)
+    flip_within_cap = False
     if existing:
         # No epic (removed-row block / no mapping): neither delete the old order nor amend it blind.
-        if not get_epic(ticker):
+        epic = get_epic(ticker)
+        if not epic:
             log.error(f"{ticker}: pending order {existing['deal_id']} left untouched — not deleted or amended without an epic")
             _refuse_working_order_no_epic(ticker, direction, "amend or replace", signal_summary)
             return None
         if existing["direction"] != direction:
             # Direction flipped (e.g. funnel re-classified) — replace the order.
+            # The replacement is a new order, so the daily cap is asked BEFORE the old one is deleted (P-396):
+            # a refusal leaves the old order as it is. The one being replaced does not count against it.
+            if not paper_trade:
+                why = _daily_cap_refusal(ticker, user_id, replacing=existing["deal_id"])
+                if why:
+                    why += f"; the pending {existing['direction']} order was left in place, not replaced"
+                    return _refuse_over_cap(why, _unsent_order(epic))
+                flip_within_cap = True
             log.info(f"{ticker}: pending {existing['direction']} order exists but new signal is "
                      f"{direction} — deleting old order and placing fresh")
             delete_working_order(existing["deal_id"], reason=f"direction changed to {direction}")
@@ -4165,7 +4262,8 @@ def place_working_order(
                 existing["deal_id"], ticker, direction, entry_level, stop_level,
                 limit_level, existing, session_name, user_id, paper_trade=paper_trade)
 
-    # Step 1 — circuit breakers. NOT APPLIED to the HVF working-order path (user 2026-07-11):
+    # Step 1 — circuit breakers. The per-instrument daily cap IS applied, just before the order is sent (P-396).
+    # The others are NOT APPLIED to the HVF working-order path (user 2026-07-11):
     # circuit breakers gate the Multi-Factor Momentum trading only; HVF pending orders (a STOP at the
     # pattern's own entry/stop/target) are not gated by daily-loss/max-position/daily-cap checks.
     # (Was: check_circuit_breakers(user_id, ticker, session_name, skip_spread=True).)
@@ -4392,12 +4490,6 @@ def place_working_order(
     if not let_run:
         body["limitLevel"] = str(limit_level)
 
-    log.info(f"Placing working order: {direction} {otype} {size} x {ticker} (epic={epic}) | "
-             f"entry={entry_level} stop={stop_level} "
-             + (f"target={limit_level}" if not let_run
-                else f"NO take-profit, let winners run (target {limit_level} tracked for the stop) ")
-             + f"current={current} goodTill={body['goodTillDate']}")
-
     deal_ref = None
     # Every failure email carries the order so the user can place it by hand (owner 2026-11-14), and goes to the
     # holder of the IG account the order was for (owner 2026-11-14: "email recipients must be the account holder").
@@ -4406,6 +4498,18 @@ def place_working_order(
              "let_run": let_run, "good_till": body["goodTillDate"], **(setup or {}), "epic": epic}
     # The levels may already carry the factor size_working_order applied (setup); add the one applied here.
     order.update(_price_units(current, entry_level, (order.get("ig_scale") or 1.0) * usd_to_ig * scale))
+
+    # Not asked again after a direction flip: it was asked before the old order was deleted.
+    if not flip_within_cap:
+        why = _daily_cap_refusal(ticker, user_id)
+        if why:
+            return _refuse_over_cap(why, order)
+
+    log.info(f"Placing working order: {direction} {otype} {size} x {ticker} (epic={epic}) | "
+             f"entry={entry_level} stop={stop_level} "
+             + (f"target={limit_level}" if not let_run
+                else f"NO take-profit, let winners run (target {limit_level} tracked for the stop) ")
+             + f"current={current} goodTill={body['goodTillDate']}")
 
     def _uncertain(e):
         """The request may or may not have reached IG (timeout, 5xx, no deal reference, confirmation unreadable).
@@ -4747,6 +4851,14 @@ def _promote_watching_order(row) -> bool:
         "expiry":         "DFB",
         "forceOpen":      True,
     }
+    # P-396: the WATCHING row sent nothing yet; sending it is a new order. Refused, it stays WATCHING.
+    why = _daily_cap_refusal(ticker, user_id)
+    if why:
+        _refuse_on_gate(ticker, direction, why, str(sig_sum or ""), _profile_recipients(holder),
+                        {"ticker": ticker, "epic": epic, "direction": direction, "otype": real_otype, "size": size,
+                         "entry": body["level"], "stop": body["stopLevel"], "limit": body["limitLevel"],
+                         "good_till": body["goodTillDate"], "setup": "WATCHING"}, user_id=user_id, daily_cap=True)
+        return False
     try:
         resp     = session.post("/workingorders/otc", body=body, version="2")
         new_ref  = resp.get("dealReference")

@@ -16,7 +16,7 @@ re-check before quoting a value.
 | MIN_RISK_REWARD / DEFAULT_TARGET_RR | 3.0 | shared hard R:R floor |
 | MAX_SPREAD_PCT | 0.005 | spread < 0.5% of mid |
 | MAX_SPREAD_TO_STOP_RATIO | 0.5 | spread < half the stop distance |
-| MAX_TRADES_PER_INSTRUMENT_PER_DAY | 5 | per-name daily cap |
+| MAX_TRADES_PER_INSTRUMENT_PER_DAY | 5 | per-name daily cap; an account's saved number can only lower it (P-396) |
 | SESSION_TRADE_CAPS | AUS 3 / UK 3 / US 4 | per-session daily cap |
 | INTRADAY_GUARD_ATR_MULTIPLIER | 2.0 | block if moved > 2× ATR from open |
 | PA_CONFIRM_THRESHOLDS | equities ±40, crypto/FX lower | price-action verdict gate |

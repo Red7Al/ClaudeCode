@@ -38,6 +38,9 @@ Key behaviours (all in `ig_shim.py`):
 - `place_working_order` — places the pending order; a working order **consumes a trade slot** the
   moment it is placed. Includes a dedicated **GBX (pence) conversion** path for US stocks quoted
   on IG UK (reads `baseExchangeRate`).
+- **Daily cap** — before every new order (placement, WATCHING promotion, market order) `_daily_cap_refusal` applies
+  "Max trades per instrument / day" (at most 5) per account, ticker and UTC day (P-396). Amendments are exempt; a
+  direction flip is checked before the old order is deleted; a refused promotion stays WATCHING.
 - `update_working_order` — a **re-signal at new levels AMENDS** the existing order, never
   duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe, under every
   identity of the account: login name and bound profile ids, `account_scope.identities_for_order`). If those

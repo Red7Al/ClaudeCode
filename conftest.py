@@ -57,12 +57,15 @@ def _clear_account_scope_cache():
 @pytest.fixture
 def order_bindings(monkeypatch):
     """For tests of place_working_order with a faked database: the P-368 binding read answers (the id stands for
-    itself) and no open position is held (P-375: an unreadable positions table refuses the order). Without it the order
-    is refused before the duplicate checks, and a "nothing placed" test proves nothing."""
+    itself), no open position is held (P-375: an unreadable positions table refuses the order) and the daily cap is
+    not reached (P-396: an unreadable setting or count refuses it; test_p396_daily_cap.py tests the real reads).
+    Without it the order is refused, and a "nothing placed" test proves nothing."""
     import account_scope
     import ig_shim
     monkeypatch.setattr(account_scope, "identities_for_order", lambda uid: [uid])
     monkeypatch.setattr(ig_shim, "_open_position_deal", lambda ticker, ids: None)
+    monkeypatch.setattr(ig_shim, "_saved_daily_cap", lambda ids: 5, raising=False)
+    monkeypatch.setattr(ig_shim, "_trades_today", lambda *a, **k: 0, raising=False)
 
 
 @pytest.fixture(autouse=True)

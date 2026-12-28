@@ -67,8 +67,14 @@ The **Order Bridge** (`hvf_web/order_bridge.py`, cron `0 6-22/2 * * 1-5`) is the
 source. READY setups within the proximity band and above `bridge_min_quality` become IG working orders at
 the exact entry, with stop and target attached. A pass places nothing, and exits 1 naming the cause, when
 `working_orders`, IG's working orders or IG's open positions cannot be read (positions since 2026-12-17). These working orders do not pass `ig_shim.check_circuit_breakers`
-(exempt since 2026-07-11). Owner 2026-12-08: the daily loss limit is to apply to them, once `daily_pnl` is shown true;
+(exempt since 2026-07-11), except the daily cap below. Owner 2026-12-08: the daily loss limit is to apply to them, once `daily_pnl` is shown true;
 the open-position limit stays exempt. Decided, not built (`CLAUDE.md` Constraints).
+**Max trades per instrument / day** (P-396, owner 2026-12-28) is checked before every new IG order: market order,
+working order (Order Bridge and website) and WATCHING promotion (`ig_shim._daily_cap_refusal`). The cap is the account's
+saved number, never above 5; 0 or unset is 5. A trade is one IG deal opened or filled that UTC day, or a PENDING order
+placed that day (partial closes once; WATCHING, cancelled, expired, deleted and paper rows not at all). Amendments are
+exempt; a direction flip is checked before the old order is deleted, not counting that order. A refusal, or a setting or
+count that cannot be read, sends nothing to IG and emails the account holder the order.
 Lifecycle WATCHING → PENDING → FILLED / CANCELLED / EXPIRED lives in `working_orders`; only
 `working_order_state.classify` may interpret a row's absence from IG's book.
 

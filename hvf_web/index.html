@@ -998,7 +998,7 @@ input[type="date"]{color-scheme:dark;padding:6px 8px;border-radius:8px;font-fami
          trading limits) + IG working-order lifespan (now per-user, was an admin engine setting). Saved with
          your trading limits. -->
     <div class="card"><h4>My squeeze order controls</h4>
-      <div class="credrow"><span class="clabel">Max trades per instrument / day</span><input type="number" min="0" step="1" id="lim-max_trades_per_instrument_per_day" style="max-width:120px"></div>
+      <div class="credrow"><span class="clabel" title="The most trades on one instrument in one day (UTC), checked before every new order to IG, including Order Bridge and website orders. 0 or blank means 5; a higher number counts as 5.">Max trades per instrument / day</span><input type="number" min="0" step="1" id="lim-max_trades_per_instrument_per_day" style="max-width:120px"></div>
       <div class="credrow"><span class="clabel" title="How long your IG working orders stay live before expiring, in days. Your own setting (was admin-only).">IG working-order lifespan (days)</span><input type="number" min="1" step="1" id="lim-wo_lifespan_days" placeholder="28" style="max-width:120px"></div>
       <div class="credrow"><span class="clabel" title="How close price must be to the entry level (%) before a live IG order is placed. Setups further away are queued as WATCHING and placed automatically once price enters this band. Your own setting; default 1.5%.">Pre-order to IG threshold (%)</span><input type="number" min="0.1" max="10" step="0.1" id="lim-preorder_threshold_pct" placeholder="1.5" style="max-width:120px"></div>
       <button class="btn" style="margin-top:8px" onclick="saveLimits()">Save order controls</button>
