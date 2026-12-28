@@ -614,7 +614,7 @@ def test_a_refusal_emails_the_account_holder_the_order(monkeypatch, row, says):
     text = " ".join(str(x) for x in list(sent[0][0]) + list(sent[0][1].values()))
     assert sent[0][1]["recipients"] == ["holder@example.invalid"]
     for part in (f"Order NOT placed: {row[0]} BUY (WRONG_INSTRUMENT)", says, "ORDER DETAILS", "3100", "2950", "3600",
-                 "What to do: The IG market held for this ticker is not confirmed", "not an account size or stop problem",
+                 "What to do: IG's market for this ticker could not be confirmed as this instrument", "not an account size or stop problem",
                  "place it by hand"):
         assert part in text, part
     assert "minimum bet size" not in text and "2% of available balance" not in text
@@ -802,3 +802,22 @@ def test_the_yfinance_switch_is_put_back_to_what_it_was_not_to_the_default(monke
     assert ig_shim._yahoo_name("HAB.DE") == ""
     assert yf.config.debug.hide_exceptions is before
     assert ig_shim._YNAME_WHY["HAB.DE"].startswith(ig_shim._WHY_UNREACHABLE) and "HAB.DE" not in ig_shim._YNAME_CACHE
+
+
+SGO = ("SGO.PA", "EC.D.SGO.DAILY.IP", "Cie de St-Gobain", "Compagnie de Saint-Gobain S.A.")   # ig-integration 2026-12-08
+
+
+def test_the_saint_gobain_pair_is_what_lets_the_sweep_and_the_cache_accept_it(monkeypatch):
+    """P-110 (test-specialist 2026-12-14): the runbook's real-row sweep case for the SGO.PA pair. IG's own description
+    shares no core word with Yahoo's name, so the pair alone releases it; without the pair both refuse it."""
+    t, epic, desc, name = SGO
+    monkeypatch.setattr(ig_shim, "_yahoo_name", lambda t: name)
+    monkeypatch.setattr(ig_shim, "_epic_row", lambda t: ([(epic, desc, None)], None))
+    monkeypatch.setattr(ig_shim, "_epic_alert", lambda *a, **k: None)
+    assert not ig_shim._wrong_market(t, epic)
+    assert ig_shim.identity_verdict(*SGO) == "OK" and ig_shim.get_epic(t) == epic
+    monkeypatch.delitem(ig_shim._IDENTITY_CONFIRMED, t)
+    assert ig_shim.identity_verdict(*SGO) != "OK"
+    monkeypatch.setattr(ig_shim.session, "get", lambda *a, **k: {"markets": []})
+    monkeypatch.setattr(ig_shim, "get_db", lambda: pytest.fail("a refused row must not be rewritten"))
+    assert ig_shim.get_epic(t) is None

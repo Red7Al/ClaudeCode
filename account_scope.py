@@ -59,17 +59,22 @@ _lock = threading.Lock()
 _cache = {"at": 0.0, "map": None}
 
 
-def _load_bindings() -> dict:
+def _load_bindings(strict: bool = False) -> dict:
     """{login: (profile_id, ...)} from user_profiles.login. The database's answer is AUTHORITATIVE.
 
-    Never raises. _FLOOR applies ONLY when the binding table cannot be READ -- see the two cases below.
+    _FLOOR applies ONLY when the binding table cannot be READ -- see the two cases below. Never raises unless
+    `strict` (an order's duplicate checks), where a failed read is raised instead of answered from the floor.
     """
     try:
         from db_pool import get_db
         db = get_db()
         try:
             rows = db.run("select login, id from user_profiles "
-                          "where login is not null and btrim(login) <> ''") or []
+                          "where login is not null and btrim(login) <> ''")
+            if rows is None:
+                if strict:
+                    raise RuntimeError("the user_profiles read returned no result set")
+                rows = []
         finally:
             db.close()
         # THE FLOOR IS NOT MERGED OVER A SUCCESSFUL READ (2026-09-13). It used to be, and that made
@@ -93,6 +98,8 @@ def _load_bindings() -> dict:
             out[name] = tuple(sorted(ids))
         return out
     except Exception as exc:
+        if strict:
+            raise
         out = {k: tuple(v) for k, v in _FLOOR.items()}
         log.warning("could not read the login->profile bindings (%s); using the built-in floor only. "
                     "Scoping stays correct for %s and any other user is treated as unbound.",
@@ -134,6 +141,16 @@ def identities(login: str = None) -> list:
     if not name:
         return []
     return [name] + profile_ids(name)
+
+
+def identities_for_order(user_id) -> list:
+    """Every `user_id` value meaning the same account as `user_id` (a login name or a profile id), for the duplicate
+    checks before an order. Reads the bindings fresh and RAISES when they cannot be read: too few identities there
+    means a second live order (P-368)."""
+    found = _load_bindings(strict=True)
+    uid = str(user_id)
+    login = next((name for name, ids in found.items() if uid in ids), uid)
+    return sorted({uid, login, *found.get(login, ())})
 
 
 def owns_row(login: str, user_id) -> bool:

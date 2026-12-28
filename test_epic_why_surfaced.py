@@ -12,7 +12,7 @@ import pytest
 import ig_shim
 import notify
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 CAUSE = "the best IG match is not at the last close or has no IG price, so its identity is not confirmed"
 
@@ -72,10 +72,10 @@ def test_every_literal_reason_get_epic_gives_keeps_the_alert_in_the_same_class()
         assert notify._classify_missed_trade(f"No IG epic found -- {r}. Check epic_lookup")[0] == "NO_EPIC", r
 
 
-def test_the_size_path_still_classes_size_zero_with_the_cause():
+def test_the_size_path_classes_no_epic_with_the_cause():
     ig_shim._no_epic("AAPL", CAUSE)
     text = ig_shim.describe_size_skip("AAPL", None)
-    assert CAUSE in text and notify._classify_missed_trade(text)[0] == "SIZE_ZERO"
+    assert CAUSE in text and notify._classify_missed_trade(text)[0] == "NO_EPIC"
 
 
 def test_two_tickers_failing_in_turn_do_not_read_each_others_reason():

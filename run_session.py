@@ -344,7 +344,7 @@ def run_session_open(session_name: str):
             # missed trade that still pages.
             reason = _size_skip_reason(epic, ticker)
             log.warning(f"{ticker} ({direction}) — trade skipped at execution: {reason}")
-            alert_missed_trade(ticker, direction, reason, signal_str)
+            alert_missed_trade(ticker, direction, reason, signal_str, user_id=profile["user_id"])
             continue
 
         trade_result = open_trade(
@@ -699,7 +699,8 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
                                             f"skipped: {reason}")
                                 alert_missed_trade(
                                     ticker, sig["direction"], reason,
-                                    sig.get("signal_summary", f"[{session_name} rescan]"))
+                                    sig.get("signal_summary", f"[{session_name} rescan]"),
+                                    user_id=profile["user_id"])
                                 continue
 
                             from signals import conf_names

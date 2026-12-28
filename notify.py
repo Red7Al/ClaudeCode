@@ -895,12 +895,47 @@ _MISSED_TRADE_CLASSES = [
      "orders and positions for this instrument first; an earlier run may already have placed it. Then place the order "
      "by hand from the details below if you want it; a later Order Bridge pass will try again once the database "
      "answers."),
+    # P-368: the duplicate checks could not run. Before the classes below, so the quoted error cannot reclassify it.
+    ("BINDINGS_UNREAD", "login/profile bindings could not be read",
+     "No order was sent to IG: the database could not be read (the error is named above), so it could not be checked "
+     "whether this account already holds an order or position on this instrument. Check IG working orders and "
+     "positions for this instrument first; place it by hand from the details below only if it is not there."),
     ("ORDER_LIVE_AT_IG", "live at ig (deal",
-     "IG holds the order and it has been recorded; nothing to do unless the details look wrong."),
+     "IG holds this order: do NOT place it again. The reason above says whether our own record was written; if it "
+     "was not, our pages may not show it."),
     ("ORDER_NOT_PLACED", "not placed -- the request failed",
-     "IG holds no such order. The next Order Bridge pass will try again."),
+     "IG holds no such order: its working orders and open positions were both read after the request failed. A "
+     "later Order Bridge pass tries again only while the setup is still a candidate (a "
+     "report trigger: its trigger day or the next trading day). To be sure of it, check IG working orders and "
+     "positions for this instrument first, and place it yourself only if it is not there."),
     ("ORDER_UNKNOWN", "unknown -- the request failed",
      "IG's order list could not be read: open IG and check for the order BEFORE any retry."),
+    # First: its reason also says "size is 0" and quotes company names. ig_shim._IDENTITY is the needle.
+    ("WRONG_INSTRUMENT", "identity check: ",
+     "IG's market for this ticker could not be confirmed as this instrument (the reason above says why), so it was "
+     "refused and no order was sent. This is not an account size or stop problem. Check IG working orders and "
+     "positions for this instrument first; then, to take the trade, find the market on IG by the company's name, check it is the same listing and its price units, and place it by hand. If our cache "
+     "holds an epic for this ticker, do not use it until it has been checked (docs/OPS_RUNBOOK.md, Releasing a false "
+     "refusal)."),
+    # The next five name their own cause, so a word in the quoted text cannot reclassify them. After WRONG_INSTRUMENT:
+    # an automatic hold's text carries "identity check: ".
+    ("HOLD_UNREAD", "order hold could not be read",
+     "Whether this ticker is on an order hold could not be read (the error is named above), so no order was sent to IG. "
+     "Do not place it until it is known that the ticker is not on hold."),
+    ("ORDER_HOLD", "order hold: ",
+     "This ticker is on a hand-set order hold, so no order was sent to IG. This is not an account size or stop problem. "
+     "Read the hold reason above before placing anything yourself."),
+    ("STEP_FAILED", "because a step failed",
+     "A step failed before the order could be sized (the error is quoted above), so no order was sent to IG. This says "
+     "nothing about the stop distance, the account size or whether IG lists the instrument."),
+    # The evidence job checks NO_EPIC and WRONG_INSTRUMENT tickers first (P-151).
+    ("NO_EPIC", "no ig epic",
+     "No order was sent or changed at IG: no IG code could be confirmed for this instrument (the reason above says "
+     "why). This is not a stop distance or account size problem. Check IG working orders and positions for this "
+     "instrument first; then, to take the trade, find the market on IG by the company's name, check it is the same "
+     "listing and its price units (pence or cents), and place it by hand."),
+    ("IG_API_ERROR", "ig api error",
+     "IG refused the request (its code and text are above), so no order was placed."),
     ("TIGHT_STOP", "minimum 0.5% for instruments",
      "The pattern dictates both levels: entry is its last swing high (H3), stop is "
      "its last swing low (L3) — and here the gap between them is under 0.5% of the "
@@ -922,12 +957,6 @@ _MISSED_TRADE_CLASSES = [
      "illiquid right now, so the entry cost eats too much of the expected move. "
      "Usually narrows mid-session (often widest at the open). Persistent all day "
      "means the instrument is too illiquid to spread-bet at this size."),
-    # First: its reason also says "size is 0" and quotes company names. ig_shim._IDENTITY is the needle.
-    ("WRONG_INSTRUMENT", "identity check: ",
-     "The IG market held for this ticker is not confirmed as this instrument, so it was refused. This is not an account "
-     "size or stop problem. Do not order the epic named above. To take the trade, find the market on IG by the company's "
-     "name, check it is the same listing and its price units, and place it by hand. The stored epic needs correcting (a "
-     "right epic refused on its name only: docs/OPS_RUNBOOK.md, Releasing a false refusal)."),
     ("INSUFFICIENT_FUNDS", "INSUFFICIENT_FUNDS",
      "The account's free margin cannot cover this position — open positions are "
      "already using it (a half-size retry was attempted and also failed). Fix: add "
@@ -950,11 +979,10 @@ _MISSED_TRADE_CLASSES = [
      "risk and returned -0.79R). Deliberate -- no action needed. It clears when the balance grows or the "
      "stop is tighter."),
     ("SIZE_ZERO", "calculated size is 0",
-     "The risk-based position size (2% of available balance ÷ stop distance) came "
-     "out below IG's minimum bet size for this instrument — likely a zero/garbage stop "
-     "distance or a wrong epic rather than pure affordability. Review the stop distance "
-     "and the epic; if the account is simply too small this should surface as "
-     "ACCOUNT_TOO_SMALL instead."),
+     "The risk-based position size (2% of available balance ÷ stop distance) was zero "
+     "and no failed step was recorded (the reason above). Review the stop distance before "
+     "placing it yourself. This does not show that the account is too small or the epic "
+     "wrong."),
     ("CAP", "cap",
      "The configured maximum number of trades for this session/day was already "
      "reached when this valid signal fired. The cap limits how much can be risked "
@@ -964,12 +992,6 @@ _MISSED_TRADE_CLASSES = [
      "IG's dealing system refused the order — the reason code in the alert says "
      "why (commonly: market closed for this instrument, the epic suspended, or an "
      "account restriction). Check the code; not usually fixable from our side."),
-    # LAST before OTHER, so a cause quoted after the phrase can still claim the reason (an identity refusal is
-    # WRONG_INSTRUMENT). The evidence job checks NO_EPIC and WRONG_INSTRUMENT tickers first.
-    ("NO_EPIC", "no ig epic found",
-     "No order was sent or changed at IG: no IG code could be confirmed for this instrument, and the reason is quoted "
-     "above. Check IG working orders and positions for this instrument first; then place the order by hand from the "
-     "details below if you want it."),
 ]
 
 
@@ -1002,65 +1024,141 @@ def _classify_missed_trade(reason: str):
 _EMAILED_NO_DB = set()
 
 
-def format_order_details(o: dict) -> str:
+ORDER_HEADING = "ORDER DETAILS (to place it yourself on IG -- first check IG working orders and positions for this instrument)"
+# The heading by class, where "place it yourself" would be wrong or unsafe (owner 2026-11-14: never send it twice).
+_ORDER_HEADINGS = {
+    "ORDER_LIVE_AT_IG": "ORDER DETAILS (IG already holds this order -- do NOT place it again)",
+    "ORDER_UNKNOWN": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",
+    "ORDER_HOLD": "ORDER DETAILS (this ticker is on hold -- read the reason before placing anything)",
+    "HOLD_UNREAD": "ORDER DETAILS (do NOT place it until you know this ticker is not on hold)",
+    "BINDINGS_UNREAD": "ORDER DETAILS (place it ONLY after checking IG does not already hold it)",
+    "WRONG_INSTRUMENT": ("ORDER DETAILS (instrument not confirmed -- find it on IG by name, then check IG working orders "
+                         "and positions before placing anything)"),
+    "RISK_CAP": "ORDER DETAILS (not ordered on purpose -- placing it yourself would risk more than the cap)",
+}
+
+
+def _price_units_line(o: dict) -> str:
+    """The "Price units" line (ig_shim._price_units): no claim about IG's units where a factor was guessed."""
+    scale = o.get("ig_scale")
+    if scale is not None and scale != 1:
+        return (f"the scanner's x{scale:g}. The factor was estimated from IG's live price, not read from IG (IG may "
+                f"quote this market in cents or pence) -- compare with the price IG shows before typing a level")
+    if o["ig_units"]:
+        return "the scanner's, unchanged; they are in line with IG's live price"
+    if scale is not None:
+        return ("the scanner's, not converted; IG's live price is more than 2x away -- check before typing a level")
+    return ("the scanner's, NOT converted to IG's (IG's price was not read) -- IG may quote this market in pence or "
+            "cents, so check before typing a level")
+
+
+def format_order_details(o: dict, heading: str = ORDER_HEADING) -> str:
     """Everything needed to place the order by hand on IG (owner 2026-11-14: an alert email is the user's chance to
     place the order, so it carries the order). One shared formatter; a missing value reads 'not set', never blank."""
     def v(k, none="not set"):
         x = o.get(k)
+        if isinstance(x, float):
+            x = round(x, 6)     # a scaled level otherwise prints as 3909.0000000000005
         return none if x in (None, "") else str(x)
-    rows = [("Instrument", f"{v('ticker')}  (IG epic {v('epic')})"),
+    # "none -- let winners run" only when the order really carries no take-profit (let_run); a missing value is not one.
+    no_limit = "not set"
+    if o.get("let_run"):
+        no_limit = "none -- let winners run" + (f" (target {v('target')})" if o.get("target") else "")
+    elif o.get("target"):
+        no_limit = f"not set (target {v('target')})"     # a gate refusal is made before the take-profit is decided
+    rows = [("Instrument", f"{v('ticker')}  (IG epic {v('epic', 'none confirmed for this ticker')})"),
             ("Direction", v("direction")),
             ("Order type", v("otype")),
             ("Size", v("size", "not calculated -- see the reason above")),
             ("Entry (order level)", v("entry")),
             ("Stop level", v("stop")),
-            ("Take-profit (limit)", v("limit", "none -- let winners run"
-                                      + (f" (target {o['target']})" if o.get("target") else ""))),
+            ("Take-profit (limit)", v("limit", no_limit)),
             ("Good till", v("good_till"))]
-    return "ORDER DETAILS (to place it yourself on IG):\n" + "\n".join(f"  {k}: {x}" for k, x in rows)
+    if o.get("ig_units") is not None:
+        rows.append(("Price units", _price_units_line(o)))
+    return f"{heading}:\n" + "\n".join(f"  {k}: {x}" for k, x in rows)
+
+
+def _missed_order_email(ticker: str, direction: str, reason: str, reason_class: str, corrective: str,
+                        order: dict = None) -> tuple:
+    """(subject, text) of the missed-order email. "triggered" is said ONLY of a Scanner Report trigger (owner
+    2026-12-08: "stop incorrect triggers and incorrect emails"): such a sig carries trig_date, from
+    server._open_trigger_setups. SGO.PA, a READY setup, was mailed as "triggered" on 12-07 and 12-08."""
+    o = order or {}
+    gate = reason_class in ("MARKET_GATE", "NO_MARKET")   # the gate runs BEFORE the trading limits (P-118)
+    if gate and o.get("setup") == "WATCHING":
+        what = (f"{ticker} {direction} is a WATCHING order that was due to be sent to IG; it stays WATCHING and "
+                f"is tried again each time working orders are checked. No order was placed.")
+    elif gate:
+        what = f"{ticker} {direction} was due to be ordered. Your trading limits were not checked. No order was placed."
+    elif o.get("trig_date"):
+        what = f"{ticker} {direction} triggered on {o['trig_date']} (a Scanner Report trigger) and passed your limits"
+    elif o.get("setup") == "WATCHING":
+        what = f"{ticker} {direction} is a WATCHING order that was due to be sent to IG"
+    elif o.get("setup") == "READY":
+        what = f"{ticker} {direction} is a READY setup (not a Scanner Report trigger) that passed your limits"
+    elif order:
+        what = f"{ticker} {direction} (not a Scanner Report trigger) passed your limits"
+    else:
+        what = f"{ticker} {direction}"
+    head, outcome = {
+        "ORDER_LIVE_AT_IG": ("Order IS at IG", "IG holds the order -- do NOT place it again."),
+        "ORDER_UNKNOWN": ("Order state UNKNOWN", "it is not known whether IG holds the order."),
+    }.get(reason_class, ("Order NOT placed", "no order was placed."))
+    label = "risk cap" if reason_class == "RISK_CAP" else reason_class
+    lead = what if gate else f"{what}. Result: {outcome}"
+    text = f"{lead}\n\n{reason}\n\nWhat to do: {corrective}\n"
+    if order:
+        text += f"\n{format_order_details(order, _ORDER_HEADINGS.get(reason_class, ORDER_HEADING))}\n"
+    return f"{head}: {ticker} {direction} ({label})", text
 
 
 _MISSED_CLAIM_STALE_MINUTES = 15     # P-154 (Postgres SME): a claim never marked sent or released (crash) is taken over after this
-_MISSED_KEY = "trade_date = current_date and ticker = :t and direction = :d and reason_class = :c"
+_MISSED_KEY = "trade_date = current_date and ticker = :t and direction = :d and reason_class = :c and user_id = :u"
 
 
-def _missed_run(sql: str, ticker: str, direction: str, reason_class: str, **extra):
-    """One statement on missed_trade_log for this key, on its own connection. pg8000.native commits each statement
+def _missed_run(sql: str, ticker: str, direction: str, reason_class: str, user_id: str, **extra):
+    """One statement on missed_trade_email for this key, on its own connection. pg8000.native commits each statement
     (db_pool opens no transaction), so a claim is committed before the email is sent. Raises."""
     from db_pool import get_db
     db = get_db()
     try:
-        return db.run(sql, t=ticker, d=direction, c=reason_class, **extra)
+        return db.run(sql, t=ticker, d=direction, c=reason_class, u=user_id, **extra)
     finally:
         db.close()
 
 
-def _claim_missed_email(ticker: str, direction: str, reason_class: str):
-    """P-154: claim the day's one order-not-placed email for this (ticker, direction, class). Returns the claim's
-    timestamp (truthy): send it. False: already sent or being sent by another process: send nothing. None: the claim
-    could not be made (column missing, database refused): the cause is logged and the caller uses the old
-    `occurrences > 1` rule. A claim older than _MISSED_CLAIM_STALE_MINUTES that was never marked sent is taken over."""
+def _claim_missed_email(ticker: str, direction: str, reason_class: str, user_id: str):
+    """P-154: claim the day's one order-not-placed email for this (ticker, direction, class, account holder). P-370: the
+    claim is in missed_trade_email, keyed by user_id, so one holder's email never stops another's; '' is a call with no
+    holder. Returns the claim's timestamp (truthy): send it. False: already sent or being sent by another process: send
+    nothing. None: the claim could not be made (table missing, database refused): the cause is logged and the caller
+    sends, deduplicated in this process only. A claim older than _MISSED_CLAIM_STALE_MINUTES that was never marked sent
+    is taken over."""
     try:
         rows = _missed_run(
-            "update missed_trade_log set email_claimed_at = now() where " + _MISSED_KEY + " and email_sent_at is null "
-            f"and (email_claimed_at is null or email_claimed_at < now() - interval '{_MISSED_CLAIM_STALE_MINUTES} minutes') "
-            "returning email_claimed_at", ticker, direction, reason_class)
+            "insert into missed_trade_email (trade_date, ticker, direction, reason_class, user_id, claimed_at) "
+            "values (current_date, :t, :d, :c, :u, now()) "
+            "on conflict (trade_date, ticker, direction, reason_class, user_id) do update set claimed_at = now() "
+            "where missed_trade_email.sent_at is null and (missed_trade_email.claimed_at is null or "
+            f"missed_trade_email.claimed_at < now() - interval '{_MISSED_CLAIM_STALE_MINUTES} minutes') "
+            "returning claimed_at", ticker, direction, reason_class, user_id)
         return rows[0][0] if rows else False
     except Exception as e:
         import log_mask
         log.warning(f"order-not-placed email claim failed for {log_mask.hide(ticker)} {direction} ({reason_class}); "
-                    f"using the occurrences count instead (are missed_trade_log.email_claimed_at and email_sent_at "
-                    f"migrated?): {type(e).__name__}: {log_mask.hide_in(e, ticker)}")
+                    f"sending it, deduplicated in this process only (is missed_trade_email migrated?): "
+                    f"{type(e).__name__}: {log_mask.hide_in(e, ticker)}")
         return None
 
 
-def _finish_missed_email(ticker: str, direction: str, reason_class: str, claim_ts, sent: bool) -> None:
+def _finish_missed_email(ticker: str, direction: str, reason_class: str, user_id: str, claim_ts, sent: bool) -> None:
     """P-154: sent: mark the claim sent (so the staleness rule never repeats the email). Not sent: clear the claim so a
     later refusal tries again. Only OUR claim (its timestamp) is touched, never another process's newer one."""
-    col = "email_sent_at = now()" if sent else "email_claimed_at = null"
+    col = "sent_at = now()" if sent else "claimed_at = null"
     try:
-        _missed_run(f"update missed_trade_log set {col} where " + _MISSED_KEY + " and email_claimed_at = :ts",
-                    ticker, direction, reason_class, ts=claim_ts)
+        _missed_run(f"update missed_trade_email set {col} where " + _MISSED_KEY + " and claimed_at = :ts",
+                    ticker, direction, reason_class, user_id, ts=claim_ts)
     except Exception as e:
         import log_mask
         what = ("was sent but could not be marked sent -- it may be sent again once the claim goes stale" if sent else
@@ -1069,30 +1167,52 @@ def _finish_missed_email(ticker: str, direction: str, reason_class: str, claim_t
                   f"{type(e).__name__}: {log_mask.hide_in(e, ticker)}")
 
 
-def _missed_email_not_sent(ticker: str, direction: str, reason_class: str, claim_ts, db_ok: bool,
-                           no_db_key, cause: str = "") -> None:
+# The first line of the unsent-email alert where the order is, or may be, at IG (owner 2026-11-14: never send it twice).
+_UNSENT_LEADS = {
+    "ORDER_LIVE_AT_IG": ("IG already holds this order. Do NOT place it again. Open IG and check the working order or "
+                         "position for {ticker} there."),
+    "ORDER_UNKNOWN": ("It is not known whether IG holds this order. Open IG and check working orders and positions for "
+                      "{ticker} before any retry. Do not place it from this message."),
+}
+
+
+def _missed_email_not_sent(ticker: str, direction: str, reason_class: str, user_id: str, claim_ts,
+                           no_db_key, cause: str = "", about: tuple = ("", "", None, None)) -> None:
     """P-154: the order-not-placed email did not go (send_simple_email returned False, or building it raised). Give the
-    claim back (database: clear it; no database: drop the in-process mark), say so in the log without the ticker, and
+    claim back (claimed: clear it; no claim: drop the in-process mark), say so in the log without the ticker, and
     send ONE system alert naming the cause through alert_system_error. cause: the real one when building it raised;
-    otherwise trade_email's, which also recorded each attempt in email_log. The alert carries no order details."""
+    otherwise trade_email's. about = (reason, corrective, recipients, order) of the unsent email: the alert goes to the
+    same account holder and carries the order itself (email_log keeps no body of the unsent email)."""
     import log_mask
     import trade_email
     if claim_ts:
-        _finish_missed_email(ticker, direction, reason_class, claim_ts, sent=False)
-    elif not db_ok:
+        _finish_missed_email(ticker, direction, reason_class, user_id, claim_ts, sent=False)
+    elif no_db_key:
         _EMAILED_NO_DB.discard(no_db_key)
     cause = cause or trade_email.last_send_cause() or "not recorded"
     log.error(f"order-not-placed email NOT sent for {log_mask.hide(ticker)} {direction} ({reason_class}): "
               f"{log_mask.hide_in(cause, ticker)}")
-    alert_system_error("order bridge", "order-not-placed email", f"NOT sent ({reason_class})",
-                       detail=f"The email telling the account holder an order was not placed could not be sent.\n"
-                              f"Instrument: {ticker} {direction}\nClass: {reason_class}\nCause: {cause}\n"
-                              f"If it was built, its text is in email_log (kind order_not_placed) so the order can "
-                              f"be placed by hand.", reserved=True)
+    reason, corrective, recipients, order = about
+    # A Resend timeout after the request was sent: the email may have gone (trade_email "failed-ambiguous").
+    failed = "may not have been sent" if cause.startswith("failed-ambiguous") else "NOT sent"
+    lead = _UNSENT_LEADS.get(reason_class, "No order was sent by this message. Check IG working orders and positions "
+                                           "for {ticker} first.").format(ticker=ticker)
+    detail = (f"The email to the account holder about this order {failed if failed != 'NOT sent' else 'could not be sent'}.\n"
+              f"Instrument: {ticker} {direction}\nClass: {reason_class}\nCause: {cause}\n\n{lead}\n\n"
+              f"{reason}\n\nWhat to do: {corrective}\n")
+    if order:
+        try:
+            detail += "\n" + format_order_details(order, _ORDER_HEADINGS.get(reason_class, ORDER_HEADING)) + "\n"
+        except Exception as e:      # the formatter may be what failed the email: the alert must still go, with the values
+            detail += (f"\nThe order details could not be laid out ({type(e).__name__}: {e}). Check IG working orders "
+                       f"and positions before using these values: {order}\n")
+    alert_system_error("order bridge", "order-not-placed email", f"{ticker} {direction}: {failed} ({reason_class})",
+                       detail=detail, reserved=True, recipients=recipients)
 
 
 def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary: str = "",
-                       silent: bool = False, recipients=None, email: bool = False, order: dict = None):
+                       silent: bool = False, recipients=None, email: bool = False, order: dict = None,
+                       user_id: str = ""):
     """
     A TRADEABLE signal fired but the trade was NOT placed — surface it to #alerts
     so a missed opportunity is never silent. (User directive 2026-06-09.)
@@ -1112,6 +1232,9 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
 
     Every refused order is mailed (owner 2026-12-15, P-141): a market-gate refusal (MARKET_GATE or NO_MARKET) uses this
     same per-ticker/direction/day path, with no daily cap on the count.
+
+    user_id (P-370): the account holder the order was for. The email is once a day per holder; "" only where there is
+    no holder. The missed_trade_log row and its count stay per ticker/direction/class, whoever the holder.
     """
     reason_class, corrective = _classify_missed_trade(reason)
     # Owner 2026-06-24: the account-size / funds skips stay in the daily digest, never mailed one by one.
@@ -1146,19 +1269,21 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
             db.close()
     except Exception as e:
         log.warning(f"missed_trade_log upsert failed ({e}) — posting alert without dedupe")
-    if not _db_ok and (email or reason_class == "RISK_CAP"):
-        # DB down: the counter cannot dedupe, so a RISK_CAP email would repeat every cycle. Dedupe in-process.
-        _k = (str(__import__("datetime").date.today()), ticker, direction, reason_class)
-        if _k in _EMAILED_NO_DB:
-            occurrences = 2
-        else:
-            _EMAILED_NO_DB.add(_k)
-
     emailing = email or reason_class == "RISK_CAP"
-    # P-154: with the database up, the email is claimed in missed_trade_log.email_claimed_at (cleared again if it did not
-    # go), so `occurrences` is a pure count. claimed is None when no claim could be made: the old occurrences rule.
-    claimed = _claim_missed_email(ticker, direction, reason_class) if emailing and _db_ok else None
-    if claimed is False or (claimed is None and occurrences > 1):
+    user_id = str(user_id or "")
+    # P-154: with the database up, the email is claimed in missed_trade_email (cleared again if it did not go), so
+    # `occurrences` is a pure count. claimed is None when no claim could be made (database down, claim refused): the
+    # email goes, deduplicated in this process by holder, so a RISK_CAP email does not repeat every cycle.
+    claimed = _claim_missed_email(ticker, direction, reason_class, user_id) if emailing and _db_ok else None
+    _k = None
+    repeat = not emailing and occurrences > 1
+    if emailing and not claimed:
+        repeat = claimed is False
+        if claimed is None:
+            _k = (str(__import__("datetime").date.today()), ticker, direction, reason_class, user_id)
+            repeat = _k in _EMAILED_NO_DB
+            _EMAILED_NO_DB.add(_k)
+    if repeat:
         log.info(f"Missed trade {ticker} {direction} {reason_class} — "
                  f"occurrence #{occurrences} today, alert suppressed (deduped)")
         return
@@ -1170,29 +1295,20 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         # Owner 2026-11-11: a trigger that passed every limit but was not ordered because IG's smallest size
         # breaks the risk cap is EMAILED AT THE TIME ("I would like to see the MISS at the time - not at end of a
         # working day"), to the email held in that user's configuration ("the email account used should be the one
-        # for the user order"). Once per ticker/direction/day: `occurrences > 1` returned above.
+        # for the user order"). Once per ticker/direction/day and account holder: a repeat returned above.
         try:
-            subject = f"Order NOT placed: {ticker} {direction} ({'risk cap' if reason_class == 'RISK_CAP' else reason_class})"
-            lead = f"{ticker} {direction} triggered and passed your limits, but no order was placed."
-            if reason_class in ("MARKET_GATE", "NO_MARKET"):
-                # The gate runs BEFORE the trading limits (P-118), so nothing may say they were passed.
-                lead = f"{ticker} {direction} was due to be ordered. Your trading limits were not checked. No order was placed."
-                if (order or {}).get("setup") == "WATCHING":
-                    lead = (f"{ticker} {direction} is a WATCHING order that was due to be sent to IG; it stays WATCHING and "
-                            f"is tried again each time working orders are checked. No order was placed.")
-            body = (lead
-                    + f"\n\n{reason}\n\nWhat to do: {corrective}\n"
-                    + (f"\n{format_order_details(order)}\n" if order else ""))
+            subject, body = _missed_order_email(ticker, direction, reason, reason_class, corrective, order)
             from trade_email import send_simple_email
             if send_simple_email(subject, body, recipients=recipients, kind="order_not_placed"):
                 if claimed:
-                    _finish_missed_email(ticker, direction, reason_class, claimed, sent=True)
+                    _finish_missed_email(ticker, direction, reason_class, user_id, claimed, sent=True)
             else:
-                _missed_email_not_sent(ticker, direction, reason_class, claimed, _db_ok,
-                                       _k if not _db_ok else None)
+                _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,
+                                       about=(reason, corrective, recipients, order))
         except Exception as e:
-            _missed_email_not_sent(ticker, direction, reason_class, claimed, _db_ok,
-                                   _k if not _db_ok else None, cause=f"{type(e).__name__}: {e}")
+            _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,
+                                   cause=f"{type(e).__name__}: {e}",
+                                   about=(reason, corrective, recipients, order))
         if occurrences > 1:         # a retry of a released claim: the first occurrence already posted
             return
     if silent:
@@ -1340,7 +1456,7 @@ ALERT_EMAILS_ORDINARY = 6     # P-160 (reliability): ordinary alerts stop here; 
 def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int = None, recipients=None,
                  on_send_failure=None, kind: str = "alert", reserved: bool = False, counted: bool = True) -> bool:
     """Email a system alert (2026-10-27): Slack is not used (owner 2026-10-08), so alerts that only posted there reached
-    nobody. The same alert is emailed once per UTC day. All buckets share ONE count in app_config key
+    nobody. The same alert is emailed once per UTC day to the same recipients. All buckets share ONE count in app_config key
     alert_emails:<day> (entries "bucket/sig", shared by every job): a bucket stops at its cap; ordinary alerts stop when
     ALERT_EMAILS_ORDINARY have gone in all, reserved=True ones at ALERT_EMAILS_PER_DAY. The count is read then written,
     not atomically, so the limit is approximate. counted=False (IG's once-a-day pause start, P-86): deduplicated only,
@@ -1377,7 +1493,9 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
     import config_store
     cap = ALERT_EMAILS_PER_DAY if cap is None else cap
     key = f"alert_emails:{datetime.now(timezone.utc):%Y-%m-%d}"
-    entry = ("" if counted else "~") + f"{bucket}/{hashlib.sha1(subject.encode('utf-8')).hexdigest()[:12]}"
+    holders = ",".join(sorted(r.strip().lower() for r in recipients or []))   # hashed with the subject, never stored
+    digest = hashlib.sha1((f"{subject}\n{holders}" if holders else subject).encode("utf-8")).hexdigest()[:12]
+    entry = ("" if counted else "~") + f"{bucket}/{digest}"
     try:
         sent = (json.loads(config_store.get_value(key, "") or "{}")).get("sent") or []
     except ValueError:
@@ -1419,18 +1537,20 @@ def _email_alert(subject: str, text: str, bucket: str = "alert_emails", cap: int
 
 
 def alert_system_error(session: str, component: str, summary: str, detail: str = "", email: bool = True,
-                       reserved: bool = False):
+                       reserved: bool = False, recipients=None):
     """
     Notify that a system-level error occurred during a session.
     Used for DB failures, scan errors, and unexpected zero-result scans.
     Posts to #claude-trading-alerts, and emails (capped, _email_alert) unless email=False -- for a caller that
     already emails the same message itself. reserved=True: may use the alert places kept back from ordinary ones.
+    recipients: the account holder, for an alert about their order; else the global list.
     """
     if email:
         try:
             _email_alert(f"System alert: {component} - {summary}"[:200],
                          f"Session: {session}\nComponent: {component}\nSummary: {summary}\n\n{detail or ''}\n\n{_ts()}",
-                         kind="system_alert", reserved=reserved)
+                         kind="system_alert", reserved=reserved,
+                         **({"recipients": recipients} if recipients else {}))
         except Exception as e:
             log.error(f"system alert email failed: {e}")
     blocks = [

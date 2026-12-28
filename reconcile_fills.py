@@ -161,7 +161,9 @@ def _order_text(row, why):
                                            "direction": row["direction"], "otype": row.get("otype"),
                                            "size": row.get("size"), "entry": row.get("entry_level"),
                                            "stop": row.get("stop_level"), "limit": row.get("limit_level"),
-                                           "target": row.get("limit_level"), "good_till": row.get("good_till")}))
+                                           "target": row.get("limit_level"), "good_till": row.get("good_till")},
+                                          "ORDER DETAILS (our record of this order -- do NOT place it again without "
+                                          "checking IG's history)"))
 
 
 def _settle_open_orders(plan, orders, live_ids, positions, history, now):

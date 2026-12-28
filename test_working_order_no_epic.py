@@ -5,6 +5,8 @@ import pytest
 
 import ig_shim
 
+pytestmark = pytest.mark.usefixtures("order_bindings")
+
 EXISTING = {"deal_id": "DIAAAA1", "direction": "BUY", "entry_level": 100.0, "stop_level": 90.0,
             "limit_level": 120.0, "otype": "STOP", "good_till": None}
 

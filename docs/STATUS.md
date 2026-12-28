@@ -81,6 +81,33 @@ the command that produced it or says it is unproven. Last updated **2026-11-21 (
 
 **Owner 2026-12-22 (P-311), answering "Yes, leave mine alone" to "Should the automatic close leave your own trades alone?" (an exception to P-235):** the auto-closer is to act only on positions the system placed (deal id in `working_orders.deal_id` for that account). Before this change it judged every position opened that day. Built; Opus test-specialist SHIP 2026-12-22; not deployed. Rule: `CLAUDE.md` Constraints. Known limit: if IG accepted an order and our row was not saved, that position is no longer auto-closed.
 
+## 0g-2. 2026-12-12 -- saved patches applied (P-110 SGO.PA email, P-113 bars file timeout); P-113 on main, P-110 not committed
+
+Owner 2026-12-12: "apply the patches" (`ChangeRequests/handover_patches/`). Gate: opus test-specialist SHIP, then push,
+deploy and live proof.
+- P-110: a missed-order email says "triggered" only for a Scanner Report trigger; take-profit, good-till, price units and
+  a heading by class; advice by real cause; a search that returns nothing names the terms asked; SGO.PA added to the
+  confirmed pairs (stored rows only).
+- P-113 (on main, commits 957b677 and f8dd887): bars file reads use a 120 s socket timeout; the pool no longer hands a
+  15 s connection to a longer request.
+- 2026-12-22: P-110 rebased on main, staged, then awaiting test-specialist and data-quality (test-specialist state: see 2026-12-26 below).
+  Every email offering the order says to check IG first; the unsent-email alert carries the order to the account holder.
+- Not done: SGO.PA has the confirmed pair but no stored row from this change (instrument-master gate, data-quality
+  sign-off); the data-quality audit of other alerts; a live bars file run; whether Supabase cuts a statement off before
+  120 s (unverified).
+- 2026-12-14: the "Price units" line claims IG's units only when no factor was needed; a guessed factor is said as
+  one, in both missed-order emails (bridge sizing and IG's refusal or unknown state). Left as is, older than this
+  change: a US share IG quotes in pence would be scaled x100 and then by the exchange rate, so the 90% guard refuses it
+  silently (ig-integration, unverified live).
+- 2026-12-13: the wider order-path search (suffix dropped, then company name) was TAKEN OUT of this change on the
+  ig-integration, data-quality and quant-dev recommendation (C): 485 suffixed tickers could newly have been cached and
+  ordered (data-quality, read-only count) behind a one-shared-word name match. Suffixed shares with no stored row, SGO.PA
+  among them, still get no order. A later search needs its own gates (those three reviews) and its own review.
+- Still open, older than this change: a failed name search on the order path reads as "no result matches" (alert and
+  refusal); the loose name match accepts "spa" and "company" as shared words.
+- 2026-12-23: build re-applied onto origin/main 36450ee (`get_epic`'s two empty-search returns go through `_no_market`; main's public-log masking kept). On main the four real no-epic refusals (BERGEPAINT.NS, LICI.NS, SGO.PA, 600030.SS) class SIZE_ZERO and get stop-distance advice; with this build they class NO_EPIC (`test_p110_no_epic_real_refusals.py`). Test-specialist review was then pending (see 2026-12-26 below).
+- 2026-12-26: test-specialist SHIP on that build (staged tree f01b2db5, base 36450ee), then re-applied onto origin/main 92bfe49 (P-353 and P-348) with no conflicts. Not committed, not pushed.
+
 ## 0g. 2026-12-07 -- public Actions logs masked (P-78; committed 2026-12-08 on test-specialist SHIP; pushed, on origin/main; website not deployed)
 
 - State, 2026-12-22: 24620af is on origin/main (MEASURED, `git merge-base --is-ancestor`); GitHub jobs check out main, so they run it (inferred from the workflows).

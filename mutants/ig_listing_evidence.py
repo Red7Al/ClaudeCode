@@ -126,7 +126,7 @@ MUTANTS = [
           "return code"),
         m("promote_failure_green", JOB, "return _guarded(lambda: promote(started), \"IG listing evidence promotion\") or code",
           "_guarded(lambda: promote(started), \"IG listing evidence promotion\")\n    return code"),
-        m("no_epic_class_missing", "notify.py", "(\"NO_EPIC\", \"no ig epic found\",", "(\"NO_EPIC\", \"never matches\","),
+        m("no_epic_class_missing", "notify.py", '("NO_EPIC", "no ig epic",', '("NO_EPIC", "never matches",'),
         m("refused_not_first", JOB, "key=lambda i: (i[0] not in first, ", "key=lambda i: ("),
         m("wrong_instrument_not_first", JOB, "in ('NO_EPIC', 'WRONG_INSTRUMENT')", "in ('NO_EPIC')"),
     ]],

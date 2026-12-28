@@ -54,6 +54,14 @@ def _clear_account_scope_cache():
     _reset()
 
 
+@pytest.fixture
+def order_bindings(monkeypatch):
+    """For tests of place_working_order with a faked database: the P-368 binding read answers (the id stands for
+    itself). Without it the order is refused before the duplicate checks, and a "nothing placed" test proves nothing."""
+    import account_scope
+    monkeypatch.setattr(account_scope, "identities_for_order", lambda uid: [uid])
+
+
 @pytest.fixture(autouse=True)
 def _tests_pass_the_live_access_gate(request, monkeypatch):
     """db_pool.live_access refuses IG logins and database writes outside Actions, the website and HVF_LIVE=1. Tests

@@ -445,8 +445,8 @@ MIGRATIONS = [
         )"""
     ),
     # P-154: the once-a-day "order NOT placed" email is claimed here (set when the send starts, cleared when it did not
-    # go), so `occurrences` stays a pure count. notify.alert_missed_trade falls back to its old occurrences rule, and says
-    # why, while this column is missing. Applied to the live database 2026-12-21 (Data Quality Audit run 50912170199 log).
+    # go), so `occurrences` stays a pure count. P-370 moved the claim to missed_trade_email below; these two columns are no
+    # longer written. Applied to the live database 2026-12-21 (Data Quality Audit run 50912170199 log).
     (
         "missed_trade_log: add email_claimed_at",
         "ALTER TABLE missed_trade_log ADD COLUMN IF NOT EXISTS email_claimed_at timestamptz"
@@ -454,6 +454,26 @@ MIGRATIONS = [
     (
         "missed_trade_log: add email_sent_at",
         "ALTER TABLE missed_trade_log ADD COLUMN IF NOT EXISTS email_sent_at timestamptz"
+    ),
+    # P-370: the order-not-placed email claim, one per day, setup AND account holder. missed_trade_log is one row per
+    # setup whoever the holder, so a claim there let one holder's email stop another's. user_id '' = no holder.
+    # Apply before the code that claims here (until then the code sends, deduplicated per process, and logs why).
+    (
+        "create missed_trade_email",
+        """CREATE TABLE IF NOT EXISTS missed_trade_email (
+            trade_date     date not null,
+            ticker         text not null,
+            direction      text not null,
+            reason_class   text not null,
+            user_id        text not null,
+            claimed_at     timestamptz,
+            sent_at        timestamptz,
+            primary key (trade_date, ticker, direction, reason_class, user_id)
+        )"""
+    ),
+    (
+        "missed_trade_email: row level security",
+        "ALTER TABLE missed_trade_email ENABLE ROW LEVEL SECURITY"
     ),
     # ── x_publications — dedup record for LIVE X (Twitter) publications (added 2026-06-16) ──
     # publish_one_to_x.py records each live X publication here and skips re-publishing the same

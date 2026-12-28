@@ -1752,7 +1752,9 @@ def _sig_from_pick(pick: dict, rec: dict, mcap) -> dict:
             "hvf_target": pick["target"], "hvf_quality": pick["quality"], "hvf_risk_reward": pick["rr"],
             "hvf_timeframe": pick["timeframe"], "index": rec.get("market"), "location": rec.get("location"),
             "above_vwap": pick["above_vwap"], "atr_expanding": pick["atr_expanding"],
-            "rvol": pick["rvol"], "volume_score": pick["volume_score"], "mcap": mcap}
+            "rvol": pick["rvol"], "volume_score": pick["volume_score"], "mcap": mcap,
+            # Only a report setup carries trig_date: emails say "triggered" on it and nothing else.
+            "trig_date": pick.get("trig_date")}
 
 
 def report_order_sigs(login: str, snap: dict):
@@ -1775,7 +1777,7 @@ def report_order_sigs(login: str, snap: dict):
             continue
         pick = _report_pick(login, rec, setups, limits, mcaps.get(tk))
         if pick and pick.get("outcome", "OPEN") == "OPEN":
-            out[tk] = dict(_sig_from_pick(pick, rec, mcaps.get(tk)), trig_date=pick["trig_date"])
+            out[tk] = _sig_from_pick(pick, rec, mcaps.get(tk))
     return out
 
 
@@ -3108,6 +3110,9 @@ def _order_profile(name):
     # user's registered email + name on the profile so place_hvf_order_from_sig emails them (with the
     # instrument report — rules/broker/ownership), not just the global recipients list.
     _profile = dict(get_user_profile() or {})
+    # P-368: the order is recorded and de-duplicated under the ACTING login, never the default job profile's id.
+    # Its bound trading profile when it has one; otherwise the login name (account_scope.identities).
+    _profile["user_id"] = (account_scope.profile_ids(name) or [name])[0]
     _acct_email = _wu.email_for(name)
     if _acct_email:
         _profile["email"] = _acct_email

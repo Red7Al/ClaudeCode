@@ -41,10 +41,8 @@ MUTANTS = [
     m("epic_cache_miss_unmasked", IG, "log.info(hide_in(f\"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...\", ticker, _term))",
       "log.info(f\"Epic cache miss for {ticker} — searching IG markets (term='{_term}')...\")"),
     m("epic_cache_miss_term_unmasked", IG, "(term='{_term}')...\", ticker, _term))", "(term='{_term}')...\", ticker))"),
-    m("no_market_terms_unmasked", IG, "log.warning(hide_in(f\"No IG market found for ticker: {ticker} (tried {_terms})\", ticker, *_terms))",
-      "log.warning(f\"No IG market found for ticker: {ticker} (tried {_terms})\")"),
-    m("no_market_sent_unmasked", IG, "log.warning(hide_in(f\"No IG market found for ticker: {ticker} (tried {sent})\", ticker, *sent))",
-      "log.warning(f\"No IG market found for ticker: {ticker} (tried {sent})\")"),
+    m("no_market_terms_unmasked", IG, 'log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {sent})", ticker, *sent))',
+      'log.warning(f"No IG market found for ticker: {ticker} (tried {sent})")'),
     # --- order_bridge --------------------------------------------------------------------------------------------------
     m("bridge_to_engine_names_ticker", BR, "log.info(f\"bridge: report trigger {hide(tk)} {sig['direction']} triggered",
       "log.info(f\"bridge: report trigger {tk} {sig['direction']} triggered"),

@@ -39,7 +39,9 @@ Key behaviours (all in `ig_shim.py`):
   moment it is placed. Includes a dedicated **GBX (pence) conversion** path for US stocks quoted
   on IG UK (reads `baseExchangeRate`).
 - `update_working_order` — a **re-signal at new levels AMENDS** the existing order, never
-  duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe).
+  duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe, under every
+  identity of the account: login name and bound profile ids, `account_scope.identities_for_order`). If those
+  bindings cannot be read, no order is placed and the reason is shown, and emailed unless placed by hand.
 - `delete_working_order` — cancels (e.g. on a direction change).
 - `get_working_orders` — `GET /workingorders` (v2) — what IG currently holds. Only a 200 with a `workingOrders` list
   counts (an empty list is "none"); an HTTP 404 or a 200 without the list raises `ig_shim.IGReadUnproven`, never

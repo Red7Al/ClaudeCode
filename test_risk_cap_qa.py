@@ -148,7 +148,7 @@ def test_a_repeat_of_the_same_miss_is_not_emailed_again(monkeypatch):
         n = 0
         claimed = False
         def run(self, sql, **kw):
-            if "email_claimed_at is null" in sql:      # P-154: the first claim wins, later ones find it taken
+            if "insert into missed_trade_email" in sql:      # P-154: the first claim wins, later ones find it taken
                 first, _DB.claimed = not _DB.claimed, True
                 return [[1]] if first else []
             _DB.n += 1

@@ -73,6 +73,7 @@ import threading
 import time
 import hashlib
 import logging
+import re
 import requests
 from email.message import EmailMessage
 from datetime import datetime, timezone
@@ -333,7 +334,13 @@ def _investment_case(ticker: str, direction: str, size, session_name: str,
     ]
 
     if event == "Working order placed":
-        rows.append(("Note", "NOT yet visible in IG platform — placed automatically when price reaches entry"))
+        if str(ref).startswith("PAPER-"):
+            note = "PAPER order — nothing was sent to IG"
+        elif trade.get("filled"):     # found at IG as a position after the request failed: it is not pending
+            note = "Already filled — IG holds this as an open position (under Positions); do NOT place it again"
+        else:
+            note = "A pending order held at IG (under Working orders) — it opens a trade only if price reaches the entry"
+        rows.append(("Note", note))
 
     if ref:
         rows.append(("Trade Ref", ref))
@@ -386,6 +393,9 @@ def _investment_case(ticker: str, direction: str, size, session_name: str,
     # A primary "aligns" if it contains the expected bias word; otherwise it opposed
     # but was outvoted. We tag opposing entries so the reader understands the split.
     aligned_kw = "BULLISH" if direction == "BUY" else "BEARISH"
+    # "TRIGGERED" is said only of a Scanner Report trigger (owner 2026-12-08); a scan's own status is not one.
+    if not sig.get("trig_date"):
+        primaries = [re.sub(r"^(HVF \w+) TRIGGERED\b", r"\1", p) for p in primaries]
     opposed_kw = "BEARISH" if direction == "BUY" else "BULLISH"
 
     def _is_opposing(label: str) -> bool:

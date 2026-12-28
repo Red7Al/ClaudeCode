@@ -9,6 +9,7 @@ reaches IG -- the placer is replaced and every call to it is recorded.
 import contextlib
 
 import json
+import uuid
 
 import pytest
 
@@ -394,3 +395,95 @@ def test_another_requests_log_line_is_never_this_users_error(wired, monkeypatch)
     monkeypatch.setattr(ig_shim, "place_hvf_order_from_sig", refuse)
     r = _post({"entry": 280.5, "stop": 266.1, "target": 360.2})
     assert "167.40" not in r.get_json()["error"], r.get_json()
+
+
+# ── P-368: a manual order carries the ACTING login's user_id, never the default job profile's ──────────
+
+OWNER_ID = "770a76b5-0e84-460b-b575-186c724dabdd"
+OTHER_ID = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.fixture
+def acting(monkeypatch):
+    """The real get_user_profile shape: with no id it answers with the OWNER's profile."""
+    import account_scope
+    import run_session
+    monkeypatch.setattr(run_session, "get_user_profile",
+                        lambda user_id=OWNER_ID: {"user_id": user_id, "name": "Owner", "risk_per_trade": 0.02,
+                                                  "paper_trade": False})
+    monkeypatch.setattr(account_scope, "bindings", lambda refresh=False: {"Alex": (OWNER_ID,), "Carl": (OTHER_ID,)})
+    monkeypatch.setattr(server._wu, "email_for", lambda n: None)
+    monkeypatch.setattr(server._wu, "get_settings", lambda n: {})
+    monkeypatch.setattr(server, "_user_limits", lambda s: {})
+
+
+@pytest.mark.parametrize("login, user_id", [("Alex", OWNER_ID), ("Carl", OTHER_ID), ("Rich", "Rich")])
+def test_the_order_profile_carries_the_acting_logins_user_id(acting, login, user_id):
+    profile = server._order_profile(login)
+    assert profile["user_id"] == user_id and profile["name"] == login
+
+
+def test_a_login_without_saved_limits_is_not_gated_on_the_owners(acting, monkeypatch):
+    """trading_limits.login_for_profile answers with the OWNER's login for the owner's user_id."""
+    monkeypatch.setattr(trading_limits, "user_limits", lambda n: LIMITS)
+    assert trading_limits.login_for_profile(server._order_profile("Rich")) == "Rich"
+
+
+def test_the_route_places_under_the_acting_login(wired, acting, monkeypatch):
+    import ig_shim
+    seen = []
+    monkeypatch.setattr(server._wu, "name_for_token", lambda t: "Rich")
+    monkeypatch.setattr(ig_shim, "place_hvf_order_from_sig",
+                        lambda sig, prof, src, mult, **kw: seen.append(prof) or {"status": "WORKING"})
+    assert _post({"entry": 280.5, "stop": 266.1, "target": 360.2}).get_json()["ok"] is True
+    assert [p["user_id"] for p in seen] == ["Rich"]
+
+
+class _UuidColumnDb:
+    """positions.user_id is a uuid column: comparing it, uncast, with a login name is a Postgres error."""
+
+    def __init__(self, asked):
+        self.asked = asked
+
+    def run(self, sql, **k):
+        if "from positions" in sql:
+            if "cast(user_id as text)" not in sql:
+                uuid.UUID(k["u"])
+            self.asked.append(k["u"])
+        return []
+
+    def close(self):
+        pass
+
+
+def test_the_open_position_check_works_for_a_login_with_no_trading_profile(monkeypatch, caplog):
+    import ig_shim
+    asked = []
+    monkeypatch.setattr(ig_shim, "get_db", lambda: _UuidColumnDb(asked))
+    monkeypatch.setattr("db_pool.get_db", lambda *a, **k: _UuidColumnDb([]))
+    monkeypatch.setattr(ig_shim, "get_epic", lambda t: None)                  # stop before anything reaches IG
+    monkeypatch.setattr(ig_shim, "_refuse_working_order_no_epic", lambda *a, **k: None)
+    assert ig_shim.place_working_order("Rich", "ARM", "BUY", 1.0, 280.5, 266.1, 360.2, "WEB_MANUAL", "s",
+                                       good_till_days=28, proximity_pct=5.0) is None
+    assert asked == ["Rich"] and "dedup check failed" not in caplog.text
+
+
+@pytest.mark.parametrize("session, emailed", [("WEB_BRIDGE", True), ("WEB_MANUAL", False)])
+def test_unreadable_bindings_refuse_the_order_and_say_why(monkeypatch, session, emailed):
+    """The empty_database is the real failing step: the binding read raises."""
+    import ig_shim
+    import notify
+    mail, asked = [], []
+    monkeypatch.setattr(ig_shim, "get_epic", lambda t: asked.append(t))
+    monkeypatch.setattr(notify, "alert_missed_trade", lambda *a, **k: mail.append((a, k)))
+    assert ig_shim.place_working_order(OWNER_ID, "ARM", "BUY", 1.0, 280.5, 266.1, 360.2, session, "s",
+                                       good_till_days=28, proximity_pct=5.0,
+                                       recipients=["holder@example.invalid"]) is None
+    assert asked == [], "nothing goes on towards IG"
+    why = ig_shim.order_skip_reason("ARM")
+    assert "bindings could not be read (DatabaseUnavailable)" in why and "nothing sent to IG" in why
+    (args, kw), = mail
+    assert kw["email"] is emailed and kw["recipients"] == ["holder@example.invalid"]
+    assert kw["user_id"] == OWNER_ID, "P-370: the day's email is claimed per holder"
+    assert kw["order"]["entry"] == 280.5 and "bindings could not be read" in args[2]
+    assert kw["order"]["epic"].startswith("not looked up") and kw["order"]["good_till"]

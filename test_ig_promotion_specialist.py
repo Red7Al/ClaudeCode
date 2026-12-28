@@ -413,8 +413,7 @@ def test_the_whole_run_with_promotion_writing_prints_no_instrument(world, monkey
 
 # MEASURED 2026-12-18: TCAP.L and CAP.PA are in run_hvf_report.UNIVERSE. Their epics here are CONSTRUCTED (the code form
 # IG uses for a London and a Paris share; not read from IG). The lost-insert reasons quote the epic, and notify's CAP
-# needle "cap" (and SPREAD_VS_STOP's "still") match inside it, so the account holder's email gets the trade-cap advice.
-@pytest.mark.xfail(strict=True, reason="test-specialist finding 2026-12-18: a needle inside a quoted epic wins the class")
+# needle "cap" (and SPREAD_VS_STOP's "still") match inside it. P-110 puts NO_EPIC above those needles, so the class holds.
 @pytest.mark.parametrize("epic", ["KA.D.TCAP.DAILY.IP", "ED.D.CAPFR.DAILY.IP"])
 def test_a_lost_insert_reason_quoting_an_epic_keeps_the_no_epic_class(epic):
     import notify

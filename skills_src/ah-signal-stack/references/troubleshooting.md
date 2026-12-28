@@ -41,8 +41,20 @@ The signal was valid; ig_shim refused at execution. Classes (alert_missed_trade)
 - **TIGHT_STOP** — stop < 0.5% of price on a ≥500pt instrument (structural; retry won't fix)
 - **SPREAD_VS_STOP / SPREAD_TOO_WIDE** — spread too big vs stop / vs mid (often clears mid-session)
 - **INSUFFICIENT_FUNDS** — margin exhausted (add funds / close a position)
-- **SIZE_ZERO** — risk-based size below IG minimum (account too small for this instrument)
+- **SIZE_ZERO** — the risk-based size came out as zero with no failed step recorded; review the stop distance (it does
+  not show that the account is too small or the epic wrong)
 - **CAP** — instrument or session daily cap reached
+- **NO_EPIC** — no IG market confirmed for the ticker; **WRONG_INSTRUMENT** — the identity check refused the market held
+- **BINDINGS_UNREAD** — the login/profile bindings could not be read, so duplicates could not be checked and nothing
+  was sent; check IG working orders and positions before placing by hand;
+- **ORDER_HOLD** — hand-set `epic_lookup.order_hold`; **STEP_FAILED** — a step failed before sizing (error quoted);
+  **HOLD_UNREAD** — a WATCHING row was not promoted because the hold could not be read;
+  **IG_API_ERROR** — IG refused the request
+- **ORDER_LIVE_AT_IG / ORDER_NOT_PLACED / ORDER_UNKNOWN** — the request failed after it may have reached IG; the
+  email subject says which. Never re-send without checking IG.
+
+A missed-order email says "triggered" only for a Scanner Report trigger (the sig carries `trig_date`); a READY or
+WATCHING order is named as such (2026-12-08).
 Each alert already carries the plain-English corrective action — relay that.
 
 ## Nonsense number? Resolve before reporting (user directive)

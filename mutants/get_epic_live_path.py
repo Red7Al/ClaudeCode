@@ -6,7 +6,7 @@ T = ["test_epic_identity_checks.py", "test_epic_alert_gate.py", "test_epic_alert
      "test_identity_sweep.py", "test_price_check_recent_closes.py", "test_dqa_findings_email.py",
      "test_ig_one_login_per_run.py", "test_ig_login_retry.py", "test_ig_allowance_stop.py",
      "test_ig_listing_evidence.py", "test_ig_listing_evidence_adds.py", "test_get_epic_live_unchanged.py",
-     "test_get_epic_live_alias_specialist.py"]
+     "test_get_epic_live_alias_specialist.py", "test_order_emails_truthful.py"]
 IG = "ig_shim.py"
 
 
@@ -33,6 +33,8 @@ MUTANTS = [
     m("live_price_no_alert", "                if store:\n                    _epic_alert(ticker,\n                                   f\"{ticker}: no IG search result trades near",
       "                if False:\n                    _epic_alert(ticker,\n                                   f\"{ticker}: no IG search result trades near"),
     m("live_already_uses_sent", "already = [normalized] if store else sent", "already = sent"),
+    m("name_results_unfiltered_for_price", "markets = own_by_name            #", "markets = name_markets           #"),
+    m("no_market_reason_hides_the_terms", "returned no market for {', '.join(map(repr, sent))}", "returned no market for any search term tried"),
     m("pacing_always_on", "due = self.last_call + self.min_interval - time.monotonic() if self.min_interval else 0",
       "due = self.last_call + 6 - time.monotonic()"),
     m("price_match_wrong_band", "if 0.92 <= mid / c / scale <= 1.08), None)", "if 0.90 <= mid / c / scale <= 1.10), None)"),

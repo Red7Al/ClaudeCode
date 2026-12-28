@@ -325,7 +325,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Written by** — The bridge and the order gate.
 
-**Watch out** — The place to look when asked why something was not ordered. P-154: the migrations `missed_trade_log: add email_claimed_at` and `add email_sent_at` (both timestamptz, null) added two columns, applied to the live table 2026-12-21 (Data Quality Audit run 50912170199 log): `email_claimed_at` is set when the day's "order NOT placed" email is claimed and cleared when it did not send; `email_sent_at` is set once it was sent (a claim older than 15 minutes and not sent is taken over).
+**Watch out** — The place to look when asked why something was not ordered. P-154: the migrations `missed_trade_log: add email_claimed_at` and `add email_sent_at` (both timestamptz, null) added two columns, applied to the live table 2026-12-21 (Data Quality Audit run 50912170199 log): `email_claimed_at` is set when the day's "order NOT placed" email is claimed and cleared when it did not send; `email_sent_at` is set once it was sent (a claim older than 15 minutes and not sent is taken over). P-370: neither column is written any more; the claim is in `missed_trade_email` (same migration list), keyed by day, ticker, direction, reason class and `user_id`.
 
 | column | type | null |
 |---|---|---|
@@ -423,6 +423,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 - 2026-11-21 (`ig_shim.get_epic`): `instrument_names_match` folds accents and transliterations (Stroeer = Ströer, L'Oreal = L'Oréal) and accepts two names equal once legal forms are dropped (NN Group N.V. = NN Group NV).
 - `_wrong_market` refuses a candidate that is another market's family (.L takes KA.D., .T AJ.D., .HK AC.D., .DE ED.D.), a US line for a suffixed ticker, or an ADR, GDR, ADS or H-share name when the Yahoo name has none (suffixed tickers only; US-listed ADRs such as ARM, NOK and TSM are not refused).
 - A cache miss with no Yahoo company name and no pin is refused and the reason reads `No IG epic found -- <cause>` (`ig_shim.epic_missing_why` returns the cause, consuming it). A cache hit with no name is used and logged UNCHECKED. The website stays open (no yfinance there). A missing IG price or missing stored close fails the price check.
+- 2026-12-13 (`ig_shim.get_epic`, cache miss): the order path's search terms are unchanged (the whole symbol; the company name only when the ticker search returns markets and none matches by name). A search that returns nothing is refused naming the terms asked, which does not show IG does not list the instrument. The name search's results are listing-filtered before the price check. `_IDENTITY_CONFIRMED` gained SGO.PA (`EC.D.SGO.DAILY.IP`, "Cie de St-Gobain"), which waives the name rule on a stored row only.
 - OIL is pinned to `CC.D.CL.USS.IP` (US crude, WTI; same as the cached row and `config.EPIC_MAP`) because Yahoo has no company name for a commodity (2026-11-21).
 - `order_hold` (reason and date): while set, `get_epic` returns None for that ticker and the alert gives the reason. Keyed on the ticker, not the epic. Release by setting it to null (`docs/OPS_RUNBOOK.md`).
 - `epic_lookup_removed.order_hold`: a held row moved to that table keeps its hold while `order_hold` is set and `cleared_at` is null.

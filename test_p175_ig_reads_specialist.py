@@ -18,6 +18,8 @@ import requests
 import ig_shim
 import test_order_bridge_positions_specialist2 as s2
 
+pytestmark = pytest.mark.usefixtures("order_bindings")
+
 READERS = [("get_open_positions", "/positions", "positions"),
            ("get_working_orders", "/workingorders", "workingOrders")]
 

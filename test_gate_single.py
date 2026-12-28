@@ -58,7 +58,7 @@ def test_a_no_market_refusal_is_mailed_with_the_order(monkeypatch):
     why = f"market of {NO_MARKET} unknown: not in any scanned market, Markets Admin cannot switch it"
     order = {"ticker": NO_MARKET}
     ig_shim._refuse_on_gate(NO_MARKET, "BUY", why, "s", ["h@example.invalid"], order)
-    assert got == [{"recipients": ["h@example.invalid"], "email": True, "order": order}]
+    assert got == [{"recipients": ["h@example.invalid"], "email": True, "order": order, "user_id": ""}]
 
 
 def test_alert_missed_trade_has_no_capped_parameter():

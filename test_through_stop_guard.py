@@ -10,7 +10,7 @@ import pytest
 import ig_shim
 
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 
 class _Session:

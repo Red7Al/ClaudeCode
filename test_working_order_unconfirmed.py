@@ -4,7 +4,7 @@ import pytest
 import ig_shim
 
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 EPIC = "EP.D.TEST.DAILY.IP"
 
@@ -350,4 +350,8 @@ def test_the_email_body_lists_the_order_and_uses_the_given_recipients(monkeypatc
 def test_a_missing_value_reads_not_set_and_an_uncomputed_size_says_why():
     import notify
     t = notify.format_order_details({"ticker": "AAPL", "direction": "BUY", "entry": 10.0, "target": 12.0})
-    assert "Size: not calculated" in t and "Stop level: not set" in t and "let winners run (target 12.0)" in t
+    assert "Size: not calculated" in t and "Stop level: not set" in t
+    # 2026-12-08: a missing limit is not "let winners run" unless the order really carries none.
+    assert "Take-profit (limit): not set" in t and "winners" not in t
+    t = notify.format_order_details({"ticker": "AAPL", "target": 12.0, "let_run": True})
+    assert "none -- let winners run (target 12.0)" in t

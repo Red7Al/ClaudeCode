@@ -4,7 +4,7 @@ import ig_shim
 from test_working_order_unconfirmed import _run, _SessPos, _wo, _pos, _http, EPIC
 
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 
 def test_adopted_order_already_recorded_writes_no_second_row(monkeypatch):

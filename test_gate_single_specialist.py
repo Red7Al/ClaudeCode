@@ -59,15 +59,15 @@ def test_a_watching_row_from_a_switched_off_session_is_held(monkeypatch):
 
 
 class _CountingDB:
-    """missed_trade_log's upsert: counts occurrences per (ticker, direction, class), like the real ON CONFLICT."""
+    """missed_trade_log's upsert: counts occurrences per (ticker, direction, class); missed_trade_email's claim adds the holder."""
     def __init__(self, store):
         self.store = store
 
     def run(self, sql, **k):
         key = (k["t"], k["d"], k["c"])
-        if "email_claimed_at is null" in sql:          # P-154: one claim per key, like the real update ... where null
-            first = ("claimed",) + key not in self.store
-            self.store[("claimed",) + key] = True
+        if "insert into missed_trade_email" in sql:          # P-154: one claim per key and holder, like the real insert ... on conflict
+            first = ("claimed", k["u"]) + key not in self.store
+            self.store[("claimed", k["u"]) + key] = True
             return [[1]] if first else []
         self.store[key] = self.store.get(key, 0) + 1
         return [[self.store[key]]]

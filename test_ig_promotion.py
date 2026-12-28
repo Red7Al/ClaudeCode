@@ -355,7 +355,7 @@ def test_run_promotes_after_main_whatever_main_answered(monkeypatch, main_answer
 @pytest.mark.parametrize("why,cls", [
     ("IG's market search returned no market for any search term tried", "NO_EPIC"),
     ("identity check: IG returned markets but none matches the company name Yahoo gives", "WRONG_INSTRUMENT"),
-    ("order hold: 2026-12-01: wrong company", "OTHER"),
+    ("order hold: 2026-12-01: wrong company", "ORDER_HOLD"),
 ])
 def test_the_alert_class_of_get_epics_refusals(why, cls):
     """The reason is built by the live builder, ig_shim._missing_epic_alert."""

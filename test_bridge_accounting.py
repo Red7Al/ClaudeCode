@@ -173,7 +173,7 @@ def test_account_too_small_is_never_mailed_one_by_one(monkeypatch):
 class _FakeDB:
     def __init__(self, occ): self.occ = occ
     def run(self, sql, **k):
-        if "email_claimed_at is null" in sql:          # P-154: the claim succeeds only on the day's first occurrence
+        if "insert into missed_trade_email" in sql:          # P-154: the claim succeeds only on the day's first occurrence
             return [[1]] if self.occ == 1 else []
         return [[self.occ]]
     def close(self): pass
@@ -198,7 +198,7 @@ def test_db_up_first_occurrence_mails_repeat_does_not(monkeypatch):
 
 def test_mail_goes_to_the_order_users_address_and_carries_the_reason(monkeypatch):
     m = _miss_db(monkeypatch, NO_EPIC, 1, email=True, recipients=["u@x.com"])
-    assert m[0][2] == ["u@x.com"] and NO_EPIC in m[0][1] and "SIZE_ZERO" in m[0][0]
+    assert m[0][2] == ["u@x.com"] and NO_EPIC in m[0][1] and "NO_EPIC" in m[0][0]
 
 
 def test_insufficient_funds_and_other_do_the_documented_thing(monkeypatch):
@@ -233,8 +233,9 @@ def test_only_the_post_limit_caller_mails_and_never_the_manual_button():
     # request in place_working_order (IG 4xx refusal, a rejection, the unconfirmed-outcome check, a failed record write): money may be live at IG, and
     # the email carries the order so the user can place it. 2026-11-30: the WATCHING-refusal email (_promote_watching_order, order hold)
     # (once a day, deduped); P-118 (owner 2026-12-11): the market-gate fail-closed refusal (_refuse_on_gate, capped).
-    # 1 + 4 + 1 + 1 = 7. Nothing else mails per occurrence.
-    assert counts == {"ig_shim.py": 7}, counts
+    # P-368: the refusal when the login/profile bindings cannot be read (not for the manual button).
+    # 1 + 4 + 1 + 1 + 1 = 8. Nothing else mails per occurrence.
+    assert counts == {"ig_shim.py": 8}, counts
     # WEB_MANUAL ("Create an order") is shown the reason on the page: it is not also mailed.
     assert 'email=(session_name != "WEB_MANUAL")' in pathlib.Path("ig_shim.py").read_text(encoding="utf8")
 

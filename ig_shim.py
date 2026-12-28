@@ -1298,7 +1298,7 @@ def _order_gate(ticker, session_name, bull, market=None, location=None):
         return f"market gate failed closed: the trade gate raised {type(e).__name__}"
 
 
-def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True):
+def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, email=True, user_id=""):
     """Refuse an order on the gate: record why for the order page, log it (ERROR when it failed closed, INFO otherwise)
     and, only for a fail-closed or no-market refusal and email=True, email the account holder the order details
     (CLAUDE.md failed-order alert rule; one email per ticker/direction/day, owner 2026-12-15, P-141). No IG call, no
@@ -1322,7 +1322,7 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
                 from config import EMAIL_RECIPIENTS
                 recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
             alert_missed_trade(ticker, direction, why, signal_summary, recipients=recipients, email=True,
-                               order=order)
+                               order=order, user_id=user_id)
         except Exception as e:
             log.error(f"<instrument>: market-gate refusal email failed ({type(e).__name__}) -- the reason is on the order page")
 
@@ -1465,25 +1465,25 @@ def describe_size_skip(ticker: str, epic: str) -> str:
     """Plain-English Slack explanation for a size<=0 skip, from LAST_SIZE_SKIP (user 2026-06-26:
     "give a better explanation in slack"). THE single source for the wording, used by every size<=0
     path. Each ACCOUNT_TOO_SMALL branch keeps the literal "account too small" so notify still classes
-    it ACCOUNT_TOO_SMALL (silenced -> daily summary); the generic branch keeps "calculated size is 0"
-    so it classes SIZE_ZERO (paged). Distinguishes three cases:
+    it ACCOUNT_TOO_SMALL (silenced -> daily summary). notify also classes on "step FAILED" (STEP_FAILED),
+    "order hold: " (ORDER_HOLD) and "no IG epic" (NO_EPIC), so each gets advice about its own cause; the generic
+    branch keeps "calculated size is 0" (SIZE_ZERO). Distinguishes three cases:
       • margin DEFICIT (free balance < 0)  • IG-minimum unaffordable  • generic zero-size."""
     _err = LAST_SIZE_ERROR.pop(ticker, None)   # consumed once: a later, different skip must not repeat a stale failure
     if _err:
         return (f"{ticker}: order size could not be calculated because a step FAILED -- {_err}. This is a failure, "
-                f"not a missing instrument. No order placed.")
+                f"not a zero-size result. No order placed.")
     _sk = LAST_SIZE_SKIP.get(epic or "")
     if _sk and _sk[0] == "ERROR":
         return (f"{ticker}: order size could not be calculated because a step FAILED -- {_sk[1]}. This is a failure, "
                 f"not a zero-size result. No order placed.")
     if not epic:
-        # No IG epic was found (get_epic refused or found nothing). Keeps "calculated size is 0" so notify still
-        # classes it SIZE_ZERO. Owner 2026-11-09: a wrong or missing instrument is for finding BEFORE an order.
+        # No IG epic was found (get_epic refused or found nothing). notify classes it on "no IG epic" / "order hold: "
+        # / "identity check: ", never as a stop-distance problem. Owner 2026-11-09: a wrong or missing instrument is for finding BEFORE an order.
         _why = epic_missing_why(ticker)
         if _why.startswith(_HOLD):
             return f"{ticker}: calculated size is 0 because of an {_why}. No order placed."
-        return (f"{ticker}: calculated size is 0 because no IG epic was found -- {_why}. No order can be placed. "
-                f"Check epic_lookup and data_quality_log; do not loosen the match.")
+        return f"{ticker}: calculated size is 0 because no IG epic was found -- {_why}. No order placed."
     skip = LAST_SIZE_SKIP.get(epic or "")
     if skip and skip[0] == "RISK_CAP":
         # Keeps the literal "risk cap" so notify classes it RISK_CAP (daily digest, owner policy -- not paged).
@@ -1919,6 +1919,9 @@ _IDENTITY_CONFIRMED = {
     # data-quality 2026-11-30: Eurowag is the trading name of W.A.G payment solutions PLC, which is what the stored row
     # says ('W.A.G payment solutions PLC'; Yahoo: 'Eurowag Group plc'). The two share no word, so the name match refused it.
     "EWG.L": "KA.D.WPSLN.DAILY.IP",
+    # ig-integration 2026-12-08: IG lists Compagnie de Saint-Gobain S.A. as 'Cie de St-Gobain', priced in cents. Waives
+    # the name rule on a STORED row only; the cache-miss name match does not read this table.
+    "SGO.PA": "EC.D.SGO.DAILY.IP",
 }
 
 
@@ -2394,17 +2397,29 @@ def _no_epic(ticker: str, why: str):
     return None
 
 
+def _no_market(ticker: str, sent: list):
+    """get_epic's refusal when IG's search returned nothing. It names the terms asked, so the email claims no more than
+    that. run_ig_listing_evidence reads the opening words."""
+    log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {sent})", ticker, *sent))
+    return _no_epic(ticker, f"IG's market search returned no market for {', '.join(map(repr, sent))}; this does not show "
+                            "IG does not list it")
+
+
 def epic_missing_why(ticker: str) -> str:
     """WHY get_epic returned None for `ticker` on this thread (what _no_epic recorded), or the line saying it recorded
     none. CONSUMES the entry: call it once per failure and keep the string."""
     return LAST_EPIC_WHY.pop(ticker, None) or ("get_epic returned nothing and recorded no reason (it did not raise); "
-                                               "check epic_lookup and the run log")
+                                               "check the run log")
 
 
 # Starts every identity refusal reason (and, in hold_wrong_identity's text, an automatic hold): notify classes it
 # WRONG_INSTRUMENT, so the email does not give the account-size advice.
 _IDENTITY = "identity check: "
 _HOLD = "order hold: "   # starts the _no_epic reason for epic_lookup.order_hold; the alerts then say that, not "no epic"
+
+
+_NO_EPIC_ADVICE = ("Check IG working orders and positions for this instrument first; no order was sent, so nothing needs "
+                   "undoing. Then find the market on IG by its name and check it is the same listing.")
 
 
 def _missing_epic_alert(why: str, advice: str) -> str:
@@ -2553,7 +2568,11 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # keys collide across markets — 'TSCO' is Tesco PLC in London and Tractor
     # Supply in New York; 'LAND' is Land Securities and Gladstone Land. A .L
     # ticker must therefore NEVER fall back to a bare-key row.
-    rows, hold = _epic_row(ticker)
+    try:
+        rows, hold = _epic_row(ticker)
+    except Exception as e:
+        e.hold_unread = True      # size_working_order says the ticker may be on hold
+        raise
     if hold:
         # Keyed on the TICKER, not the epic (3407.T shares 2502.T's epic and stays tradable). Before the identity
         # check, so a held row is never purged or re-searched.
@@ -2650,8 +2669,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     # The evidence search goes on to the company name; without a name there is nothing else to try.
     name_still_to_try = not store and bool(y_name)
     if not markets and not name_still_to_try:
-        log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {_terms})", ticker, *_terms))
-        return _no_epic(ticker, "IG's market search returned no market for any search term tried")
+        return _no_market(ticker, sent)
     seen = list(markets)
     if not store:
         LAST_EPIC_SEEN[ticker] = seen
@@ -2727,10 +2745,11 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                         if not store:
                             raise      # a failed search is not "no match", and a 403 must stop the evidence run
                 seen.extend(name_markets)
-                name_match = [m for m in _own_market(ticker, name_markets, y_name, alert=store)
+                own_by_name = _own_market(ticker, name_markets, y_name, alert=store)
+                name_match = [m for m in own_by_name
                               if instrument_names_match(ticker, m.get("instrumentName", ""), y_name)]
                 if name_match:
-                    markets = name_markets           # so the price check below sees the right set
+                    markets = own_by_name            # so the price check below sees the right set
                     best = max(name_match, key=_epic_score)
                     log.info(f"get_epic {hide(ticker)}: resolved via company-name search '{hide(name_term)}' → "
                              f"{hide(best.get('epic'))} ({hide(best.get('instrumentName'))})")
@@ -2746,8 +2765,7 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
                     except Exception:
                         pass
                     if not seen:
-                        log.warning(hide_in(f"No IG market found for ticker: {ticker} (tried {sent})", ticker, *sent))
-                        return _no_epic(ticker, "IG's market search returned no market for any search term tried")
+                        return _no_market(ticker, sent)
                     log.error(f"get_epic {hide(ticker)}: no candidate matches Yahoo name '{hide(y_name)}' "
                               f"(ticker + name search) — refusing")
                     return _no_epic(ticker, f"{_IDENTITY}IG returned markets but none matches the company name Yahoo gives")
@@ -3209,7 +3227,7 @@ def open_trade(
     if _why:
         _refuse_on_gate(ticker, direction, _why, signal_summary, _profile_recipients({"user_id": user_id}),
                         {"ticker": ticker, "epic": None, "direction": direction, "otype": "MARKET", "size": size,
-                         "entry": None, "stop": None, "limit": None})
+                         "entry": None, "stop": None, "limit": None}, user_id=user_id)
         return None
 
     # Step 1 — Circuit breakers (session_name enables per-session + per-instrument caps)
@@ -3234,8 +3252,7 @@ def open_trade(
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction,
-                               _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP (a wrong epic 404s and "
-                                                         "silently blocks the instrument)"), signal_summary)
+                               _missing_epic_alert(_why, _NO_EPIC_ADVICE), signal_summary)
         except Exception:
             pass
         return None
@@ -3796,6 +3813,14 @@ def detect_ig_scale(current: float, level: float) -> float:
         return 1.0
 
 
+def _price_units(current: float, entry: float, scale: float) -> dict:
+    """What an order email may say about its levels' units. `scale` is the factor applied to the scanner's levels;
+    ig_scale is None when IG's price was not read. ig_units (in line with IG's live price) only when NO factor was
+    needed and the entry is within 2x of that price: a x100 guess always lands in that band, pence included."""
+    return {"ig_scale": scale if current else None,
+            "ig_units": bool(current) and scale == 1.0 and 0.5 < entry / current < 2}
+
+
 def get_working_orders() -> list:
     """Return all working orders on the account (GET /workingorders v2). Only a 200 with a 'workingOrders' list
     counts; a 404 or a body without the list raises IGReadUnproven, never "no orders" (P-175)."""
@@ -3934,8 +3959,9 @@ def _set_working_order_status(deal_id: str, status: str, fill_deal_id: str = Non
         log.error(f"Failed to update working order {deal_id} → {status}: {ex}")
 
 
-def _get_pending_working_order(ticker: str, user_id: str):
-    """Return the most recent PENDING or WATCHING working-order row for ticker+user, or None.
+def _get_pending_working_order(ticker: str, user_ids: list):
+    """Return the most recent PENDING or WATCHING working-order row for ticker under any of the account's
+    `user_ids` (account_scope.identities_for_order), or None.
     WATCHING rows have no capital committed but still block duplicate entries."""
     try:
         db = get_db()
@@ -3944,9 +3970,9 @@ def _get_pending_working_order(ticker: str, user_id: str):
                 """select deal_id, entry_level, stop_level, limit_level, direction,
                           otype, good_till, size, status
                    from   working_orders
-                   where  ticker = :t and user_id = :u and status in ('PENDING','WATCHING')
+                   where  ticker = :t and user_id = any(:ids) and status in ('PENDING','WATCHING')
                    order  by placed_at desc limit 1""",
-                t=ticker, u=user_id
+                t=ticker, ids=user_ids
             )
         finally:
             db.close()
@@ -3966,6 +3992,18 @@ def _good_till_str(dt) -> str:
     return dt.strftime("%Y/%m/%d %H:%M:%S")
 
 
+def _wo_lifespan_days(days=None) -> int:
+    """A working order's lifespan in days: the caller's own value, else the configured one (default 28)."""
+    if days is not None:
+        return days
+    try:
+        from config_store import cfg_num
+        return int(cfg_num("wo_lifespan_days", 28))
+    except Exception as e:
+        log.warning(f"wo_lifespan_days could not be read ({type(e).__name__}: {e}); using 28")
+        return 28
+
+
 def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, signal_summary: str = "") -> None:
     """A working order is never placed, amended or replaced without an epic (removed-row block or no
     mapping). Logs the real cause (epic_missing_why) and emails the missed-trade alert."""
@@ -3974,7 +4012,7 @@ def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, sign
     try:
         from notify import alert_missed_trade
         alert_missed_trade(ticker, direction,
-                           ("[working order] " if action == "place" else f"[working order {action}] ") + _missing_epic_alert(_why, "Check epic_lookup / config.EPIC_MAP"),
+                           ("[working order] " if action == "place" else f"[working order {action}] ") + _missing_epic_alert(_why, _NO_EPIC_ADVICE),
                            signal_summary)
     except Exception as e:
         log.warning(f"{hide(ticker)}: could not send the no-epic alert: {type(e).__name__}: {hide_in(e, ticker)}")
@@ -3999,6 +4037,7 @@ def place_working_order(
     lwr_owner_login: str = None,    # immutable web-login binding for a future owner-scoped LWR manager
     watch:          bool = True,    # False: never defer as WATCHING -- "Create an order" goes to IG now
     recipients:     list = None,    # the account holder's address for this order's alert emails (None -> default list)
+    setup:          dict = None,    # {"trig_date", "setup"} for the failure emails
 ) -> Optional[dict]:
     """
     Place (or amend) a PENDING entry order on IG at the HVF level.
@@ -4018,12 +4057,7 @@ def place_working_order(
     """
     # Working-order lifespan (user 2026-07-03): configurable via config_store (default 28 days),
     # so it's the same for the local bridge and the GitHub-Actions monitors. Fails safe to 28.
-    if good_till_days is None:
-        try:
-            from config_store import cfg_num
-            good_till_days = int(cfg_num("wo_lifespan_days", 28))
-        except Exception:
-            good_till_days = 28
+    good_till_days = _wo_lifespan_days(good_till_days)
 
     # Pre-order proximity band (user 2026-08-03, P-75): now PER-USER. When the caller doesn't pass one
     # (bridge / Actions / tests), fall back to the shared config_store value, then the module default. The
@@ -4036,14 +4070,44 @@ def place_working_order(
             proximity_pct = WO_PROXIMITY_PCT
     proximity_pct = float(proximity_pct or WO_PROXIMITY_PCT)
 
+    # P-368: both duplicate checks match every identity of the account. If they cannot be listed, no order.
+    try:
+        ids = _account_scope.identities_for_order(user_id)
+    except Exception as e:
+        why = (f"the login/profile bindings could not be read ({type(e).__name__}), so it cannot be checked whether "
+               f"this account already holds an order or position on this instrument")
+        LAST_ORDER_SKIP[ticker] = f"{why} -- nothing sent to IG"
+        log.error(f"{hide(ticker)}: order refused, the login/profile bindings could not be read "
+                  f"({type(e).__name__}): {hide_in(e, ticker)}")
+        try:
+            from notify import alert_missed_trade
+            # What the order would have carried. The epic is looked up only after this check: the caller's, if it sized one.
+            _expiry = datetime.now(timezone.utc) + timedelta(days=good_till_days)
+            _let_run = bool(let_run and LIVE_LET_WINNERS_RUN_ENABLED)   # as the placement path decides it
+            order = {"ticker": ticker, "direction": direction, "otype": "STOP/LIMIT", "size": size,
+                     "entry": entry_level, "stop": stop_level, "limit": None if _let_run else limit_level,
+                     "target": limit_level, "let_run": _let_run, "good_till": _good_till_str(_expiry), **(setup or {})}
+            order["epic"] = order.get("epic") or "not looked up: the order was refused before the lookup"
+            if not recipients:   # no known holder: the owner only, with no order details (as _refuse_on_gate)
+                from config import EMAIL_RECIPIENTS
+                recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
+            alert_missed_trade(ticker, direction, f"[working order] {why}", signal_summary, recipients=recipients,
+                               email=(session_name != "WEB_MANUAL"), order=order, user_id=user_id)
+        except Exception as e:
+            log.error(f"{hide(ticker)}: the refused-order alert FAILED ({type(e).__name__}) -- nothing was emailed")
+        return None
+
     # Step 0a — an open position on this ticker already carries the exposure;
     # do not stack a pending order on top of it.
     try:
         db = get_db()
         try:
-            pos_rows = db.run(
-                "select deal_id from positions where ticker = :t and user_id = :u limit 1",
-                t=ticker, u=user_id)
+            pos_rows = []
+            for uid in ids:
+                # cast: positions.user_id is a uuid, and one of the identities is the login name (P-368).
+                pos_rows = pos_rows or db.run(
+                    "select deal_id from positions where ticker = :t and cast(user_id as text) = :u limit 1",
+                    t=ticker, u=uid)
         finally:
             db.close()
         if pos_rows:
@@ -4056,7 +4120,7 @@ def place_working_order(
     # with a PENDING order amends it (levels moved) or skips (unchanged). Runs
     # BEFORE circuit breakers — an amend adds no new exposure, so a full session
     # cap must not freeze an existing order on stale levels.
-    existing = _get_pending_working_order(ticker, user_id)
+    existing = _get_pending_working_order(ticker, ids)
     if existing:
         # No epic (removed-row block / no mapping): neither delete the old order nor amend it blind.
         if not get_epic(ticker):
@@ -4151,6 +4215,7 @@ def place_working_order(
     #      clean power-of-ten (it includes the live GBP/USD FX factor).
     ig_ccy = ""
     usd_to_ig = 1.0
+    scale = 1.0
     try:
         currencies = mkt.get("instrument", {}).get("currencies", [])
         if currencies:
@@ -4323,7 +4388,9 @@ def place_working_order(
     # holder of the IG account the order was for (owner 2026-11-14: "email recipients must be the account holder").
     order = {"ticker": ticker, "epic": epic, "direction": direction, "otype": otype, "size": size,
              "entry": entry_level, "stop": stop_level, "limit": body.get("limitLevel"), "target": limit_level,
-             "good_till": body["goodTillDate"]}
+             "let_run": let_run, "good_till": body["goodTillDate"], **(setup or {}), "epic": epic}
+    # The levels may already carry the factor size_working_order applied (setup); add the one applied here.
+    order.update(_price_units(current, entry_level, (order.get("ig_scale") or 1.0) * usd_to_ig * scale))
 
     def _uncertain(e):
         """The request may or may not have reached IG (timeout, 5xx, no deal reference, confirmation unreadable).
@@ -4339,7 +4406,7 @@ def place_working_order(
                      f"recorded, NOT retried")
         elif st == "LIVE_POSITION":
             state = (f"LIVE AT IG (deal {rec.get('dealId')}) -- the request failed ({cause}) and the order has already "
-                     f"filled as an open position; NOT retried")
+                     f"filled as an open position; this run wrote no order record for it; NOT retried")
         elif st == "ABSENT":
             state = f"NOT PLACED -- the request failed ({cause}) and IG holds no such order or position; safe to retry"
         else:
@@ -4359,7 +4426,7 @@ def place_working_order(
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction, f"[working order] {state}", signal_summary, email=True,
-                               recipients=recipients, order=order)
+                               recipients=recipients, order=order, user_id=user_id)
         except Exception as e3:
             log.warning(f"Working order {ticker}: alert was NOT sent: {type(e3).__name__}: {e3}")
         if st not in ("LIVE_ORDER", "LIVE_POSITION"):
@@ -4367,7 +4434,7 @@ def place_working_order(
         return {"deal_id": live_id, "deal_ref": deal_ref, "level": entry_level,
                 "stop_level": stop_level, "limit_level": limit_level, "otype": otype,
                 "good_till": body["goodTillDate"], "working_order": True, "updated": False,
-                "current_price": current, "adopted": True}
+                "current_price": current, "adopted": True, "filled": st == "LIVE_POSITION"}
 
     try:
         resp = session.post("/workingorders/otc", body=body, version="2")
@@ -4375,12 +4442,12 @@ def place_working_order(
         code = getattr(e.response, "status_code", None)
         if code is None or code >= 500:
             return _uncertain(e)            # IG may have accepted it before the gateway failed
-        text = (getattr(e.response, "text", "") or "")[:160]
+        text = (getattr(e.response, "text", "") or "")[:160] or "(IG sent no text)"
         log.error(f"IG API error placing working order: {code} — {text}")   # a 4xx is IG's own answer: not placed
         try:
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction, f"[working order] IG API error {code}: {text}", signal_summary,
-                               email=True, recipients=recipients, order=order)
+                               email=True, recipients=recipients, order=order, user_id=user_id)
         except Exception as e3:
             log.warning(f"Working order {ticker}: alert was NOT sent: {type(e3).__name__}: {e3}")
         return None
@@ -4405,7 +4472,7 @@ def place_working_order(
             from notify import alert_missed_trade
             alert_missed_trade(ticker, direction,
                                f"[working order] IG rejected the pending order: {reason_code}",
-                               signal_summary, email=True, recipients=recipients, order=order)
+                               signal_summary, email=True, recipients=recipients, order=order, user_id=user_id)
         except Exception as e3:
             log.warning(f"Working order {ticker}: alert was NOT sent: {type(e3).__name__}: {e3}")
         return None
@@ -4426,7 +4493,7 @@ def place_working_order(
             alert_missed_trade(ticker, direction,
                                f"[working order] LIVE AT IG (deal {deal_id}) -- IG accepted it but our record was NOT "
                                f"written ({cause}); NOT retried", signal_summary, email=True,
-                               recipients=recipients, order=order)
+                               recipients=recipients, order=order, user_id=user_id)
         except Exception as e3:
             log.warning(f"Working order {ticker}: alert was NOT sent: {type(e3).__name__}: {e3}")
 
@@ -4604,7 +4671,8 @@ def _promote_watching_order(row) -> bool:
     if why:
         _refuse_on_gate(ticker, direction, why, str(sig_sum or ""), _profile_recipients(holder),
                         {"ticker": ticker, "epic": None, "direction": direction, "otype": otype, "size": size,
-                         "entry": entry, "stop": stop, "limit": limit, "good_till": good_till, "setup": "WATCHING"})
+                         "entry": entry, "stop": stop, "limit": limit, "good_till": good_till, "setup": "WATCHING"},
+                        user_id=user_id)
         return False
 
     # This path places from the epic STORED on the row, without get_epic, so it asks the same hold check. Fails closed.
@@ -4617,11 +4685,12 @@ def _promote_watching_order(row) -> bool:
         log.error(f"{ticker}: WATCHING row not promoted -- {why}")
         try:
             from notify import alert_missed_trade
+            # No epic in the email: the stored one is what the hold distrusts, or could not be checked.
             alert_missed_trade(ticker, direction, f"[watching order] {why}", str(sig_sum or ""),
-                               recipients=_profile_recipients(holder), email=True,
-                               order={"ticker": ticker, "epic": epic, "direction": direction, "otype": otype,
+                               recipients=_profile_recipients(holder), email=True, user_id=user_id,
+                               order={"ticker": ticker, "epic": None, "direction": direction, "otype": otype,
                                       "size": size, "entry": entry, "stop": stop, "limit": limit,
-                                      "good_till": good_till})
+                                      "good_till": good_till, "setup": "WATCHING"})
         except Exception as e:
             log.error(f"{ticker}: could not send the missed-order alert: {type(e).__name__}: {e}")
         return False
@@ -4961,7 +5030,8 @@ def sizing_sanity_check(ticker: str, sized: dict, profile: dict) -> bool:
 def size_working_order(ticker: str, direction: str, entry, stop, target, profile: dict,
                        stress_mult: float = 1.0) -> dict:
     """The size an HVF working order for `ticker` would be placed at, and the levels in IG's units:
-    {"size", "epic", "entry", "stop", "target"} (+ "no_distance" when entry == stop). size 0.0 when it cannot be
+    {"size", "epic", "entry", "stop", "target", "ig_units", "ig_scale"} (+ "no_distance" when entry == stop; ig_scale
+    is the factor applied to the scanner's levels, None when IG's price was not read; ig_units: see _price_units). size 0.0 when it cannot be
     sized; LAST_SIZE_SKIP[epic] then says why (describe_size_skip). Reads IG (the epic, a price, the balance)
     and places nothing. THE ONE sizing path: place_hvf_order_from_sig places at this size, and "Create an
     order" shows it before you confirm (owner 2026-10-21: "volume (size) of order is still not available")."""
@@ -4969,13 +5039,16 @@ def size_working_order(ticker: str, direction: str, entry, stop, target, profile
 
     size = 0.0
     epic = None   # defined before the try so the size<=0 reason lookup is NameError-safe
+    units = {"ig_scale": None, "ig_units": False}
     LAST_SIZE_ERROR.pop(ticker, None)
     bal, risk_amount = None, None   # reported back for the sizing sanity check (P-04 check 2)
     try:
         try:
             epic = get_epic(ticker)
         except Exception as e:
-            LAST_SIZE_ERROR[ticker] = f"IG epic lookup raised {type(e).__name__}: {e}"
+            LAST_SIZE_ERROR[ticker] = f"IG epic lookup raised {type(e).__name__}: {e}" + (
+                " -- the order hold could not be read, so this ticker may be on hold"    # notify: HOLD_UNREAD
+                if getattr(e, "hold_unread", False) else "")
             raise
         if not epic:
             raise ValueError("no IG epic")
@@ -4992,6 +5065,7 @@ def size_working_order(ticker: str, direction: str, entry, stop, target, profile
         if scale != 1.0:
             log.warning(f"{ticker}: HVF levels scaled ×{scale:g} into IG units for sizing/orders")
             entry, stop, target = entry * scale, stop * scale, target * scale
+        units = _price_units(current, entry, scale)
 
         stop_distance = abs(entry - stop)
         if stop_distance <= 0:
@@ -5014,7 +5088,7 @@ def size_working_order(ticker: str, direction: str, entry, stop, target, profile
         log.warning(f"Working-order size calc failed for {hide(ticker)}: {hide_in(e, ticker)}")
         if epic and not LAST_SIZE_ERROR.get(ticker) and not LAST_SIZE_SKIP.get(epic):
             LAST_SIZE_ERROR[ticker] = f"{type(e).__name__}: {e}"   # e.g. IG price/balance read failed after the epic resolved
-    return {"size": size, "epic": epic, "entry": entry, "stop": stop, "target": target,
+    return {"size": size, "epic": epic, "entry": entry, "stop": stop, "target": target, **units,
             "balance": (bal or {}).get("balance"), "available": (bal or {}).get("available"),
             "risk_amount": risk_amount,
             "min_size": LAST_MIN_SIZE.get(epic),
@@ -5048,7 +5122,7 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         _refuse_on_gate(ticker, direction, _why, str(sig.get("primaries_fired") or ""), _profile_recipients(profile),
                         {"ticker": ticker, "epic": None, "direction": direction, "otype": "STOP/LIMIT", "size": None,
                          "entry": entry, "stop": stop, "limit": None, "target": target},
-                        email=(session_name != "WEB_MANUAL"))
+                        email=(session_name != "WEB_MANUAL"), user_id=profile.get("user_id"))
         return None
 
     # Quality floor (user 2026-06-29): only route a setup to a LIVE IG working order when its pattern
@@ -5176,9 +5250,13 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
                  if in_actions() else _why)
         return None
 
+    # What the failure emails say about the setup: only a Scanner Report trigger carries trig_date.
+    setup = {"trig_date": sig.get("trig_date"), "setup": sig.get("hvf_signal")}
     sized = size_working_order(ticker, direction, entry, stop, target, profile, stress_mult)
     if sized.get("no_distance"):
         return None
+    setup.update(ig_units=sized.get("ig_units", False), ig_scale=sized.get("ig_scale"))
+    setup["epic"] = sized.get("epic")
     if size_override is None:
         sizing_sanity_check(ticker, sized, profile)
     size, epic = sized["size"], sized["epic"]
@@ -5211,11 +5289,17 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         LAST_ORDER_SKIP[ticker] = _reason
         try:
             from notify import alert_missed_trade
+            # The take-profit and good-till are what the order would have carried to IG.
+            _let_run = bool(LIVE_LET_WINNERS_RUN_ENABLED and _lwr_cfg(profile.get("name"))[0])
+            _till = datetime.now(timezone.utc) + timedelta(days=_wo_lifespan_days(profile.get("wo_lifespan_days")))
             alert_missed_trade(ticker, direction, _reason, str(sig.get("primaries_fired") or ""),
                                recipients=_profile_recipients(profile), email=(session_name != "WEB_MANUAL"),
+                               user_id=profile.get("user_id"),
                                order={"ticker": ticker, "epic": epic, "direction": direction, "otype": "STOP/LIMIT",
                                       "size": size if size > 0 else None, "entry": entry, "stop": stop,
-                                      "limit": None, "target": target})
+                                      "limit": None if _let_run else target, "target": target, "let_run": _let_run,
+                                      "good_till": _good_till_str(_till),
+                                      **setup})
         except Exception as e:
             log.error(f"{hide(ticker)}: the skipped-order alert FAILED ({type(e).__name__}) -- the account holder "
                       f"was not emailed that this order was not placed; the reason is in LAST_ORDER_SKIP")
@@ -5236,7 +5320,7 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
         user_id=profile["user_id"], ticker=ticker, direction=direction, size=size,
         entry_level=entry, stop_level=stop, limit_level=target,
         session_name=session_name, signal_summary=signal_db,
-        recipients=_profile_recipients(profile),
+        recipients=_profile_recipients(profile), setup=setup,
         paper_trade=profile.get("paper_trade", False), hvf_type=hvf_type,
         # Per-user IG working-order lifespan (user 2026-08-01): the web place path carries the acting
         # user's own value; None here falls back to the shared config_store default (bridge / Actions).

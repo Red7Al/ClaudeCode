@@ -8,7 +8,7 @@ import ig_shim
 import notify
 import run_schema
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 HOLD = "2026-11-30: stored IG epic not confirmed as this instrument; blocked until corrected"
 ROWS = {"2502.T": ("AJ.D.3407JT.DAILY.IP", "Asahi Kasei Corp", HOLD),
@@ -73,14 +73,14 @@ def test_the_missed_order_alert_is_the_hold_alone(db, monkeypatch, tag):
     else:
         assert ig_shim.open_trade(stop_distance=1.0, limit_distance=2.0, **common) is None
     assert got == [f"{tag}order hold: {HOLD}"]
-    assert notify._classify_missed_trade(got[0])[0] == "OTHER"       # paged, not silenced
+    assert notify._classify_missed_trade(got[0])[0] == "ORDER_HOLD"  # paged, not silenced
 
 
 def test_the_sizing_refusal_carries_the_hold(db):
     r = ig_shim.size_working_order("2502.T", "BUY", 150.0, 140.0, 170.0, {"risk_per_trade": 0.02})
     assert r["size"] == 0.0
     assert f"order hold: {HOLD}" in r["reason"] and "no IG epic" not in r["reason"]
-    assert notify._classify_missed_trade(r["reason"])[0] == "SIZE_ZERO"
+    assert notify._classify_missed_trade(r["reason"])[0] == "ORDER_HOLD"
 
 
 def test_the_migration_adds_a_nullable_column():

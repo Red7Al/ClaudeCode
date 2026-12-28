@@ -1,6 +1,7 @@
 """P-154: the order-not-placed email is the account holder's one chance to place the order. trade_email.send_simple_email
 retries that kind once (only), falls through to Yahoo when Resend's request raises, writes ONE email_log row per call, and
-notify.alert_missed_trade claims the day's email in missed_trade_log.email_claimed_at, releasing it when nothing was sent."""
+notify.alert_missed_trade claims the day's email in missed_trade_email (P-370: per account holder), releasing it when nothing
+was sent."""
 import logging
 
 import pytest
@@ -127,29 +128,29 @@ def test_idempotency_key_only_on_the_retried_kind_and_the_same_across_the_retry(
 # ---- notify.alert_missed_trade: the claim ---------------------------------------------------------------------------
 
 class _Log:
-    """missed_trade_log in memory: the real upsert's count and the claim columns, with the SQL's own where-clauses."""
+    """missed_trade_log's count and one holder's missed_trade_email claim in memory, with the SQL's own where-clauses."""
     def __init__(self):
-        self.occ, self.claimed, self.sent, self.sql, self.no_column, self.n = 0, None, False, [], False, 0
+        self.occ, self.claimed, self.sent, self.sql, self.no_table, self.n = 0, None, False, [], False, 0
     def __call__(self): return self
     def close(self): pass
     def run(self, sql, **k):
         sql = " ".join(sql.split())
         self.sql.append((sql, k))
-        if ("email_claimed_at" in sql or "email_sent_at" in sql) and self.no_column:
-            raise RuntimeError({"C": "42703", "M": 'column "email_claimed_at" does not exist'})
+        if "missed_trade_email" in sql and self.no_table:
+            raise RuntimeError({"C": "42P01", "M": 'relation "missed_trade_email" does not exist'})
         if sql.startswith("insert into missed_trade_log"):
             self.occ += 1
             return [[self.occ]]
-        if "returning email_claimed_at" in sql:
+        if sql.startswith("insert into missed_trade_email"):
             if self.sent or (self.claimed is not None and not self.stale):
                 return []
             self.n += 1
             self.claimed, self.stale = self.n, False
             return [[self.claimed]]
-        if "set email_sent_at = now()" in sql and "email_claimed_at = :ts" in sql:
+        if "set sent_at = now()" in sql and "claimed_at = :ts" in sql:
             self.sent = self.sent or k["ts"] == self.claimed
             return []
-        if "set email_claimed_at = null" in sql and "email_claimed_at = :ts" in sql:
+        if "set claimed_at = null" in sql and "claimed_at = :ts" in sql:
             if k["ts"] == self.claimed:
                 self.claimed = None
             return []
@@ -202,13 +203,13 @@ def test_the_system_alert_names_the_cause_and_is_reserved(nt):
     assert k["reserved"] is True and k["kind"] == "system_alert" and "Resend API 503" in a[1]
 
 
-def test_a_missing_column_is_logged_and_the_old_occurrences_rule_applies(nt, caplog):
-    nt["log"].no_column = True
+def test_a_missing_claim_table_is_logged_and_the_email_still_goes_once(nt, caplog):
+    nt["log"].no_table = True
     with caplog.at_level(logging.WARNING):
         _go()
         _go()
-    assert len(nt["sent"]) == 1                                        # the second is a repeat: occurrences 2
-    assert "email_claimed_at" in caplog.text
+    assert len(nt["sent"]) == 1                                        # the second is deduplicated in this process
+    assert "missed_trade_email" in caplog.text
 
 
 def test_a_failed_release_says_so(nt, caplog):
@@ -216,7 +217,7 @@ def test_a_failed_release_says_so(nt, caplog):
     orig = nt["log"].run
 
     def run(sql, **k):
-        if "set email_claimed_at = null" in sql:
+        if "set claimed_at = null" in sql:
             raise RuntimeError("db gone")
         return orig(sql, **k)
     nt["log"].run = run
@@ -234,7 +235,7 @@ def test_the_failure_log_line_carries_no_ticker_in_actions(nt, caplog, monkeypat
 
 
 def test_a_build_failure_is_not_called_a_risk_cap_miss(nt, caplog, monkeypatch):
-    monkeypatch.setattr(notify, "format_order_details", lambda o: 1 / 0)
+    monkeypatch.setattr(notify, "format_order_details", lambda *a: 1 / 0)
     with caplog.at_level(logging.WARNING):
         notify.alert_missed_trade("ZZQX", "BUY", "no IG epic", "", recipients=HOLDER, email=True, order={"a": 1})
     assert "risk-cap miss" not in caplog.text and "ZeroDivisionError" in caplog.text
@@ -272,35 +273,36 @@ def test_the_cause_of_an_earlier_failure_does_not_outlive_a_send(te):
 def test_a_second_process_cannot_claim_a_day_already_claimed_or_sent_and_cannot_release_anothers_claim(nt):
     log = nt["log"]
     log.run("insert into missed_trade_log x")
-    first = notify._claim_missed_email("ZZQX", "BUY", "OTHER")
-    assert first and notify._claim_missed_email("ZZQX", "BUY", "OTHER") is False       # in flight: taken
+    first = notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua")
+    assert first and notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua") is False       # in flight: taken
     log.claimed = first + 1                                                            # another process took it over
-    notify._finish_missed_email("ZZQX", "BUY", "OTHER", first, sent=False)             # our stale release
+    notify._finish_missed_email("ZZQX", "BUY", "OTHER", "ua", first, sent=False)             # our stale release
     assert log.claimed == first + 1                                                    # theirs is untouched
-    notify._finish_missed_email("ZZQX", "BUY", "OTHER", first + 1, sent=True)
-    assert log.sent and notify._claim_missed_email("ZZQX", "BUY", "OTHER") is False    # sent: never again today
+    notify._finish_missed_email("ZZQX", "BUY", "OTHER", "ua", first + 1, sent=True)
+    assert log.sent and notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua") is False    # sent: never again today
 
 
 def test_a_crashed_claim_goes_stale_and_the_email_is_not_lost(nt):
     log = nt["log"]
     log.run("insert into missed_trade_log x")
-    assert notify._claim_missed_email("ZZQX", "BUY", "OTHER")
+    assert notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua")
     log.stale = True                                                                   # claimed, then the process died
-    assert notify._claim_missed_email("ZZQX", "BUY", "OTHER")
-    q = [q for q, _ in log.sql if "returning email_claimed_at" in q][0]
-    assert f"interval '{notify._MISSED_CLAIM_STALE_MINUTES} minutes'" in q and "email_sent_at is null" in q
-    assert "(email_claimed_at is null or email_claimed_at < now() - interval" in q
+    assert notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua")
+    q = [q for q, _ in log.sql if "returning claimed_at" in q][0]
+    assert f"interval '{notify._MISSED_CLAIM_STALE_MINUTES} minutes'" in q and "missed_trade_email.sent_at is null" in q
+    assert "(missed_trade_email.claimed_at is null or missed_trade_email.claimed_at < now() - interval" in q
 
 
 def test_the_claim_and_the_release_name_the_whole_key_and_the_release_names_its_own_claim(nt):
     log = nt["log"]
     log.run("insert into missed_trade_log x")
-    ts = notify._claim_missed_email("ZZQX", "BUY", "OTHER")
-    notify._finish_missed_email("ZZQX", "BUY", "OTHER", ts, sent=False)
-    for q, k in log.sql[1:]:
-        for part in ("trade_date = current_date", "ticker = :t", "direction = :d", "reason_class = :c"):
-            assert part in q
-    assert log.sql[-1][1]["ts"] == ts and "email_claimed_at = :ts" in log.sql[-1][0]
+    ts = notify._claim_missed_email("ZZQX", "BUY", "OTHER", "ua")
+    notify._finish_missed_email("ZZQX", "BUY", "OTHER", "ua", ts, sent=False)
+    claim, release = log.sql[1], log.sql[-1]
+    assert "on conflict (trade_date, ticker, direction, reason_class, user_id)" in claim[0] and claim[1]["u"] == "ua"
+    for part in ("trade_date = current_date", "ticker = :t", "direction = :d", "reason_class = :c", "user_id = :u"):
+        assert part in release[0]
+    assert release[1]["u"] == "ua" and release[1]["ts"] == ts and "claimed_at = :ts" in release[0]
 
 
 # ---- review round: alert through alert_system_error, the except branch, no addresses in the log -------------------------
@@ -316,7 +318,7 @@ def test_the_failure_alert_goes_through_alert_system_error_reserved_and_names_th
 
 
 def test_a_build_failure_is_handled_like_a_failed_send_alert_claim_and_no_db_mark(nt, monkeypatch):
-    monkeypatch.setattr(notify, "format_order_details", lambda o: 1 / 0)
+    monkeypatch.setattr(notify, "format_order_details", lambda *a: 1 / 0)
     notify.alert_missed_trade("ZZQX", "BUY", "no IG epic", "", recipients=HOLDER, email=True, order={"a": 1})
     (a, k), = nt["alerts"]
     assert k["reserved"] is True and "ZeroDivisionError" in a[1] and nt["log"].claimed is None

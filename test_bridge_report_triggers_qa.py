@@ -24,7 +24,7 @@ from test_bridge_report_triggers import (LIMITS, MET_MCAP, MET_SCAN, MET_SETUP, 
                                          _wire)
 
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
 
 D = datetime.date
 
