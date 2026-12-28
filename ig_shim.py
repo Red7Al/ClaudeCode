@@ -1339,26 +1339,35 @@ def _refuse_on_gate(ticker, direction, why, signal_summary, recipients, order, e
 
 
 class _BadCapSetting(ValueError):
-    """The saved daily cap cannot be used. The text is our own, so it is safe to quote in an email."""
+    """The saved daily cap cannot be used. The text is our own, so it is safe to quote in an email; `log_safe` is the
+    same cause without the saved value, for a log."""
+
+    def __init__(self, cause, log_safe=None):
+        super().__init__(cause)
+        self.log_safe = log_safe or cause
 
 
 def _saved_daily_cap(ids: list) -> int:
     """min(saved, MAX_TRADES_PER_INSTRUMENT_PER_DAY) for the account's "Max trades per instrument / day"; unset or 0
-    is the maximum. Reads the stored user settings themselves and RAISES when they cannot be read: web_users falls back
-    to a local copy and then to defaults, which would read as "unset" (P-396)."""
+    is the maximum. Reads the stored user settings themselves and RAISES when they cannot be read, or hold no record for
+    any of the account's ids: web_users falls back to a local copy and then to defaults, which would read as "unset"
+    (P-396)."""
     import web_store
     available, users, _revision = web_store.read_json_store_versioned("web_users")
     if not available or not isinstance(users, dict):
         raise _BadCapSetting("the stored user settings could not be read")
+    records = [name for name in ids if name in users]   # the account's ids; only the login has a user record
+    if not records:
+        raise _BadCapSetting("no stored settings record for this account")
     saved = None
-    for name in ids:       # the account's login name and profile ids; only the login has a user record
-        if name in users:
-            saved = (((users[name] or {}).get("settings") or {}).get("limits") or {}).get(
-                "max_trades_per_instrument_per_day")
+    for name in records:
+        saved = (((users[name] or {}).get("settings") or {}).get("limits") or {}).get(
+            "max_trades_per_instrument_per_day")
     if saved is None:
         return MAX_TRADES_PER_INSTRUMENT_PER_DAY
     if isinstance(saved, bool) or not isinstance(saved, (int, float)) or saved < 0 or not float(saved).is_integer():
-        raise _BadCapSetting(f"the saved Max trades per instrument / day is {saved!r}, not a whole number of 0 or more")
+        raise _BadCapSetting(f"the saved Max trades per instrument / day is {saved!r}, not a whole number of 0 or more",
+                             "the saved value is not a whole number of 0 or more")
     return min(int(saved) or MAX_TRADES_PER_INSTRUMENT_PER_DAY, MAX_TRADES_PER_INSTRUMENT_PER_DAY)
 
 
@@ -1401,7 +1410,7 @@ def _daily_cap_refusal(ticker: str, user_id: str, replacing: str = None) -> Opti
         n = _trades_today(ticker, ids, replacing)
     except Exception as e:
         cause = str(e) if isinstance(e, _BadCapSetting) else f"{what} ({type(e).__name__})"
-        detail = "a bad saved value" if isinstance(e, _BadCapSetting) else hide_in(e, ticker)   # the value stays out
+        detail = e.log_safe if isinstance(e, _BadCapSetting) else hide_in(e, ticker)
         log.error(f"{hide(ticker)}: the daily trade cap could not be checked, {what} ({type(e).__name__}): {detail}")
         return f"daily trade cap could not be checked: {cause} -- nothing sent to IG"
     if n >= cap:
@@ -4879,7 +4888,8 @@ def _promote_watching_order(row) -> bool:
             db.run(
                 """update working_orders
                    set deal_id = :v_new_id, deal_ref = :v_new_ref,
-                       status = 'PENDING', otype = :v_otype, updated_at = now(), placed_at = now()
+                       status = 'PENDING', otype = :v_otype, updated_at = now(), placed_at = now(),
+                       notes = coalesce(notes || ' | ', '') || 'queued ' || coalesce(cast(placed_at as text), 'unknown')
                    where deal_id = :v_old_id""",
                 v_new_id=new_id, v_new_ref=new_ref, v_otype=real_otype, v_old_id=deal_id
             )

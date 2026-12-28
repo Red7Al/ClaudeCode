@@ -74,7 +74,8 @@ working order (Order Bridge and website) and WATCHING promotion (`ig_shim._daily
 saved number, never above 5; 0 or unset is 5. A trade is one IG deal opened or filled that UTC day, or a PENDING order
 placed that day (partial closes once; WATCHING, cancelled, expired, deleted and paper rows not at all). Amendments are
 exempt; a direction flip is checked before the old order is deleted, not counting that order. If IG does not delete it, the check runs again,
-counting it. A promoted WATCHING row's `placed_at` becomes the time it was sent to IG. A refusal, or a setting or
+counting it. A promoted WATCHING row's `placed_at` becomes the time it was sent to IG, and its `notes` keep
+"queued <earlier time>". An account with no stored settings record is refused and emailed, not given 5. A refusal, or a setting or
 count that cannot be read, sends nothing to IG and emails the account holder the order.
 Lifecycle WATCHING → PENDING → FILLED / CANCELLED / EXPIRED lives in `working_orders`; only
 `working_order_state.classify` may interpret a row's absence from IG's book.

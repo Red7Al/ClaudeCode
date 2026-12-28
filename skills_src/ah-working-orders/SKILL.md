@@ -40,7 +40,9 @@ Key behaviours (all in `ig_shim.py`):
   on IG UK (reads `baseExchangeRate`).
 - **Daily cap** — before every new order (placement, WATCHING promotion, market order) `_daily_cap_refusal` applies
   "Max trades per instrument / day" (at most 5) per account, ticker and UTC day (P-396). Amendments are exempt; a
-  direction flip is checked before the old order is deleted; a refused promotion stays WATCHING.
+  direction flip is checked before the old order is deleted; a refused promotion stays WATCHING. A promotion
+  moves `placed_at` to the send time and notes "queued <earlier time>". No stored settings record for the account:
+  refused.
 - `update_working_order` — a **re-signal at new levels AMENDS** the existing order, never
   duplicates it (`_get_pending_working_order` matches PENDING **and** WATCHING rows to dedupe, under every
   identity of the account: login name and bound profile ids, `account_scope.identities_for_order`). If those

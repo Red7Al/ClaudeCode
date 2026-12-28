@@ -24,7 +24,6 @@ def _rejected(*a, **k):
 def _real_delete(w, monkeypatch, answer):
     """The real delete; IG answers `answer`. A rejected delete is confirmed REJECTED, any new order ACCEPTED."""
     monkeypatch.setattr(ig_shim, "delete_working_order", REAL_DELETE)
-    w.db.c.execute("alter table working_orders add column notes")
     monkeypatch.setattr(w.ig, "delete", answer, raising=False)
     get = w.ig.get
     monkeypatch.setattr(w.ig, "get", lambda path, **k: {"dealStatus": "REJECTED", "reason": "UNKNOWN"}

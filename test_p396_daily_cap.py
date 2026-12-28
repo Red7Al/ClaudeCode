@@ -27,7 +27,7 @@ class Db:
         for t in ("positions", "trade_log"):
             self.c.execute(f"create table {t} (id integer primary key, deal_id, ticker, user_id, paper_trade, opened_at)")
         self.c.execute("create table working_orders (id integer primary key, deal_id, fill_deal_id, ticker, user_id, "
-                       "paper_trade, status, deal_ref, updated_at, placed_at, filled_at, entry_level default 280.5, "
+                       "paper_trade, status, deal_ref, updated_at, placed_at, filled_at, notes, entry_level default 280.5, "
                        "stop_level default 291.0, "
                        "limit_level default 200.2, direction default 'SELL', otype, good_till, size default 1)")
 
@@ -318,9 +318,33 @@ def test_the_bridge_and_the_website_order_are_both_capped(w, monkeypatch, sessio
         "reason": ""})
     monkeypatch.setattr(ig_shim, "sizing_sanity_check", lambda *a, **k: None)
     monkeypatch.setattr(ig_shim, "_lwr_cfg", lambda name: (False, 0.0, 0.0))
+    w.users["u1"] = {}                      # a record with nothing saved: the cap is 5
     for i in range(5):
         w.db.add("trade_log", ticker="SGO.PA", user="u1", deal_id=f"D{i}", opened_at=TODAY)
     assert ig_shim.place_hvf_order_from_sig(dict(SGO_SIG), PROFILE, session_name, 1.0) is None
     assert w.ig.posts == []
     assert "max trades per instrument / day reached" in ig_shim.order_skip_reason("SGO.PA")
     assert [s for s, _t, _to in w.mail] == ["Order NOT placed: SGO.PA BUY (TRADE_CAP)"]
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_an_account_with_no_stored_settings_record_is_refused(w, path):
+    """quant-dev 2026-12-28: no record at all is not "unset"."""
+    w.users = {"SomeoneElse": {"settings": {}}}
+    _refused_with(w, path, "TRADE_CAP_UNREAD", "no stored settings record for this account")
+
+
+@pytest.mark.parametrize("record", [{}, {"settings": {}}, {"settings": {"limits": {}}}])
+def test_a_record_with_nothing_saved_is_5(w, record):
+    w.users = {"Carl": record}
+    w.db.trades(4)
+    assert _working(w)
+    assert len(w.ig.posts) == 1 and w.mail == []
+
+
+@pytest.mark.parametrize("before, after", [(None, "queued "), ("earlier note", "earlier note | queued ")])
+def test_a_promotion_notes_when_the_row_was_queued(w, before, after):
+    w.db.add("working_orders", deal_id="WATCH-1", status="WATCHING", placed_at=EARLIER, notes=before, direction="BUY")
+    assert _promote(w) is True
+    (notes, placed), = w.db.c.execute("select notes, placed_at from working_orders").fetchall()
+    assert notes == after + EARLIER.isoformat() and placed == NOW.isoformat()
