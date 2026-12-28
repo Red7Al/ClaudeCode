@@ -792,6 +792,14 @@ def api_config():
                                            for ch in ("alerts", "daily", "signals", "trades", "weekly")},
                         "features": {"xposts": _cs.get_value("feature_xposts", "false") == "true"}})
     body = request.get_json(silent=True) or {}
+    failed = []   # P-398: shared settings the store would not write -- named in the answer, never reported as saved
+
+    def _save_shared(key, value):
+        if _cs.set_value(key, value, updated_by=name):
+            return True
+        failed.append(key)
+        return False
+
     if "trade" in body:
         # Trade filters are PER-USER (user 2026-07-06): they hide the excluded markets/directions/
         # locations from THIS user's Scanner + Pre-orders and block their pin/place — without affecting
@@ -805,7 +813,7 @@ def api_config():
         _wu.set_settings(name, s)
         if name == _OWNER:
             for fname, key in _cs.TRADE_FILTER_KEYS.items():
-                _cs.set_value(key, ",".join(tf[fname]) if tf[fname] else "ALL", updated_by=name)
+                _save_shared(key, ",".join(tf[fname]) if tf[fname] else "ALL")
         _wu.log_event(name, "Saved trade filters (Config): " +
                       "; ".join(f"{k}={','.join(v) if v else 'ALL'}" for k, v in tf.items()))
     if "filters" in body:
@@ -855,8 +863,8 @@ def api_config():
         if not _wu.is_admin(name):
             return jsonify({"ok": False, "error": "admin only"}), 403
         vals = sorted({str(m).strip() for m in (body["markets_disabled"] or []) if str(m).strip()})
-        _cs.set_value("markets_disabled", ",".join(vals), updated_by=name)
-        _wu.log_event(name, "Saved disabled markets (Markets Admin): " + (", ".join(vals) or "(none)"))
+        if _save_shared("markets_disabled", ",".join(vals)):
+            _wu.log_event(name, "Saved disabled markets (Markets Admin): " + (", ".join(vals) or "(none)"))
     if "markets_off" in body:
         # PER-USER market on/off (user 2026-07-11, Markets User switch) — hides those markets from THIS
         # user's Scanner/Pre-orders only.
@@ -868,15 +876,17 @@ def api_config():
         if not _wu.is_admin(name):
             return jsonify({"ok": False, "error": "admin only"}), 403
         vals = [str(x) for x in (body["x_hvf_markets"] or []) if isinstance(x, str)]
-        _cs.set_value("x_hvf_markets", ",".join(vals), updated_by=name)
-        _wu.log_event(name, "Saved X HVF tweet markets: " + (", ".join(vals) or "(default four)"))
+        if _save_shared("x_hvf_markets", ",".join(vals)):
+            _wu.log_event(name, "Saved X HVF tweet markets: " + (", ".join(vals) or "(default four)"))
     if "features" in body:
         if not _wu.is_admin(name):
             return jsonify({"ok": False, "error": "admin only"}), 403
+        before = len(failed)
         for k in ("xposts",):
             if k in (body["features"] or {}):
-                _cs.set_value(f"feature_{k}", "true" if body["features"][k] else "false", updated_by=name)
-        _wu.log_event(name, "Saved feature toggles (Config)")
+                _save_shared(f"feature_{k}", "true" if body["features"][k] else "false")
+        if len(failed) == before:
+            _wu.log_event(name, "Saved feature toggles (Config)")
     if "slack_channel" in body:   # PER-CHANNEL Slack on/off (user 2026-08-01) — admin; a toggle per webhook
         if not _wu.is_admin(name):
             return jsonify({"ok": False, "error": "admin only"}), 403
@@ -884,16 +894,18 @@ def api_config():
         ch = str(sc.get("name", "")).strip()
         if ch in ("alerts", "daily", "signals", "trades", "weekly", "orders", "twitter"):
             on = bool(sc.get("on"))
-            _cs.set_value(f"slack_ch_{ch}", "1" if on else "0", updated_by=name)
-            _wu.log_event(name, f"Slack #{ch} {'ENABLED' if on else 'DISABLED'} (Config)")
+            if _save_shared(f"slack_ch_{ch}", "1" if on else "0"):
+                _wu.log_event(name, f"Slack #{ch} {'ENABLED' if on else 'DISABLED'} (Config)")
     if "engine" in body:
         if not _wu.is_admin(name):
             return jsonify({"ok": False, "error": "admin only"}), 403
+        before = len(failed)
         for k in _cs.APP_ENGINE_KEYS:
             v = (body["engine"] or {}).get(k)
             if isinstance(v, (int, float)) and v >= 0:
-                _cs.set_value(k, str(v), updated_by=name)
-        _wu.log_event(name, "Saved engine settings (Config)")
+                _save_shared(k, str(v))
+        if len(failed) == before:
+            _wu.log_event(name, "Saved engine settings (Config)")
     if "leverage" in body:
         s = _wu.get_settings(name)
         cur = s.get("leverage") or {}
@@ -913,8 +925,7 @@ def api_config():
         if _wu.get_subscription(name) != "gold":
             return jsonify({"ok": False, "error": "Trading (Momentum) is a Gold-tier feature"}), 403
         for src, on in (body["exec"] or {}).items():
-            if src in _cs.EXEC_SOURCES:
-                _cs.set_value(f"exec_{src}", "true" if on else "false", updated_by=name)
+            if src in _cs.EXEC_SOURCES and _save_shared(f"exec_{src}", "true" if on else "false"):
                 _wu.log_event(name, f"Trade execution for {src} switched {'ON' if on else 'OFF'}")
     if "bridge" in body:
         # This is a GLOBAL live-order switch for the shared bridge, not a personal preference.
@@ -923,8 +934,15 @@ def api_config():
             return jsonify({"ok": False, "error": "admin only"}), 403
         if body["bridge"] and not _user_has_ig_creds(name):
             return jsonify({"ok": False, "error": "IG credentials required"}), 409
-        _cs.set_value("exec_WEB_BRIDGE", "true" if body["bridge"] else "false", updated_by=name)
-        _wu.log_event(name, f"Squeeze bridge execution switched {'ON' if body['bridge'] else 'OFF'}")
+        if _save_shared("exec_WEB_BRIDGE", "true" if body["bridge"] else "false"):
+            _wu.log_event(name, f"Squeeze bridge execution switched {'ON' if body['bridge'] else 'OFF'}")
+    if failed:
+        what = ", ".join(failed)
+        log.error(f"/api/config: app_config write failed for {name}: {what}")
+        _wu.log_event(name, f"NOT saved, the shared settings store did not accept the write: {what}")
+        return jsonify({"ok": False, "failed": failed,
+                        "error": f"Not saved: {what}. The shared settings store (app_config) did not accept "
+                                 "the write. Reload to see the value in force."}), 500
     return jsonify({"ok": True})
 
 

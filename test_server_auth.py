@@ -23,7 +23,7 @@ def _identity(monkeypatch, name, *, admin):
 def test_non_admin_cannot_change_shared_bridge(monkeypatch):
     writes = []
     _identity(monkeypatch, "Silver", admin=False)
-    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)))
+    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)) or True)
     monkeypatch.setattr(server._wu, "log_event", lambda *args, **kwargs: None)
 
     response = server.app.test_client().post(
@@ -39,7 +39,7 @@ def test_admin_can_change_shared_bridge(monkeypatch):
     events = []
     _identity(monkeypatch, "Admin", admin=True)
     monkeypatch.setattr(server, "_user_has_ig_creds", lambda name: True)
-    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)))
+    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)) or True)
     monkeypatch.setattr(server._wu, "log_event", lambda *args, **kwargs: events.append((args, kwargs)))
 
     response = server.app.test_client().post(
@@ -229,7 +229,7 @@ def test_admin_without_ig_credentials_cannot_enable_bridge(monkeypatch):
     writes = []
     _identity(monkeypatch, "Admin", admin=True)
     monkeypatch.setattr(server, "_user_has_ig_creds", lambda name: False)
-    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)))
+    monkeypatch.setattr(config_store, "set_value", lambda *args, **kwargs: writes.append((args, kwargs)) or True)
 
     response = server.app.test_client().post(
         "/api/config", headers={"X-Auth": "token"}, json={"bridge": True})

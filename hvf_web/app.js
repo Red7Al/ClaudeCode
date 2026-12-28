@@ -1810,6 +1810,9 @@ function saveStatus(ids){
   put("⏳ Saving…",true);
   return {ok:txt=>put(txt||"Saved.",true), fail:txt=>put(txt||"Save failed.",false)};
 }
+// A refused /api/config save: reject with the server's own words, so the status line names which setting
+// failed and why (P-398). A .catch() shows a string it is given, else its own line.
+function saveRefused(r){return r.json().catch(()=>({})).then(j=>Promise.reject(j.error||""));}
 function saveTabVis(){
   const boxes=[...document.querySelectorAll(".tv")];
   const hidden=boxes.filter(c=>!c.checked).map(c=>c.dataset.t);
@@ -2008,20 +2011,22 @@ function clearFilterDefaults(){
 }
 function saveBridge(){
   const st=saveStatus("bridge-msg");
-  fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({bridge:$("cfg-bridge").checked})})
+  const want=$("cfg-bridge").checked;
+  fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({bridge:want})})
     .then(async r=>{const j=await r.json().catch(()=>({}));
-      if(r.ok){st.ok("Bridge setting saved.");BRIDGE_ON=$("cfg-bridge").checked;paintBridgeBadge();}
+      if(r.ok){st.ok("Bridge setting saved.");BRIDGE_ON=want;paintBridgeBadge();}
       // The server's own reason is kept when it gives one: the bridge is the only enabled execution
-      // source, so "why not" matters more here than a generic failure line.
-      else{st.fail(j.error||"Bridge setting could not be saved.");$("cfg-bridge").checked=false;}})
-    .catch(()=>{st.fail("Bridge setting could not be saved.");$("cfg-bridge").checked=false;});
+      // source, so "why not" matters more here than a generic failure line. The box goes back to what it
+      // was: a refused switch-OFF must not leave an unticked box over a bridge that is still ON.
+      else{st.fail(j.error||"Bridge setting could not be saved.");$("cfg-bridge").checked=!want;}})
+    .catch(()=>{st.fail("Bridge setting could not be saved. Reload to see whether it is on.");$("cfg-bridge").checked=!want;});
 }
 function saveEngine(){
   const eng={};["wo_lifespan_days","x_max_per_day","superinvestor_lookback_days","min_senator_trades","spread_retry_attempts","spread_retry_wait_secs","bridge_min_quality","stop_amend_threshold"].forEach(k=>{const el=$("eng-"+k);if(!el)return;const v=parseFloat(el.value);if(v>=0)eng[k]=v;});
   const st=saveStatus("eng-msg");
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({engine:eng})})
-    .then(r=>{if(!r.ok)throw 0;st.ok("Engine settings saved.");})
-    .catch(()=>st.fail("Save failed (admin only)."));
+    .then(r=>{if(!r.ok)return saveRefused(r);st.ok("Engine settings saved.");})
+    .catch(e=>st.fail((typeof e==="string"&&e)||"Save failed."));
 }
 function saveXPub(){
   // X publishing card on Configuration (Admin): numeric publishing limits + morning Squeeze tweet markets
@@ -2030,10 +2035,10 @@ function saveXPub(){
   const mk=[...document.querySelectorAll(".xhvf-mk:checked")].map(c=>c.dataset.v);
   const st=saveStatus("xpub-msg");
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({engine:eng,x_hvf_markets:mk})})
-    .then(r=>{if(!r.ok)throw 0;return r.json().catch(()=>({}));})
+    .then(r=>{if(!r.ok)return saveRefused(r);return r.json().catch(()=>({}));})
     .then(()=>{window.ENGINE_VALS={...(window.ENGINE_VALS||{}),...eng};
                st.ok("X publishing settings saved.");})
-    .catch(()=>st.fail("Save failed (admin only)."));
+    .catch(e=>st.fail((typeof e==="string"&&e)||"Save failed."));
 }
 function saveLeverage(){
   const lev={};["fx","equities","commodities","indices"].forEach(k=>{const v=parseFloat($("lev-"+k).value);if(v>0)lev[k]=v;});
@@ -2089,8 +2094,8 @@ function saveSlackChannel(ch,on){SLACK_CHANNELS[ch]=!!on;
   // same way every other form does.
   const st=saveStatus("cred-msg-Slack");
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({slack_channel:{name:ch,on:!!on}})})
-    .then(r=>{if(!r.ok)throw 0;st.ok(`${ch} ${on?"will":"will not"} receive messages.`);})
-    .catch(()=>st.fail(`Could not change ${ch}.`));}
+    .then(r=>{if(!r.ok)return saveRefused(r);st.ok(`${ch} ${on?"will":"will not"} receive messages.`);})
+    .catch(e=>st.fail((typeof e==="string"&&e)||`Could not change ${ch}.`));}
 function saveTradeFilters(){
   // DIRECTION only (user 2026-08-01) — market is governed by Markets (User) now. markets/locations kept
   // empty (= no restriction) for backend compatibility.
@@ -2101,15 +2106,15 @@ function saveTradeFilters(){
   Object.keys(t).forEach(g=>{if(t[g].length===(totals[g]||0)||t[g].length===0)t[g]=[];});
   const st=saveStatus("cfg-msg");
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({trade:t})})
-    .then(r=>{if(!r.ok)throw 0;TRADE_HIDE=t;render();renderPreorders&&renderPreorders();st.ok("Trade filters saved.");})
-    .catch(()=>st.fail());
+    .then(r=>{if(!r.ok)return saveRefused(r);TRADE_HIDE=t;render();renderPreorders&&renderPreorders();st.ok("Trade filters saved.");})
+    .catch(e=>st.fail((typeof e==="string"&&e)||"Save failed."));
 }
 function saveExec(){
   const ex={};document.querySelectorAll(".cfg-ex").forEach(c=>ex[c.dataset.s]=c.checked);
   const st=saveStatus("cfg-msg2");
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({exec:ex})})
-    .then(r=>{if(!r.ok)throw 0;st.ok("Execution switches saved.");})
-    .catch(()=>st.fail());
+    .then(r=>{if(!r.ok)return saveRefused(r);st.ok("Execution switches saved.");})
+    .catch(e=>st.fail((typeof e==="string"&&e)||"Save failed."));
 }
 // Generic column sort for the simple tables (user 2026-06-30: "allow click on title ... any table"):
 // nulls sink, numbers compare numerically, everything else as strings.
@@ -2309,8 +2314,8 @@ function mkToggle(market,scope,enabled){
   if(enabled)set.delete(market);else set.add(market);
   const key=scope==='app'?'markets_disabled':'markets_off';
   fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json","X-Auth":AUTH},body:JSON.stringify({[key]:[...set]})})
-    .then(r=>{if(!r.ok)throw 0;if(typeof render==='function')render();if(typeof renderPreorders==='function')renderPreorders();renderMarkets();if(typeof renderMarketsAdmin==='function')renderMarketsAdmin();})
-    .catch(()=>alert("Could not save the market switch — try again."));
+    .then(r=>{if(!r.ok)return saveRefused(r);if(typeof render==='function')render();if(typeof renderPreorders==='function')renderPreorders();renderMarkets();if(typeof renderMarketsAdmin==='function')renderMarketsAdmin();})
+    .catch(e=>alert((typeof e==="string"&&e)||"Could not save the market switch — try again."));
 }
 const _mkUserSwitch=m=>{const admDis=MARKETS_DISABLED.has(m),on=!MARKETS_OFF.has(m)&&!admDis;
   return `<input type="checkbox" ${on?'checked':''} ${admDis?'disabled title="Disabled by admin"':''} onchange="mkToggle('${(m||'').replace(/'/g,'')}','user',this.checked)" style="cursor:pointer;transform:scale(1.3)">`;};
