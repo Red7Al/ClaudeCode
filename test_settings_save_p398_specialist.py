@@ -183,3 +183,19 @@ def test_after_a_save_that_failed_the_box_is_sent_again_even_when_put_back(failu
     """A failed answer does not prove nothing was stored, so the next save states what the box shows."""
     out = _page(_loads(0) + failure + "$(BOX).checked=true;" + _SAVE + "$(BOX).checked=false;" + _SAVE + _SENT)
     assert out == [1, 0]
+
+
+def test_a_page_that_never_read_the_settings_saves_nothing_at_all():
+    """VWAP, ATR and the email recipients are blank on that page too, so no field may be sent, and he is told."""
+    out = _page("GET={ok:false,status:500,json:()=>Promise.resolve({})}; renderConfig(); await settle();"
+                "$('lim-min_quality').value='45';" + _SAVE + "return [SENT, $('lim-msg').textContent];")
+    assert out[0] == [] and out[1].startswith("Not saved: your settings have not loaded"), out
+
+
+def test_a_re_tick_while_the_untick_is_still_unconfirmed_is_sent():
+    """Tick, untick, only the tick is answered, tick again: the untick may yet be stored, so the last tick must go."""
+    out = _page(_loads(0) + "const answers=[]; const real=global.fetch; global.fetch=(u,o)=>{real(u,o);"
+                "return new Promise(r=>answers.push(()=>r({ok:true})));};"
+                "$(BOX).checked=true; saveLimits(); $(BOX).checked=false; saveLimits(); answers[0](); await settle();"
+                "$(BOX).checked=true; saveLimits(); await settle();" + _SENT)
+    assert out == [1, 0, 1]
