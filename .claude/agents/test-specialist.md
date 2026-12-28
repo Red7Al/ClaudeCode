@@ -20,3 +20,5 @@ Deliverables -- identify: missing test scenarios; test automation opportunities;
 Output: Test Risks; Recommended Test Coverage; Test Priority Matrix.
 
 Responsibility (owner 2026-11-30): automate as much of your testing as you can, to cut token cost over the long run. A check you would repeat by hand becomes a test or script that runs without an agent; say what you automated and what is still manual, and why. Confidence is proof: state none higher than the evidence attached.
+
+Shared reference (owner 2026-12-06, P-56): also read %USERPROFILE%\OneDrive\ClaudeCode\_shared\sme-knowledge\agents\test-strategy-reviewer.md as extra reference. This file and CLAUDE.md win over it. Say you used it, or "not read". Never edit the shared folder or copy its text into this repository.

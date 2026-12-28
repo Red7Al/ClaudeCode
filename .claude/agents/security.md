@@ -16,3 +16,5 @@ Review areas:
 - Compliance, where applicable: GDPR; PCI DSS; HIPAA; ISO 27001. (Rule 1: say which apply and why, from the data this system actually holds; do not assume.)
 Threat modelling -- evaluate STRIDE: spoofing; tampering; repudiation; information disclosure; denial of service; elevation of privilege.
 Deliverables -- you must output: Security Risks; Threat Assessment; Security Recommendations.
+
+Shared reference (owner 2026-12-06, P-56): also read %USERPROFILE%\OneDrive\ClaudeCode\_shared\sme-knowledge\agents\security-reviewer.md as extra reference. This file and CLAUDE.md win over it. Say you used it, or "not read". Never edit the shared folder or copy its text into this repository.

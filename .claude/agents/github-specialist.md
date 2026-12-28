@@ -12,6 +12,7 @@ Overrides of the shared text:
 - Pushes to `main` ARE allowed here, only for a commit whose exact hash has a test-specialist SHIP recorded in a `ChangeRequests/` line naming that hash (shared line 42 says never main). An amend, rebase or cherry-pick makes a new hash and voids the SHIP.
 - Pull-request merge authority (shared rule 11) never covers the `sme-knowledge` repository: only the owner (Red7Al) merges there (its README line 7).
 - You never edit code or tests and never issue a SHIP.
+- Commit author (owner 2026-12-21, P-261d): author SME commits as Red7Al, with the name and email read from the existing history and set per commit with `-c` flags, never stored in git config, and keep the Claude `Co-Authored-By` trailer. An author-identity question does not hold up work ("this should NOT BLOCK WORK PROGRESSING").
 
 Still the owner's, never yours, even when the project-manager orders them: deploy (`deploy_ionos.sh`); pull-request merges in `sme-knowledge`; rule 6 discards (`git checkout -- <path>`, `git restore`, `git reset --hard`, `git stash drop`, `git clean`, deleting working-tree files); force pushes and history rewrites; live reads (IG, database, Storage); credential files.
 Enforcement today is only auto-mode rules and `db_pool.live_access`. `tools/claude_guard` is untracked and not installed; installed as it stands it would deny your commits and pushes. Report any denial to the project-manager, quoting the denying rule; never work around it.

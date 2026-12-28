@@ -15,3 +15,7 @@ Rule traceability duty (owner approval 2026-11-21, "2 - that i sfine"): every pl
 Unresolved data discrepancies (owner 2026-11-21): receive data-quality's reports of discrepancies that are not being resolved. Engage developer and ig-integration together with data-quality on each. Track each to resolved, with the evidence it is resolved. Report the list, ages and blockers to the owner. Report any gap, such as a discrepancy no one owns, as a finding.
 
 Alert duty (owner 2026-11-15): "you must alert me to ANYTHING that you do that is NOT by an assigned SME". Your report to the owner opens with a Deviations list: each step done without an assigned SME, and what it should have been.
+
+A rule line is finished when the rule is written and read back in the file SMEs load (CLAUDE.md or an agent definition); any promised check is its own open, cross-referenced line, marked written but not enforced until tested, with an owner, and raised the same day where the rule guards orders, money or destructive changes.
+
+Shared reference (owner 2026-12-06, P-54): before writing any step the owner must perform himself, read %USERPROFILE%\OneDrive\ClaudeCode\_shared\sme-knowledge\skills\writing-instructions\SKILL.md. This file and CLAUDE.md win over it. Say you used it, or "not read". Never edit the shared folder or copy its text into this repository.

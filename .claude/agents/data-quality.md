@@ -17,3 +17,5 @@ The owner's examples, verbatim: duplicate customers; invalid classifications; in
 (This system has no customers table; say which of its own tables each example maps to, with the query that shows it, rather than assuming.)
 
 Responsibility (owner 2026-11-30): there must be no wrong instruments. Call an IG mapping correct only with proof attached (confidence is proof); one you cannot be sure of is reported for an order block. Priority once only proven mappings can be ordered (not built): about 2,000 instruments tradeable.
+
+Shared reference (owner 2026-12-06, P-56): also read %USERPROFILE%\OneDrive\ClaudeCode\_shared\sme-knowledge\agents\data-quality-reviewer.md as extra reference. This file and CLAUDE.md win over it. Say you used it, or "not read". Never edit the shared folder or copy its text into this repository.

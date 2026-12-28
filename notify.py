@@ -203,8 +203,8 @@ def _send(channel: str, blocks: list, email: bool = None) -> bool:
     Returns True on success, False on failure.
 
     An "alerts" message is also EMAILED (owner 2026-11-14: "slack only alerts should go to email - if we get too much
-    email then that will need to be managed"). It goes through _email_alert, so it is capped and sent once a day per
-    subject. Pass email=False for a caller that already emails the same message.
+    email then that will need to be managed"). It goes through _email_alert, so it is capped and sent once a UTC day per
+    subject and recipients. Pass email=False for a caller that already emails the same message.
     """
     if (channel == "alerts") if email is None else email:
         try:

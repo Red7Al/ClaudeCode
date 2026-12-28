@@ -265,6 +265,12 @@ IONOS keeps the Flask module resident and nothing can restart it. **Commit befor
 fingerprint is derived from HEAD, so an uncommitted `server.py` change reports "API worker is current"
 while the old module runs. Confirm the changed behaviour itself, not the fingerprint line.
 
+**Website deploy approval (owner 2026-12-27):** "For website deployment if UI, UX, Product owner, security and
+deeloper SME agree then please deploy without my approval - just an email notification to me for each release".
+All five agree: deploy without asking him, then email him about that release. Otherwise this approval does not
+apply. It covers website deploys only. Test-specialist SHIP, fresh backup, post-upload checks and restore still
+apply (P-377).
+
 **Verify what the owner sees yourself — never ask him to check.** `./.venv/Scripts/python.exe
 verify_live_report.py --login Alex` fetches his exact live payload (`/api/report-check`, key `REPORT_CHECK_KEY`)
 and serves the deployed page code locally on port 5062; open it in the browser and read the Scanner Report.
@@ -342,10 +348,10 @@ workflow file changes, put today's date in its `name:`.
   has not been used for so long"). Every email about an order that was not placed or is in doubt lists instrument, IG epic,
   direction, type, size, entry, stop, take-profit and good-till (`notify.format_order_details`), and goes to the holder of
   that IG account (`ig_shim._profile_recipients`), not the global list. An alert that only reaches Slack reaches nobody. **Owner 2026-11-14: "slack only alerts should go to email - if we get too much email then that will need to be managed"**:
-  every message `notify._send` posts to the `alerts` channel is also emailed (`_email_alert`: once a day per subject, at most
-  `ALERT_EMAILS_PER_DAY` a day, EXCEPT while the database is down: then it is sent anyway, but ONE email per running
+  every message `notify._send` posts to the `alerts` channel is also emailed (`_email_alert`: once a UTC day per subject and recipients, so two account holders with one subject each get it (P-110); ordinary alerts stop at 6 a day (`notify.ALERT_EMAILS_ORDINARY`), reserved ones may use up to 10 in all
+  (`notify.ALERT_EMAILS_PER_DAY`), EXCEPT while the database is down: then it is sent anyway, but ONE email per running
   process in total (owner 2026-11-15, option B: at most one email per job run while the count cannot be kept); a caller that already emails passes `email=False`. Routine reports are NOT emailed (owner 2026-11-15: "if I am getting too many emails I will ignore them"): the
-  end-of-day missed-trade digest, the post-trade review and the first-occurrence missed-trade post pass `email=False`; the cap is 10 a day. The first-occurrence post
+  end-of-day missed-trade digest, the post-trade review and the first-occurrence missed-trade post pass `email=False`; ordinary alerts stop at 6 a day (`notify.ALERT_EMAILS_ORDINARY`), reserved ones may use up to 10 in all (`notify.ALERT_EMAILS_PER_DAY`). The first-occurrence post
   is not emailed (deliberately quiet classes; the daily digest carries them). Direct posters in `run_lwr_watchdog`,
   `run_self_audit`, `run_session_watchdog`, `working_orders_report`, `run_hvf_orders` are not yet converted
   (`ChangeRequests/20261101.txt`).
@@ -446,7 +452,7 @@ workflow file changes, put today's date in its `name:`.
   2026-10-27: "use the same method"): the workflow passes `RESEND_API_KEY`, `YAHOO_USER`, `YAHOO_APP_PASSWORD`, and
   the code calls `trade_email.send_simple_email` -- without them the job logs "No email sender configured" and
   sends nothing. `notify.alert_system_error` emails too, **capped** (owner: "140 is way too many"): the same alert
-  once a UTC day, at most 10 a day in all (`notify.ALERT_EMAILS_PER_DAY`).
+  once a UTC day to the same recipients (P-110); ordinary alerts stop at 6 a day (`notify.ALERT_EMAILS_ORDINARY`), reserved ones may use up to 10 in all (`notify.ALERT_EMAILS_PER_DAY`).
 - **Off-hours rule relaxed for one read-only IG search (owner 2026-11-21, "q1) -  run it anytime"; recorded in
   `docs/STATUS.md` the Note 2026-11-21 row).** The read-only IG name search of unresolved tickers may run at any time, not only after
   23:00 UTC. Limits stay: at most 10 searches a minute, and stop for good at the first allowance refusal. All other
