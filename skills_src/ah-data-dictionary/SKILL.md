@@ -119,7 +119,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Written by** — The daily scan (run_hvf_report) writes and refreshes it.
 
-**Watch out** — Direction lives in hvf_type as BULLISH/BEARISH -- there is NO `direction` column. Rows can carry rvol NULL (815 of 30,408 measured 2026-08-17), mostly FX and indices which have no real volume. A ticker can appear more than once for one day across lookback windows, so anything counting trades must de-duplicate on ticker + triggered_date.
+**Watch out** — Direction lives in hvf_type as BULLISH/BEARISH -- there is NO `direction` column. Rows can carry rvol NULL (815 of 30,408 measured 2026-08-17), mostly FX and indices which have no real volume. A ticker can appear more than once for one day across lookback windows, so anything counting trades must de-duplicate on ticker + triggered_date. Once a row has a triggered_date the daily upsert keeps its hvf_type, entry, stop, target, quality, R:R and ready date, and an opposite-direction reading of the same pivots changes nothing on it (P-418, 2026-12-29). The row key has no direction, so that reading is not stored here. Rows overwritten before the freeze were not restored.
 
 | column | type | null |
 |---|---|---|

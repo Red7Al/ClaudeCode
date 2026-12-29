@@ -54,7 +54,10 @@ NOTES = {
         "Direction lives in hvf_type as BULLISH/BEARISH -- there is NO `direction` column. Rows can "
         "carry rvol NULL (815 of 30,408 measured 2026-08-17), mostly FX and indices which have no real "
         "volume. A ticker can appear more than once for one day across lookback windows, so anything "
-        "counting trades must de-duplicate on ticker + triggered_date."),
+        "counting trades must de-duplicate on ticker + triggered_date. Once a row has a triggered_date the daily "
+        "upsert keeps its hvf_type, entry, stop, target, quality, R:R and ready date, and an opposite-direction "
+        "reading of the same pivots changes nothing on it (P-418, 2026-12-29). The row key has no direction, so "
+        "that reading is not stored here. Rows overwritten before the freeze were not restored."),
     "instrument_metrics_daily": (
         "The stored break-bar measures (RVOL, above-VWAP, ATR expanding, VolumeScore) per ticker per day.",
         "instrument_metrics.record_daily, inside the daily scan.",

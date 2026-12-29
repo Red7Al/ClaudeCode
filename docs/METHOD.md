@@ -45,6 +45,18 @@ Runs detection on daily-240, daily-180, daily-90, daily-60, daily-30 and weekly.
 3. `check_hvf_invariants` suppresses any result that breaks its own geometry (negative target, inverted
    funnel, stop on the wrong side). It never reaches Slack or an order.
 
+## A triggered row is frozen (P-418, 2026-12-29)
+
+`squeeze_history` holds one row per (ticker, timeframe, h3_date, l3_date). The daily upsert (`squeeze_history.store`)
+moves the row's direction (`hvf_type`), entry, stop, target, quality and R:R only until it has a `triggered_date`,
+finished rows included. After that, a reading in the same direction still updates market, `last_seen` and
+`first_seen` and fills an empty `ready_date`; the six columns stay. A reading in the opposite direction changes
+nothing on the row (the run log counts them). The outcome refresh (`_apply_refresh`) is unchanged. New pivots make a
+new row. The key has no direction, so the opposite reading is not stored in `squeeze_history`; `hvf_triggers` uses
+the same key with `do nothing`, so it holds only the first triggered reading recorded for those pivots.
+`triggered_date` is derived after the upsert in the same run, so the run that first derives it can still have replaced
+the levels just before. Rows overwritten before this change were not restored.
+
 ## Ranking — one key everywhere
 
 `price_action.hvf_weight(signal, quality, rr)` = `(-rr, state rank, -quality)`, sorted ascending:

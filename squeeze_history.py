@@ -36,7 +36,9 @@
 import argparse
 import datetime as dt
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
+
+from log_mask import hide
 
 log = logging.getLogger("squeeze_history")
 
@@ -235,15 +237,22 @@ def replay_ticker(ticker: str, market: str, months: int = 15):
 # any parameter limit while turning a 416-row daily write into 5 round trips.
 _STORE_BATCH = 100
 
+# What a trigger was judged on. Until the row has a triggered_date the daily upsert moves these; after it they are
+# the record of that trade and stay, and a reading in the OPPOSITE direction changes nothing on the row at all
+# (P-418 freeze, 2026-12-29: COHR and EQT read both BEARISH and BULLISH on the same pivot dates).
+_FROZEN_ON_TRIGGER = ("hvf_type", "entry_level", "stop_level", "target_level", "quality", "risk_reward")
+
 
 def store(db, rows: list, update_existing: bool = False) -> int:
     """Store funnels without duplicating an instance.
 
     The historical backfill keeps its original insert-only behaviour. The daily current-snapshot path uses
     ``update_existing`` to advance mutable lifecycle fields while preserving the earliest first-seen/ready
-    evidence already recorded for that funnel.
+    evidence already recorded for that funnel. Once it has triggered, ``_FROZEN_ON_TRIGGER`` and a stored ready
+    date stay, and an opposite-direction reading leaves the whole row untouched (logged, not counted).
     """
     changed = 0
+    unchanged = []      # tickers of triggered rows the scan now reads in the opposite direction
     cols = ("ticker", "market", "timeframe", "hvf_type", "h1_level", "h2_level", "h3_level",
             "l1_level", "l2_level", "l3_level", "h1_date", "h2_date", "h3_date", "l1_date", "l2_date",
             "l3_date", "entry_level", "stop_level", "target_level", "quality", "risk_reward",
@@ -253,14 +262,12 @@ def store(db, rows: list, update_existing: bool = False) -> int:
     conflict = ("on conflict (ticker, coalesce(timeframe,''), coalesce(h3_date,'1900-01-01'), "
                 "coalesce(l3_date,'1900-01-01')) ")
     if update_existing:
-        conflict += """do update set
+        frozen = "".join(
+            f"{c}=case when squeeze_history.triggered_date is null then coalesce(excluded.{c},squeeze_history.{c}) "
+            f"else squeeze_history.{c} end," for c in _FROZEN_ON_TRIGGER)
+        conflict += f"""do update set
             market=coalesce(excluded.market,squeeze_history.market),
-            hvf_type=coalesce(excluded.hvf_type,squeeze_history.hvf_type),
-            entry_level=coalesce(excluded.entry_level,squeeze_history.entry_level),
-            stop_level=coalesce(excluded.stop_level,squeeze_history.stop_level),
-            target_level=coalesce(excluded.target_level,squeeze_history.target_level),
-            quality=coalesce(excluded.quality,squeeze_history.quality),
-            risk_reward=coalesce(excluded.risk_reward,squeeze_history.risk_reward),
+            {frozen}
             last_seen=case when squeeze_history.last_seen is null then excluded.last_seen
                            when excluded.last_seen is null then squeeze_history.last_seen
                            else greatest(squeeze_history.last_seen,excluded.last_seen) end,
@@ -269,11 +276,16 @@ def store(db, rows: list, update_existing: bool = False) -> int:
                             else least(squeeze_history.first_seen,excluded.first_seen) end,
             first_signal=coalesce(squeeze_history.first_signal,excluded.first_signal),
             ready_date=case when squeeze_history.ready_date is null then excluded.ready_date
-                            when excluded.ready_date is null then squeeze_history.ready_date
+                            when excluded.ready_date is null or squeeze_history.triggered_date is not null
+                                then squeeze_history.ready_date
                             else least(squeeze_history.ready_date,excluded.ready_date) end,
-            refreshed_at=now() returning id"""
+            refreshed_at=now()
+            where squeeze_history.triggered_date is null
+               or coalesce(excluded.hvf_type,squeeze_history.hvf_type)
+                  =coalesce(squeeze_history.hvf_type,excluded.hvf_type)
+            returning ticker"""
     else:
-        conflict += "do nothing returning id"
+        conflict += "do nothing returning ticker"
     sql = f"insert into squeeze_history ({','.join(cols)}) values ({ph}) {conflict}"
     # BATCHED 2026-09-28. This was one INSERT per row -- 416 network round trips on a normal daily
     # report -- inside the same silent phase that hit the workflow's 120-minute cap. The per-row path
@@ -301,15 +313,23 @@ def store(db, rows: list, update_existing: bool = False) -> int:
         batched = (f"insert into squeeze_history ({','.join(cols)}) values "
                    + ",".join(vals) + f" {conflict}")
         try:
-            changed += len(db.run(batched, **params) or ())
+            done = db.run(batched, **params) or ()
+            changed += len(done)
+            if update_existing and len(done) < len(batch):
+                unchanged += (Counter(r.get("ticker") for r in batch) - Counter(row[0] for row in done)).elements()
         except Exception as batch_error:
             log.warning(f"store batch of {len(batch)} failed ({batch_error}); retrying row by row")
             for r in batch:
                 try:
                     if db.run(sql, **{c: r.get(c) for c in cols}):
                         changed += 1
+                    elif update_existing:
+                        unchanged.append(r.get("ticker"))
                 except Exception as e:
                     log.warning(f"store failed {r.get('ticker')}: {e}")
+    if unchanged:
+        log.warning("squeeze history: %d triggered row(s) left unchanged, the scan now reads the opposite direction "
+                    "on the same pivots: %s", len(unchanged), ", ".join(str(hide(t)) for t in unchanged))
     return changed
 
 
