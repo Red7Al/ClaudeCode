@@ -37,6 +37,7 @@ CHECK_SECONDS = 60
 # and needs no timer at all.
 FAILURE_BACKOFF_SECONDS = 900
 _schema_ready = False
+READ_ONLY = False    # set for a --dry-run (P-423): the local snapshot cache and its sidecar are not written
 
 _SCHEMA = (
     """create table if not exists scanner_snapshot_versions (
@@ -590,6 +591,8 @@ REPLACE_TRIES = 6
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
+    if READ_ONLY:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
     try:

@@ -308,11 +308,77 @@ def test_a_failed_build_is_reported_and_not_stored(monkeypatch, fake_dataset, bu
 
 
 def test_dry_run_writes_nothing(monkeypatch, fake_dataset, built):
+    """P-423: the volscore store was written before the flag was read (15,389 rows by one dry run, 2026-10-30)."""
+    import volscore_store
+    stored = []
+    monkeypatch.setattr(volscore_store, "store", lambda rows, db=None: stored.append(rows) or 0)
     docs = {}
     _store(monkeypatch, docs)
 
     assert run_winners_precompute.build([1, 3], dry_run=True) == 0
     assert docs == {}
+    assert stored == [], "a dry run wrote volscore_features"
+
+
+def test_a_real_run_still_stores_the_volscore_features(monkeypatch, fake_dataset, built):
+    import volscore_store
+    stored = []
+    monkeypatch.setattr(volscore_store, "store", lambda rows, db=None: stored.append(rows) or 0)
+    _store(monkeypatch, {})
+
+    assert run_winners_precompute.build([1, 3]) == 0
+    assert stored == [[]]
+
+
+def test_dry_run_runs_no_schema_statements(monkeypatch, fake_dataset, built):
+    """The reads underneath (app_config, web_json_store) apply changed DDL through schema_once."""
+    import schema_once
+    statements = []
+
+    class _DB:
+        def run(self, sql, **k):
+            statements.append(sql)
+            return []
+
+    def payload(years):
+        schema_once.ensure(_DB(), "p423", "create table if not exists p423 (x int)")
+        return {"rows": [{"ticker": "T1"}]}
+
+    monkeypatch.setattr(schema_once, "_APPLIED", {})
+    monkeypatch.setattr(server, "_winners_payload", payload)
+    _store(monkeypatch, {})
+
+    assert run_winners_precompute.build([1], dry_run=True) == 0
+    assert statements == []
+    assert run_winners_precompute.build([1]) == 0
+    assert "create table if not exists p423 (x int)" in statements, "writes stayed off after the dry run"
+
+
+def test_dry_run_leaves_the_local_snapshot_cache_alone(monkeypatch, tmp_path, built):
+    """Loading the snapshot advances hvf_web/snapshot.json and its sidecar from Storage."""
+    import scanner_snapshot_store as sss
+    snap = {"generated_utc": "2026-08-23T06:00:00Z", "count": 1, "records": [{"ticker": "RR.L"}]}
+    local = tmp_path / "snapshot.json"
+    meta = {"object_path": "o", "sha256": "h"}
+    monkeypatch.setattr(server, "SNAPSHOT", str(local))
+    monkeypatch.setattr(sss, "storage_configured", lambda purpose="read": True)
+    monkeypatch.setattr(sss, "current_metadata", lambda: dict(meta))
+    monkeypatch.setattr(sss, "download_snapshot", lambda m=None, purpose="read": (snap, dict(meta), b"{}"))
+    _store(monkeypatch, {})
+
+    assert run_winners_precompute.build([1], dry_run=True) == 0
+    assert list(tmp_path.glob("snapshot*")) == []
+    assert run_winners_precompute.build([1]) == 0
+    assert local.is_file(), "writes stayed off after the dry run"
+
+
+def test_a_dry_run_whose_scoring_fails_still_fails(monkeypatch, fake_dataset, built):
+    def boom(years, use_store=True):
+        raise RuntimeError("bars unreadable")
+    monkeypatch.setattr(server, "_volscore_scored", boom)
+    _store(monkeypatch, {})
+
+    assert run_winners_precompute.build((1,), dry_run=True) == 1
 
 
 def test_the_endpoint_prefers_the_store_and_skips_the_build(monkeypatch, fake_dataset, built):
@@ -403,4 +469,5 @@ def test_a_failed_volscore_store_fails_the_job(fake_dataset, built, monkeypatch)
     def boom(rows, db=None):
         raise RuntimeError("ON CONFLICT DO UPDATE command cannot affect row a second time")
     monkeypatch.setattr(volscore_store, "store", boom)
-    assert run_winners_precompute.build((1,), dry_run=True) >= 1
+    _store(monkeypatch, {})
+    assert run_winners_precompute.build((1,)) == 1

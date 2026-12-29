@@ -13,6 +13,7 @@ import hashlib
 
 RECORD_TABLE = "schema_migrations"
 _APPLIED = None        # {name: sql hash}, read once per process
+READ_ONLY = False      # set for a --dry-run (P-423): ensure() runs no DDL and records nothing
 
 
 def sql_hash(statements) -> str:
@@ -45,7 +46,9 @@ def record(db, name, h) -> None:
 
 def ensure(db, name, statements) -> bool:
     """Run `statements` (one SQL string or a list) unless this exact list is already recorded under `name`. True when
-    it ran. A failure records nothing, so the next job tries again."""
+    it ran. A failure records nothing, so the next job tries again. Under READ_ONLY nothing is run."""
+    if READ_ONLY:
+        return False
     if isinstance(statements, str):
         statements = [statements]
     h = sql_hash(statements)

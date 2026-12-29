@@ -29,6 +29,7 @@
 # ======================================================================================================================
 
 import argparse
+import contextlib
 import logging
 import os
 import sys
@@ -120,7 +121,26 @@ def build_performance(dataset: str, dry_run: bool = False) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def _writes_off():
+    """A dry run writes nothing anywhere (P-423). The stores this script calls itself are skipped by build() and
+    build_performance(); this covers the writes made underneath the reads: schema DDL and the local snapshot cache."""
+    import scanner_snapshot_store
+    import schema_once
+    before = schema_once.READ_ONLY, scanner_snapshot_store.READ_ONLY
+    schema_once.READ_ONLY = scanner_snapshot_store.READ_ONLY = True
+    try:
+        yield
+    finally:
+        schema_once.READ_ONLY, scanner_snapshot_store.READ_ONLY = before
+
+
 def build(years_list=WINDOWS, dry_run=False) -> int:
+    with _writes_off() if dry_run else contextlib.nullcontext():
+        return _build(years_list, dry_run)
+
+
+def _build(years_list, dry_run) -> int:
     from hvf_web import server
     import web_store
 
@@ -161,8 +181,12 @@ def build(years_list=WINDOWS, dry_run=False) -> int:
     try:
         import volscore_store
         widest = max(years_list)
-        written = volscore_store.store(server._volscore_scored(widest, use_store=False))
-        log.info("  volscore features: %d rows stored from the %d-year window", written, widest)
+        scored = server._volscore_scored(widest, use_store=False)
+        if dry_run:
+            log.info("  volscore features: %d rows from the %d-year window (dry run, not stored)", len(scored), widest)
+        else:
+            written = volscore_store.store(scored)
+            log.info("  volscore features: %d rows stored from the %d-year window", written, widest)
     except Exception as ex:
         # COUNTED, not just logged: run 37813598761 (2026-10-08) logged this and still finished green, so
         # the store stayed empty with nothing to show for it. The Scanner Report now reads trigger-date
@@ -222,7 +246,7 @@ def main() -> int:
         log.error("%d of %d payload(s) failed; the site falls back to building those live",
                   failures, total)
         return 1
-    log.info("All %d payload(s) stored.", total)
+    log.info("All %d payload(s) %s.", total, "built (dry run, nothing written)" if a.dry_run else "stored")
     return 0
 
 
