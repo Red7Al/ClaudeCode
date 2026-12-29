@@ -25,8 +25,9 @@ ROWS = [
 @pytest.fixture
 def table(monkeypatch):
     con = sqlite3.connect(":memory:")
-    con.execute("create table ig_listing_evidence (ticker, epic, verdict, listing_ok, checked_at, outcome)")
-    con.executemany("insert into ig_listing_evidence values (?,?,?,?,?,'found')", ROWS)
+    con.execute("create table ig_listing_evidence (ticker, epic, verdict, listing_ok, checked_at, outcome, "
+                "ig_name, our_name, ig_type)")
+    con.executemany("insert into ig_listing_evidence values (?,?,?,?,?,'found','Alphaco','Alphaco','SHARES')", ROWS)
     monkeypatch.setattr(job, "_db_run", lambda sql, **kw: con.execute(
         sql, {k: v.isoformat() if isinstance(v, datetime) else v for k, v in kw.items()}).fetchall())
     monkeypatch.setattr(job, "_now", lambda: NOW)

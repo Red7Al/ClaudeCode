@@ -18,7 +18,7 @@
   "ig_type": "SHARES",
   "new": {
    "code_confirmed": false,
-   "listing": null,
+   "listing": "not a US share code family",
    "name_confirmed": true,
    "name_confirmed_proof": true,
    "names_lenient": true,
@@ -73,7 +73,7 @@
   "ig_type": "SHARES",
   "new": {
    "code_confirmed": false,
-   "listing": null,
+   "listing": "not a US share code family",
    "name_confirmed": false,
    "name_confirmed_proof": false,
    "names_lenient": true,
@@ -185,21 +185,21 @@
   "ig_type": "SHARES",
   "new": {
    "code_confirmed": false,
-   "listing": null,
+   "listing": "no IG family is known for .MI, so it cannot be proven",
    "name_confirmed": false,
    "name_confirmed_proof": false,
    "names_lenient": true,
    "names_strict": false,
    "names_strict_proof": false,
-   "own_market": 1,
+   "own_market": 0,
    "plain_us": false,
    "price_legacy": true,
    "price_proof": true,
    "suffixed": true,
-   "verdict_evidence": "NAME_REVIEW",
-   "verdict_plain": "NAME_REVIEW",
-   "wrong_market": false,
-   "wrong_market_no_names": false
+   "verdict_evidence": "WRONG",
+   "verdict_plain": "WRONG",
+   "wrong_market": true,
+   "wrong_market_no_names": true
   },
   "offer": 102000.0,
   "old": {
@@ -240,21 +240,21 @@
   "ig_type": "SHARES",
   "new": {
    "code_confirmed": false,
-   "listing": null,
+   "listing": "no IG family is known for .MI, so it cannot be proven",
    "name_confirmed": false,
    "name_confirmed_proof": false,
    "names_lenient": true,
    "names_strict": false,
    "names_strict_proof": false,
-   "own_market": 1,
+   "own_market": 0,
    "plain_us": false,
    "price_legacy": true,
    "price_proof": true,
    "suffixed": true,
-   "verdict_evidence": "NAME_REVIEW",
-   "verdict_plain": "NAME_REVIEW",
-   "wrong_market": false,
-   "wrong_market_no_names": false
+   "verdict_evidence": "WRONG",
+   "verdict_plain": "WRONG",
+   "wrong_market": true,
+   "wrong_market_no_names": true
   },
   "offer": 6110.0,
   "old": {

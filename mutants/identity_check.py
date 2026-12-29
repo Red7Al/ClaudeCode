@@ -37,9 +37,9 @@ MUTANTS = [
      "find": "    if y_name and is_placeholder_name(y_name, ticker):\n", "replace": "    if False:\n"},
     # --- the rules ---------------------------------------------------------------------------------------------------
     {"id": "confirmed_pair_waives_everything", "file": IG,
-     "find": "    if not ticker.endswith(\".L\") and epic.startswith(\"KA.D.\"):",
+     "find": "    owner = _FAMILY_SUFFIX.get(epic[:5])\n",
      "replace": "    if _is_verified_epic(ticker, epic):\n        return False\n"
-                "    if not ticker.endswith(\".L\") and epic.startswith(\"KA.D.\"):"},
+                "    owner = _FAMILY_SUFFIX.get(epic[:5])\n"},
     {"id": "confirmed_pair_not_waived_on_name", "file": IG,
      "find": "yahoo_name and not _is_verified_epic(ticker, epic) and", "replace": "yahoo_name and"},
     {"id": "oil_eth_judged_as_us_shares", "file": IG,
@@ -66,7 +66,7 @@ MUTANTS = [
      "find": "return not (code.startswith(own) or own.startswith(code))", "replace": "return not code.startswith(own)"},
     {"id": "ax_family_AF_dropped", "file": IG, "find": "(\"AA.D.\", \"AB.D.\", \"AF.D.\")",
      "replace": "(\"AA.D.\", \"AB.D.\")"},
-    {"id": "paris_family_removed", "file": IG, "find": ", \".PA\": (\"EC.D.\",)}", "replace": "}"},
+    {"id": "paris_family_removed", "file": IG, "find": " \".PA\": (\"EC.D.\",),", "replace": ""},
     # Not a mutant: "(24 Hours)" in _STRICT_NOISE is redundant ('24' and 'hours' are _NAME_STOPWORDS), so removing it
     # changes nothing (measured 2026-11-30: it survived every test).
     {"id": "strict_is_loose", "file": IG, "find": "    if strict:\n        iv, yv", "replace": "    if False:\n        iv, yv"},

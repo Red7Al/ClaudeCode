@@ -133,7 +133,8 @@ MUTANTS = [
     # P-212 item 2 (PROVEN_SQL): its own test file, outside the groups above that fix `tests`.
         m("proof_without_listing_rule", JOB, "PROVEN_SQL = PROVEN_ANY_SQL + \" and listing_ok is true\"",
           "PROVEN_SQL = PROVEN_ANY_SQL", ["test_proven_sql.py"]),
-        m("count_rows_not_tickers", JOB, "select count(distinct ticker) from", "select count(*) from", ["test_proven_sql.py"]),
-        m("refusal_needs_listing_rule", JOB, "ticker = :t and {PROVEN_ANY_SQL} limit 1", "ticker = :t and {PROVEN_SQL} limit 1", ["test_proven_sql.py"]),
+        m("count_rows_not_tickers", JOB, "return len({t for t, _ in _standing_proofs(PROVEN_SQL)})",
+          "return len(_standing_proofs(PROVEN_SQL))", ["test_proven_sql.py"]),
+        m("refusal_needs_listing_rule", JOB, "ticker = :t and {PROVEN_ANY_SQL}\"", "ticker = :t and {PROVEN_SQL}\"", ["test_proven_sql.py"]),
     m("promotion_hides_listing_refusals", JOB, "'' and {PROVEN_ANY_SQL} \"", "'' and {PROVEN_SQL} \"", ["test_ig_promotion.py"]),
 ]

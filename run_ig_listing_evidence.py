@@ -171,9 +171,9 @@ def check_pair(ticker: str, epic: str, market: str, outcome: str) -> dict:
     currency = ",".join(str(c.get("code")) for c in instrument.get("currencies") or [])
     matched, detail = ig_shim._price_match({"bid": bid, "offer": offer}, closes, currency=currency)
     price_cause, scale = (detail, None) if matched is None else (None, detail)   # (close, scale) or (None, cause)
-    listing_cause = ig_shim.listing_refusal(epic, snapshot.get("marketStatus"))
     ig_name, ig_type = instrument.get("name"), instrument.get("type")
     expected = IG_TYPES.get(market, "SHARES")
+    listing_cause = ig_shim.listing_refusal(epic, snapshot.get("marketStatus"), ticker, expected)
     verdict = ig_shim.identity_verdict(ticker, epic, ig_name, name, ig_type=ig_type, expected_type=expected,
                                        price_match=price_cause is None, listing_ok=listing_cause is None)
     # Each rule's own result, from the same functions identity_verdict asks.
@@ -290,15 +290,23 @@ def _proof_since() -> datetime:
     return _now() - timedelta(days=PROOF_DAYS)
 
 
+def _standing_proofs(where: str, **params) -> list:
+    """(ticker, epic) of the stored proofs matching `where` that today's line rules still accept (P-417): a stored
+    verdict was judged by the rules of its night. Nothing is written. A proven row's ig_type is the type expected."""
+    rows = _db_run(f"select ticker, epic, ig_name, our_name, ig_type from ig_listing_evidence where {where} "
+                   f"order by ticker, epic", since=_proof_since(), **params)
+    return [(t, e) for t, e, ig_name, our_name, ig_type in rows
+            if not ig_shim._wrong_market(t, e, ig_name or "", our_name or "")
+            and not ig_shim.proof_family_refusal(t, e, ig_type)]
+
+
 def _proven_now() -> int:
-    return _db_run(f"select count(distinct ticker) from ig_listing_evidence where {PROVEN_SQL}",
-                   since=_proof_since())[0][0]
+    return len({t for t, _ in _standing_proofs(PROVEN_SQL)})
 
 
 def _proven_epic(ticker: str):
-    rows = _db_run(f"select epic from ig_listing_evidence where ticker = :t and {PROVEN_ANY_SQL} limit 1",
-                   t=ticker, since=_proof_since())
-    return rows[0][0] if rows else None
+    rows = _standing_proofs(f"ticker = :t and {PROVEN_ANY_SQL}", t=ticker)
+    return rows[0][1] if rows else None
 
 
 def _same_company(ticker: str) -> list:

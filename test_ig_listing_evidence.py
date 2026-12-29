@@ -172,7 +172,8 @@ def test_any_failed_rule_goes_to_a_person_and_says_which(monkeypatch, details, y
     _wire(monkeypatch, {f"/markets/{epic}": details}, yahoo=yahoo)
     row, _ = _job().collect("PRU.L", epic, "FTSE 100")
     assert row["verdict"] == "person"
-    assert [r for r in RULES if not row[r]] == [failed]
+    also = ["listing_ok"] if epic.startswith("UA.") else []     # P-417: a .L ticker on a US family cannot be proven
+    assert [r for r in RULES if not row[r]] == [failed] + also
     assert row["why"].startswith("verdict ")
     assert {"price_ok": "; price:", "type_ok": "; type:", "market_ok": "; wrong market:",
             "name_ok": "; name:", "listing_ok": "; listing:"}[failed] in row["why"]
@@ -512,8 +513,9 @@ def test_without_the_evidence_nothing_is_proven():
                                          ("Commodities", "COMMODITIES"), ("Government Bonds", "SHARES"),
                                          ("FTSE 100", "SHARES")])
 def test_the_expected_type_is_keyed_on_our_market(monkeypatch, market, kind):
-    _wire(monkeypatch, {PATH: _details(kind=kind)})
-    row, _ = _job().collect("PRU.L", EPIC, market)
+    ticker, epic = ("^FTSE", "IX.D.FTSE.CASH.IP") if kind == "INDICES" else ("PRU.L", EPIC)  # an index takes IX.D.
+    _wire(monkeypatch, {f"/markets/{epic}": _details(kind=kind)})
+    row, _ = _job().collect(ticker, epic, market)
     assert row["type_ok"] and row["verdict"] == "proven"
 
 

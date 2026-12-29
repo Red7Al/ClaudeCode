@@ -81,7 +81,7 @@ def test_without_a_currency_the_order_path_test_is_unchanged():
     ("KA.D.ZZZ.DAILY.IP", "OFFLINE", "OFFLINE"),
 ])
 def test_the_listing_rule(epic, status, why):
-    got = ig_shim.listing_refusal(epic, status)
+    got = ig_shim.listing_refusal(epic, status, "XAUUSD", "COMMODITIES")   # a ticker no family rule judges
     assert (got is None) if why is None else (got is not None and why in got)
 
 

@@ -520,10 +520,16 @@ the scale IG's first currency fixes (GBP: 1, otherwise 100; `ig_shim._proof_pric
 `matched_close`, `price_scale`); and `listing_ok`: the code is shown not to expire (its fourth part is one of DAILY, CFD, CASH, TODAY, USS, the forms measured; any other
 part is refused and named, so dated .AX contracts such as SEP and DEC are not proof)
 and IG's market status is not OFFLINE (`ig_shim.listing_refusal`; a row checked before the column existed has none, and
-none is not proof). The order path (`get_epic`) uses none of this: its price check, name checks and code scoring are
-unchanged. A pin, a confirmed pair, or a heuristic pin outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
+none is not proof). Before the expiry and status rules `listing_refusal` also asks whether the code family can prove the
+ticker (`proof_family_refusal`, P-417, fails closed): an index takes `IX.D.`; a suffixed ticker takes its suffix's
+families (`_SUFFIX_FAMILY`), and a suffix with none (.SS, .SZ, .NS, .BO, .MI, .IR) is never proven; a plain US ticker
+takes a US share family. The order path (`get_epic`) uses none of the `listing_ok` rules; `_wrong_market` applies to both
+(P-417: a family is one exchange's and refused for any other ticker; a .DE ticker ending 3 is a preference share and an
+IG name saying (Ord) is refused, else the code must be the ticker's, with or without GY, or the name say preference; a
+"depositary receipt/interest/share" name is refused for a suffixed ticker). A pin, a confirmed pair, or a heuristic pin outside the share families waives the name rule only. A filled order is not proof. A proof counts only while
 `checked_at` is at most 8 days old and `listing_ok` is true (`PROVEN_SQL`; the job's "proven within 8 days" figure counts
-distinct tickers; the same-company refusal and the promotion step still see a legacy proof without `listing_ok`, which promotion refuses as 'failed rule', so the stricter test never weakens a refusal). Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
+distinct tickers. Stored rows are not rewritten: the count and the same-company refusal judge each row read against
+today's `_wrong_market` and `proof_family_refusal` (`_standing_proofs`); the same-company refusal and the promotion step still see a legacy proof without `listing_ok`, which promotion refuses as 'failed rule', so the stricter test never weakens a refusal). Everything else is `person`, with the reason in `why`. Nothing blocks an order yet.
 
 The Actions log is public: the job logs counts and error types only, and nothing from any other logger. Read `why` and
 `last_error` in the table for the detail.

@@ -6,7 +6,7 @@ row as on the real one. What the functions branch on is kept: the exchange suffi
 epic, venue and legal words, the currencies and market status, and price ratios. The row's "old" block is what the
 origin/main code answered; "new" is what this change answers.
 
-Classes: wrong_stored_code (never PROVEN), milan_on_german_code (stay NAME_REVIEW), index_price_mismatch (refused, with a
+Classes: wrong_stored_code (never PROVEN), milan_on_german_code (WRONG since P-417: ED.D. belongs to .DE), index_price_mismatch (refused, with a
 named price cause), recovered_by_name_rule (NAME_REVIEW -> PROVEN), proven_then_refused (PROVEN -> NOT_PROVEN, with a
 named cause), proven_and_stays (PROVEN before and after).
 """
@@ -52,7 +52,7 @@ def _proof(row, monkeypatch):
         monkeypatch.setitem(getattr(ig_shim, row["pin"]), t, e)
     got, detail = ig_shim._price_match({"bid": row["bid"], "offer": row["offer"]}, _closes(row),
                                        currency=row["ig_currency"] or "")
-    listing = ig_shim.listing_refusal(e, row["ig_status"])
+    listing = ig_shim.listing_refusal(e, row["ig_status"], t, row["expected_type"])
     verdict = ig_shim.identity_verdict(t, e, ig, y, ig_type=row["ig_type"], expected_type=row["expected_type"],
                                        price_match=got is not None, listing_ok=listing is None)
     return verdict, (detail if got is None else None), listing
@@ -71,9 +71,11 @@ def test_the_fixture_holds_every_class_and_no_real_name_shape():
 
 @pytest.mark.parametrize("row", ROWS, ids=IDS)
 def test_the_order_path_answers_exactly_as_the_old_code_did(row, monkeypatch):
-    """Order-path functions must stay behaviourally IDENTICAL: the answers recorded from origin/main."""
+    """Order-path functions must stay behaviourally IDENTICAL: the answers recorded from origin/main. One change
+    is deliberate (P-417): a .MI ticker on the German family ED.D. is now another market's listing."""
     got = _answers(row, monkeypatch)
-    assert got == {k: row["old"][k] for k in ORDER_PATH}
+    changed = row["new"] if row["cls"] == "milan_on_german_code" else {}
+    assert got == {k: changed.get(k, row["old"][k]) for k in ORDER_PATH}
 
 
 @pytest.mark.parametrize("row", ROWS, ids=IDS)
@@ -94,8 +96,8 @@ def test_a_wrong_stored_code_is_never_proven(row, monkeypatch):
 
 
 @pytest.mark.parametrize("row", _of("milan_on_german_code"))
-def test_a_milan_listing_on_a_german_code_stays_name_review(row, monkeypatch):
-    assert _proof(row, monkeypatch)[0] == "NAME_REVIEW" and row["old"]["verdict_evidence_legacy"] == "NAME_REVIEW"
+def test_a_milan_listing_on_a_german_code_is_wrong(row, monkeypatch):
+    assert _proof(row, monkeypatch)[0] == "WRONG" and row["old"]["verdict_evidence_legacy"] == "NAME_REVIEW"
     assert not ig_shim.instrument_names_match(row["ticker"], row["ig_name"], row["our_name"], strict=True, proof=True)
 
 

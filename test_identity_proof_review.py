@@ -71,7 +71,7 @@ def test_a_truthy_listing_ok_that_is_not_true_is_not_proof(listing_ok):
 
 @pytest.mark.parametrize("fourth", ["DEC26", "MAR2027", "Q1", "H27", "daily", "FUT"])
 def test_a_dated_fourth_part_of_another_form_is_refused(fourth):
-    got = ig_shim.listing_refusal(f"KA.D.ZZZ.{fourth}.IP", "TRADEABLE")
+    got = ig_shim.listing_refusal(f"KA.D.ZZZ.{fourth}.IP", "TRADEABLE", "ZZZ.L", "SHARES")
     assert got is not None and (repr(fourth) in got or "expires" in got)
 
 

@@ -2091,9 +2091,14 @@ def _set_name_why(ticker: str, name: str, why: str) -> None:
 
 # The IG share-code families of each Yahoo exchange suffix, from epic_lookup 2026-11-21 (.L 325 KA, .T 172 AJ, .HK 94 AC,
 # .DE 16 ED) and 2026-11-30 (.AX 75 AA, 78 AB, 33 AF and 1 AJ, which is PDI.AX on a Japanese code; .AS 12 EG; .BR 8 EA;
-# .PA 11 EC). A suffix not listed is not judged on its family.
+# .PA 11 EC); .LS PO and .OL EL from ig-integration, P-417. A family belongs to one exchange and no other ticker may take
+# it. A suffix not listed is never proven (proof_family_refusal), and an order is not judged on its own family.
 _SUFFIX_FAMILY = {".L": ("KA.D.",), ".T": ("AJ.D.",), ".HK": ("AC.D.",), ".DE": ("ED.D.",),
-                  ".AX": ("AA.D.", "AB.D.", "AF.D."), ".AS": ("EG.D.",), ".BR": ("EA.D.",), ".PA": ("EC.D.",)}
+                  ".AX": ("AA.D.", "AB.D.", "AF.D."), ".AS": ("EG.D.",), ".BR": ("EA.D.",), ".PA": ("EC.D.",),
+                  ".LS": ("PO.D.",), ".OL": ("EL.D.",)}
+_FAMILY_SUFFIX = {f: s for s, families in _SUFFIX_FAMILY.items() for f in families}
+# A German preference share's IG name (P-417: a .DE ticker ending 3 is taken to be one).
+_PREFERENCE_NAME = re.compile(r"\b(pfd|pref|preferred|vz|vorzug\w*)\b")
 # IG's country code that ends a share's code body for each suffix (measured by data-quality 2026-12-18 on the evidence
 # rows: a German share ends GY, a UK share LN, and FP, NA, BB for the others).
 # Read only by epic_body_match(country=True), i.e. by the proof, never by an order.
@@ -2107,7 +2112,8 @@ def _is_suffixed(ticker: str) -> bool:
 
 
 def _depositary(name: str) -> bool:
-    return re.search(r"\b(adr|gdr|ads)\b|\bh[- ]shares?\b", (name or "").lower()) is not None
+    return re.search(r"\b(adr|gdr|ads)\b|\bh[- ]shares?\b|\bdepositary (receipt|interest|share)s?\b",
+                     (name or "").lower()) is not None
 
 
 # Symbols of ours that look like US tickers but are no US share: OIL (our Commodities market) and ETH (crypto, the spot
@@ -2128,7 +2134,8 @@ def _share_code_differs(ticker: str, body: str) -> bool:
 
 def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str = "") -> bool:
     """True when `epic` is another market's listing of this ticker and must never be traded for it.
-    - A UK share code (KA.D.) belongs only to a London (.L) ticker. MEASURED 2026-10-26: every one of the 61 non-.L
+    - A share family belongs to one exchange (_FAMILY_SUFFIX) and is refused for any other ticker. MEASURED
+      2026-10-26 on the UK share code (KA.D.): every one of the 61 non-.L
       rows on KA.D. codes was another listing -- 56 a different company or product (TSMC -> TomCo Energy, PRU (US
       Prudential Financial) -> Prudential plc, FOUR (Shift4) -> 4imprint), 5 the same company listed elsewhere (HSBC,
       0005.HK, S32.AX, FERG, WPM). Even those are wrong for an order: the levels come from the scanned listing's prices --
@@ -2141,9 +2148,12 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
     - A suffixed ticker never takes a US line (epic body ends US: ABB.NS on 'ABB Ltd - ADR', SA.D.ABBUS) -- MEASURED
       2026-11-21: 0 of 653 suffixed epic_lookup rows has one.
     - With `ig_name`: a depositary name (ADR, GDR, ADS, H shares) when the Yahoo name has none (M&M.NS on
-      'Mahindra & Mahindra Ltd - GDR', PK.D.MHID: the one such suffixed row, 11.5% off its close)."""
+      'Mahindra & Mahindra Ltd - GDR', PK.D.MHID: the one such suffixed row, 11.5% off its close).
+    - A .DE ticker ending 3 is a preference share (P-417: VOW3.DE was on the Volkswagen ordinary line): an IG name
+      saying (Ord) is wrong; otherwise the code must be the ticker's (with or without GY) or the name say preference."""
     epic = str(epic or "")
-    if not ticker.endswith(".L") and epic.startswith("KA.D."):
+    owner = _FAMILY_SUFFIX.get(epic[:5])
+    if owner and not ticker.endswith(owner):
         return True
     family = next((f for sfx, f in _SUFFIX_FAMILY.items() if ticker.endswith(sfx)), None)
     if family and not epic.startswith(family):
@@ -2154,6 +2164,10 @@ def _wrong_market(ticker: str, epic: str, ig_name: str = None, yahoo_name: str =
         return True
     if ticker.endswith(".T") and ticker[:-2] not in body:
         return True
+    if ticker.endswith("3.DE"):
+        name, stem = (ig_name or "").lower(), ticker[:-3]
+        if "(ord)" in name or not (body in (stem, stem + "GY") or _PREFERENCE_NAME.search(name)):
+            return True
     if _is_plain_us(ticker):
         if not epic.startswith(_US_FAMILIES):
             return True
@@ -2306,12 +2320,34 @@ _NON_EXPIRING_CODES = ("DAILY", "CFD", "CASH", "TODAY", "USS")    # MEASURED 202
 _EXPIRING_CODE = re.compile(r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MONTH\d*|\d+)", re.I)
 
 
-def listing_refusal(epic: str, market_status: str) -> Optional[str]:
-    """Why this listing cannot be proven, else None. An ALLOW-list: only a code whose fourth part is one of the forms
+def proof_family_refusal(ticker: str, epic: str, expected_type: str) -> Optional[str]:
+    """Why `epic`'s family cannot prove `ticker`, else None (P-417, fails closed, first match): an index takes IX.D.; a
+    suffixed ticker takes its suffix's families, and a suffix with none (.SS .SZ .NS .BO .MI .IR ...) is never proven;
+    a plain US ticker takes a US share family; anything else is not judged here. Proof only."""
+    epic = str(epic or "")
+    if expected_type == "INDICES":
+        return None if epic.startswith("IX.D.") else "an index needs an IX.D. code"
+    if _is_suffixed(ticker):
+        suffix = ticker[ticker.rindex("."):]
+        if suffix not in _SUFFIX_FAMILY:
+            return f"no IG family is known for {suffix}, so it cannot be proven"
+        if not epic.startswith(_SUFFIX_FAMILY[suffix]):
+            return f"not an IG code family of {suffix}"
+    elif _is_plain_us(ticker) and not epic.startswith(_US_FAMILIES):
+        return "not a US share code family"
+    return None
+
+
+def listing_refusal(epic: str, market_status: str, ticker: str, expected_type: str) -> Optional[str]:
+    """Why this listing cannot be proven, else None: first proof_family_refusal, then the expiry and status rules. An
+    ALLOW-list: only a code whose fourth part is one of the forms
     MEASURED 2026-12-18 on non-expiring codes (_NON_EXPIRING_CODES) can be shown not to expire; any other part -- a
     month, MONTHn, a number, or a dated form nobody measured -- is refused and named. IG's own `expiry` field was not
     read: its encoding for a share is UNVERIFIED. Also refused: a code with no fourth part, and a market IG reports
     OFFLINE. Proof only: the order path never calls this."""
+    family = proof_family_refusal(ticker, epic, expected_type)
+    if family:
+        return family
     parts = str(epic or "").split(".")
     if len(parts) < 4 or not parts[3]:
         return "the code has no expiry part, so it cannot be shown not to expire"
