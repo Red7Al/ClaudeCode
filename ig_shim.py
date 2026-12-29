@@ -3728,7 +3728,7 @@ def close_trade(deal_id: str, reason: str = "MANUAL") -> bool:
             close_reason=close_reason
         )
         if cause:
-            log.error(f"Position {hide(deal_id)} closed at IG but NOT fully recorded: {hide_in(cause, deal_id)}")
+            log.error(f"Position {hide(deal_id)} closed at IG but NOT fully recorded: {cause.split(':')[0]}")
         _set_close_outcome(deal_id, True, "", deal_ref)
         return True
 
