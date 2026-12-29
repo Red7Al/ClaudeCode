@@ -121,7 +121,7 @@ MUTANTS = [
     m('p154_claim_not_released', 'notify.py', '    if claim_ts:\n        _finish_missed_email(ticker, direction, reason_class, user_id, claim_ts, sent=False)', '    if False:\n        _finish_missed_email(ticker, direction, reason_class, user_id, claim_ts, sent=False)', ['test_missed_email_retry.py']),
     m('p154_claim_always_wins', 'notify.py', '        return rows[0][0] if rows else False\n', '        return 1\n', ['test_missed_email_retry.py']),
     m('p154_claim_error_silent', 'notify.py', '        log.warning(f"order-not-placed email claim failed for', '        log.debug(f"order-not-placed email claim failed for', ['test_missed_email_retry.py']),
-    m('p154_failure_alert_dropped', 'notify.py', '                _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,\n                                       about=(reason, corrective, recipients, order))', '                pass', ['test_missed_email_retry.py']),
+    m('p154_failure_alert_dropped', 'notify.py', '                _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,\n                                       about=(said, corrective, recipients, order))', '                pass', ['test_missed_email_retry.py']),
     m('p154_release_any_claim', 'notify.py', ' and claimed_at = :ts",', '",', ['test_missed_email_retry.py']),
     m('p154_never_marked_sent', 'notify.py', 'sent_at = now()" if sent', 'claimed_at = null" if sent', ['test_missed_email_retry.py']),
     m('p154_no_staleness', 'notify.py', 'missed_trade_email.claimed_at is null or "', 'missed_trade_email.claimed_at is null and "', ['test_missed_email_retry.py']),

@@ -498,15 +498,28 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
         log.error(f"{session_name}: {hide(ticker)} closed at IG but no close price could be read -- NOT recorded, "
                   f"the positions row is kept")
         try:
-            alert_system_error(
-                session_name, "close recording", f"{ticker}: closed at IG but not recorded (no close price)",
-                f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason {close_reason}.\n"
-                f"Neither IG's history nor a market snapshot gave a close price, so the price and profit or loss are "
-                f"UNKNOWN and nothing was written to the trade log. Nothing was closed or changed at IG.\n"
-                f"The position is still listed in our records, which blocks new orders on {ticker}.\n"
-                f"Reconcile Fills normally records the close from IG's history on its next weekday run. If the "
-                f"position is still listed after that, it needs a person.",
-                recipients=_profile_recipients({"user_id": str(user_id or "")}))
+            holder = _profile_recipients({"user_id": str(user_id or "")})
+            summary = f"{ticker}: closed at IG but not recorded (no close price)"
+            if holder:
+                detail = (
+                    f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason "
+                    f"{close_reason}.\n"
+                    f"Neither IG's history nor a market snapshot gave a close price, so the price and profit or loss "
+                    f"are UNKNOWN and nothing was written to the trade log. Nothing was closed or changed at IG.\n"
+                    f"The position is still listed in our records, which blocks new orders on {ticker}.\n"
+                    f"Reconcile Fills normally records the close from IG's history on its next weekday run. If the "
+                    f"position is still listed after that, it needs a person.")
+            else:   # security 2026-12-29: the global list gets no deal reference, size or prices
+                ref = str(user_id or "")[:8] or "none recorded"
+                summary += f"; account holder not resolved ({ref})"
+                detail = (
+                    f"{ticker} is no longer listed in IG's open positions and no close price could be read, so the "
+                    f"close has NOT been recorded. Nothing was closed or changed at IG.\n"
+                    f"Until it is recorded, our records still list the position, which blocks new orders on {ticker}.\n"
+                    f"No email address could be resolved for the account holder, so this message carries no deal "
+                    f"reference, size or prices. Check the holder's IG account.\n"
+                    f"Account holder reference (first 8 characters of our user id): {ref}")
+            alert_system_error(session_name, "close recording", summary, detail, recipients=holder)
         except Exception as e:
             log.error(f"{hide(ticker)}: the unrecorded-close alert FAILED ({type(e).__name__}) -- nothing was emailed")
 

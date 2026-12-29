@@ -4136,17 +4136,32 @@ def alert_market_order_not_placed(ticker: str, direction: str, reason: str, sign
                          user_id)
 
 
+def _without_holder(reason: str, user_id: str) -> dict:
+    """alert_missed_trade's arguments when no account holder could be resolved (_profile_recipients gave None): the
+    global list, no order details and no signals (security 2026-12-29). Only a no-epic or hold cause is quoted; any
+    other cause can carry deal references, prices or balances, so it is named by its class alone."""
+    from config import EMAIL_RECIPIENTS
+    from notify import _classify_missed_trade
+    cls = _classify_missed_trade(reason)[0]
+    if cls not in ("NO_EPIC", "ORDER_HOLD", "HOLD_UNREAD"):
+        reason = (f"Cause: {cls}. The detail behind it is not included."
+                  + (_OLDER_PENDING if _OLDER_PENDING in reason else ""))
+    closing = ("No email address could be resolved for the account holder, so the order details are not included. "
+               "Check the holder's IG account. Account holder reference (first 8 characters of our user id): "
+               f"{str(user_id or '')[:8] or 'none recorded'}")
+    return {"recipients": list(EMAIL_RECIPIENTS), "signal_summary": "", "order": None,
+            "email_reason": f"{reason}\n\n{closing}"}
+
+
 def _alert_refused_order(ticker: str, direction: str, reason: str, signal_summary: str, recipients, order: dict,
                          user_id: str) -> None:
-    """Email the account holder a refused order, with the order (CLAUDE.md failed-order alert rule). With no known holder the owner alone is told, with no order details (as _refuse_on_gate). A failed alert is
-    logged as one: nothing was emailed."""
+    """Email the account holder a refused order, with the order (CLAUDE.md failed-order alert rule). With no resolved holder see _without_holder. A failed
+    alert is logged as one: nothing was emailed."""
     try:
         from notify import alert_missed_trade
-        if not recipients:
-            from config import EMAIL_RECIPIENTS
-            recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
-        alert_missed_trade(ticker, direction, reason, signal_summary, recipients=recipients, email=True,
-                           order=order, user_id=user_id)
+        send = ({"recipients": recipients, "signal_summary": signal_summary, "order": order} if recipients
+                else _without_holder(reason, user_id))
+        alert_missed_trade(ticker, direction, reason, email=True, user_id=user_id, **send)
     except Exception as e:
         log.error(f"{hide(ticker)}: the refused-order alert FAILED ({type(e).__name__}) -- nothing was emailed: "
                   f"{hide_in(e, ticker)}")
@@ -5485,14 +5500,15 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
             _let_run = bool(LIVE_LET_WINNERS_RUN_ENABLED and _lwr_cfg(profile.get("name"))[0])
             _till = datetime.now(timezone.utc) + timedelta(days=_wo_lifespan_days(profile.get("wo_lifespan_days")))
             # This returns before place_working_order, so an order already pending is never looked at or amended.
-            alert_missed_trade(ticker, direction, _reason + _OLDER_PENDING, str(sig.get("primaries_fired") or ""),
-                               recipients=_profile_recipients(profile), email=(session_name != "WEB_MANUAL"),
-                               user_id=profile.get("user_id"),
-                               order={"ticker": ticker, "epic": epic, "direction": direction, "otype": "STOP/LIMIT",
-                                      "size": size if size > 0 else None, "entry": entry, "stop": stop,
-                                      "limit": None if _let_run else target, "target": target, "let_run": _let_run,
-                                      "good_till": _good_till_str(_till),
-                                      **setup})
+            said, to = _reason + _OLDER_PENDING, _profile_recipients(profile)
+            send = ({"recipients": to, "signal_summary": str(sig.get("primaries_fired") or ""),
+                     "order": {"ticker": ticker, "epic": epic, "direction": direction, "otype": "STOP/LIMIT",
+                               "size": size if size > 0 else None, "entry": entry, "stop": stop,
+                               "limit": None if _let_run else target, "target": target, "let_run": _let_run,
+                               "good_till": _good_till_str(_till), **setup}}
+                    if to else _without_holder(said, profile.get("user_id")))
+            alert_missed_trade(ticker, direction, said, email=(session_name != "WEB_MANUAL"),
+                               user_id=profile.get("user_id"), **send)
         except Exception as e:
             log.error(f"{hide(ticker)}: the skipped-order alert FAILED ({type(e).__name__}) -- the account holder "
                       f"was not emailed that this order was not placed; the reason is in LAST_ORDER_SKIP")

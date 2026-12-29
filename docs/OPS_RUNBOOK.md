@@ -444,7 +444,11 @@ A close the session monitor detects takes its price from IG's history, else from
 epic. With neither, nothing is written to `trade_log` (`close_price` and `pnl` cannot be empty), the `positions` row is
 kept and blocks new orders on that ticker, and the account holder is emailed. Reconcile Fills (Closing Window)
 normally records the close from IG's history on its next weekday run. If the position is still listed after that, it
-needs a person. `run_commodity_monitor.py` does not do this yet: it records the open price.
+needs a person.
+
+When no address can be resolved for the account holder, these refused-order and unrecorded-close emails go to the global
+list without deal references, sizes or prices; they give the first 8 characters of our user id and say to check the
+holder's IG account. A no-epic or order-hold cause is quoted; any other cause is named by its class only. `run_commodity_monitor.py` does not do this yet: it records the open price.
 
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 

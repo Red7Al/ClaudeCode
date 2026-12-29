@@ -71,7 +71,7 @@ MUTANTS = [
       "    if False:\n        _finish_missed_email(ticker, direction, reason_class, user_id, claim_ts, sent=False)"),
     m("no_db_mark_kept", "notify.py", "        _EMAILED_NO_DB.discard(no_db_key)", "        pass"),
     m("except_mislabelled", "notify.py",
-      '            _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,\n                                   cause=f"{type(e).__name__}: {e}",\n                                   about=(reason, corrective, recipients, order))',
+      '            _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,\n                                   cause=f"{type(e).__name__}: {e}",\n                                   about=(said, corrective, recipients, order))',
       '            log.warning(f"risk-cap miss email failed for {ticker}: {e}")'),
     m("failure_alert_dropped", "notify.py",
       '    alert_system_error("order bridge", "order-not-placed email", f"{ticker} {direction}: {failed} ({reason_class})",',

@@ -1112,6 +1112,8 @@ def _missed_order_email(ticker: str, direction: str, reason: str, reason_class: 
         what = f"{ticker} {direction} is a WATCHING order that was due to be sent to IG"
     elif o.get("setup") == "READY":
         what = f"{ticker} {direction} is a READY setup (not a Scanner Report trigger) that passed your limits"
+    elif o.get("otype") == "MARKET":     # never checked against the trading limits (P-407)
+        what = f"{ticker} {direction} (a market order, not a Scanner Report trigger)"
     elif order:
         what = f"{ticker} {direction} (not a Scanner Report trigger) passed your limits"
     else:
@@ -1227,7 +1229,7 @@ def _missed_email_not_sent(ticker: str, direction: str, reason_class: str, user_
 
 def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary: str = "",
                        silent: bool = False, recipients=None, email: bool = False, order: dict = None,
-                       user_id: str = ""):
+                       user_id: str = "", email_reason: str = None):
     """
     A TRADEABLE signal fired but the trade was NOT placed — surface it to #alerts
     so a missed opportunity is never silent. (User directive 2026-06-09.)
@@ -1247,6 +1249,9 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
 
     Every refused order is mailed (owner 2026-12-15, P-141): a market-gate refusal (MARKET_GATE or NO_MARKET) uses this
     same per-ticker/direction/day path, with no daily cap on the count.
+
+    email_reason: replaces `reason` in the email (and in the alert that it did not send) only; the class and
+    missed_trade_log keep the real reason. For a send with no resolved account holder.
 
     user_id (P-370): the account holder the order was for. The email is once a day per holder; "" only where there is
     no holder. The missed_trade_log row and its count stay per ticker/direction/class, whoever the holder.
@@ -1311,19 +1316,20 @@ def alert_missed_trade(ticker: str, direction: str, reason: str, signal_summary:
         # breaks the risk cap is EMAILED AT THE TIME ("I would like to see the MISS at the time - not at end of a
         # working day"), to the email held in that user's configuration ("the email account used should be the one
         # for the user order"). Once per ticker/direction/day and account holder: a repeat returned above.
+        said = email_reason or reason
         try:
-            subject, body = _missed_order_email(ticker, direction, reason, reason_class, corrective, order)
+            subject, body = _missed_order_email(ticker, direction, said, reason_class, corrective, order)
             from trade_email import send_simple_email
             if send_simple_email(subject, body, recipients=recipients, kind="order_not_placed"):
                 if claimed:
                     _finish_missed_email(ticker, direction, reason_class, user_id, claimed, sent=True)
             else:
                 _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,
-                                       about=(reason, corrective, recipients, order))
+                                       about=(said, corrective, recipients, order))
         except Exception as e:
             _missed_email_not_sent(ticker, direction, reason_class, user_id, claimed, _k,
                                    cause=f"{type(e).__name__}: {e}",
-                                   about=(reason, corrective, recipients, order))
+                                   about=(said, corrective, recipients, order))
         if occurrences > 1:         # a retry of a released claim: the first occurrence already posted
             return
     if silent:
