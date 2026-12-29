@@ -503,8 +503,9 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
                 f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason {close_reason}.\n"
                 f"Neither IG's history nor a market snapshot gave a close price, so the price and profit or loss are "
                 f"UNKNOWN and nothing was written to the trade log. Nothing was closed or changed at IG.\n"
-                f"The position is still listed in our records, which blocks new orders on {ticker}, until Reconcile "
-                f"Fills (Closing Window job) records the close from IG. Check IG's transaction history.",
+                f"The position is still listed in our records, which blocks new orders on {ticker}.\n"
+                f"Reconcile Fills normally records the close from IG's history on its next weekday run. If the "
+                f"position is still listed after that, it needs a person.",
                 recipients=_profile_recipients({"user_id": str(user_id or "")}))
         except Exception as e:
             log.error(f"{hide(ticker)}: the unrecorded-close alert FAILED ({type(e).__name__}) -- nothing was emailed")

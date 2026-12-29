@@ -442,8 +442,9 @@ whether or not the evidence job has proven it.
 A market order the session monitors could not size is emailed to the account holder with the true cause and the order.
 A close the session monitor detects takes its price from IG's history, else from a snapshot of the position's own stored
 epic. With neither, nothing is written to `trade_log` (`close_price` and `pnl` cannot be empty), the `positions` row is
-kept and blocks new orders on that ticker, the account holder is emailed, and Reconcile Fills (Closing Window) records
-the close from IG's figures. `run_commodity_monitor.py` does not do this yet: it records the open price.
+kept and blocks new orders on that ticker, and the account holder is emailed. Reconcile Fills (Closing Window)
+normally records the close from IG's history on its next weekday run. If the position is still listed after that, it
+needs a person. `run_commodity_monitor.py` does not do this yet: it records the open price.
 
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 

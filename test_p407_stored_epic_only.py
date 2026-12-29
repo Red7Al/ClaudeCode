@@ -259,6 +259,7 @@ def test_a_monitor_sizing_failure_is_emailed_as_a_failure(monitors, monkeypatch,
 # ---- a close whose price cannot be read is never recorded as 0.00 ----------------------------------------------------
 
 STORED = "KA.D.PRU.DAILY.IP"
+REAL_LOG_CLOSE = ig_shim._log_trade_close_to_db      # taken before the closure fixture replaces it
 
 
 @pytest.fixture
@@ -309,6 +310,52 @@ def test_an_unknown_close_price_is_not_recorded_and_the_holder_is_told(closure, 
     assert kw["recipients"] == HOLDER
     assert args[2] == "LT.NS: closed at IG but not recorded (no close price)"
     _has(args[3], "Deal D1", "BUY 2 LT.NS opened at 3500", "UNKNOWN", "Nothing was closed or changed at IG")
+
+
+def test_an_unrecorded_close_is_then_recorded_once_by_reconcile_fills(closure, monkeypatch):
+    """The two halves joined: the monitor writes nothing for a close with no price, and reconcile_fills, on the row it
+    kept, writes one trade at IG's figures and removes the row. The close and transaction are test_reconcile_history's."""
+    import account_scope
+    import reconcile_fills
+    import run_session
+    import test_reconcile_history as h
+    row = h._prow()
+
+    class _Book(h._Ledger):
+        def run(self, sql, **kw):
+            text = " ".join(sql.split())
+            if text.startswith("select deal_id, ticker"):
+                return [(d, row["ticker"], row["direction"], row["open_price"], row["size"], row["opened_at"],
+                         row["stop_loss"], row["take_profit"], row["epic"], row["user_id"]) for d in self.positions]
+            if text.startswith("select (select count(*)"):
+                return [[0]]
+            if text.startswith("select id, user_id, epic"):     # the close logger's own read of the row
+                cols = text[len("select "):text.index(" from ")].split(", ")
+                return [[row[c] for c in cols]] if kw["d"] in self.positions else []
+            return super().run(sql, **kw)
+
+    book = _Book(positions={"ORDER1"})
+    monkeypatch.setattr(run_session, "_pool_get_db", lambda: book)
+    monkeypatch.setattr(ig_shim, "get_db", lambda: book)
+    import db_pool
+    monkeypatch.setattr(db_pool, "get_db", lambda: book)
+    monkeypatch.setattr(ig_shim, "_log_trade_close_to_db", REAL_LOG_CLOSE)
+    monkeypatch.setattr(account_scope, "row_profile_ids", lambda *a: [h.PROFILE])
+    closure["epic"] = ""                     # the monitor reads no snapshot price
+
+    _run("monitor")
+    assert book.trades == [] and book.positions == {"ORDER1"} and len(closure["alerts"]) == 1
+    detail = closure["alerts"][0][0][3]
+    _has(detail, "normally records the close from IG's history on its next weekday run",
+         "If the position is still listed after that, it needs a person.")
+
+    plan = h._plan([h._order()], rows={d: row for d in book.positions})
+    summary = {"filled": 0, "closed": 0, "errors": []}
+    reconcile_fills.apply_plan(plan, "Alex", summary)
+    assert summary["errors"] == [] and summary["closed"] == 1
+    [trade] = book.trades
+    assert (trade["deal"], trade["cid"], trade["price"], trade["pnl"]) == ("ORDER1", "CLOSE1", 1010.0, -4.75)
+    assert book.positions == set()
 
 
 def test_a_failed_unrecorded_close_alert_is_logged_as_one(closure, monkeypatch, caplog):
