@@ -65,6 +65,13 @@ def _judged(row):
     return {c: row[c] for c in JUDGED}
 
 
+@pytest.fixture(autouse=True)
+def private_log(monkeypatch):
+    """CI sets GITHUB_ACTIONS=true, where a ticker is logged as <instrument>. The cases that read a ticker from the
+    log run as outside Actions; the masking case sets the variable itself."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
 @pytest.fixture(params=[False, True], ids=["batch", "row by row"])
 def db(request):
     """Every case runs through both write paths."""
@@ -98,7 +105,7 @@ def test_the_public_log_names_no_instrument(db, caplog, monkeypatch):
     with caplog.at_level(logging.WARNING, logger="squeeze_history"):
         squeeze_history.store(db, [OPPOSITE], update_existing=True)
     (line,) = [m for m in caplog.messages if "opposite direction" in m]
-    assert "COHR" not in line and line.endswith("<instrument>")
+    assert line.endswith("<instrument>") and not any("COHR" in m for m in caplog.messages)
 
 
 def test_only_the_opposite_row_of_a_mixed_batch_is_reported(db, caplog):
