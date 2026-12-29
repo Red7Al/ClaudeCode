@@ -12,7 +12,7 @@ import trade_email
 import trading_limits
 from test_ig_listing_evidence import _Db
 
-pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database", "order_bindings")
 
 SGO_REASON = ("SGO.PA: calculated size is 0 because no IG epic was found -- IG's market search returned no market for "
               "any search term tried. No order can be placed. Check epic_lookup and data_quality_log; do not loosen the "

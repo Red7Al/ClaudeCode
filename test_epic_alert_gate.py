@@ -15,6 +15,8 @@ import pytest
 import ig_shim
 import notify
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 # The tickers that raised an alert in the 2026-11-09 03:30 Morning Chain, read from its log.
 MORNING_ALERT_TICKERS = (
     "AGT.L AIE.L APN.L ATYM.L AUTO.L BREE.L BT-A.L CCEP CCEP.L CHRY.L COA.L FEML.L GBG.L GROW.L HVPE.L HWG.L ICE "

@@ -9,6 +9,8 @@ import ig_shim
 import run_data_quality_audit as dqa
 import web_store
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 # (ticker, epic, IG description, stored name)
 NBIS = ("NBIS", "UD.D.YNDX.DAILY.IP", "Nebius Group NV (24 Hours) - uses old Yandex epic", "Nebius Group N.V.")
 MGM = ("MGM", "SE.D.MGG.DAILY.IP", "MGM Resorts - SP (24 Hours)", "MGM Resorts")

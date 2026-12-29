@@ -6,6 +6,10 @@ Even the same company's other listing is wrong for an order: 0005.HK closed 142.
 Fixture rows are the live epic_lookup rows and IG names of 2026-10-26."""
 import ig_shim
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 
 class _Db:
     def __init__(self, cached=None, bars=()):

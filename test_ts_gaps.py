@@ -1,5 +1,7 @@
 """In Actions, where can the hidden instrument still be found? (reliability gaps 1 and 2, and get_epic(store=False))"""
 import datetime, logging, types, pytest, ig_shim, web_store, run_data_quality_audit as dqa
+
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
 T,E="RR.L","KA.D.RR.DAILY.IP"
 def test_unchecked_row_is_named_somewhere(monkeypatch,caplog):
     monkeypatch.setenv("GITHUB_ACTIONS","true")

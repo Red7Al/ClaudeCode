@@ -408,8 +408,9 @@ BEGIN
 END $$;
 ```
 
-A moved ticker is released only by clearing its removed row; `get_epic` then finds no cached row and searches IG
-afresh. Setting `order_hold` to NULL alone does not release it: the removed-row block below still refuses it.
+A moved ticker is released from the hold only by clearing its removed row. It is ordered again only once it also has a
+stored or pinned epic: the order path does not search IG (below). Setting `order_hold` to NULL alone does not release
+it: the removed-row block below still refuses it.
 
 ```sql
 UPDATE epic_lookup_removed SET cleared_at = now(), cleared_note = 'why' WHERE ticker = '2502.T' AND cleared_at IS NULL;
@@ -425,6 +426,18 @@ row count other than three. Run the dry run first; exit 0 is clear or moved, 2 r
 HVF_LIVE=read ./.venv/Scripts/python.exe move_p27_epic_rows.py          # dry run, writes nothing
 HVF_LIVE=1    ./.venv/Scripts/python.exe move_p27_epic_rows.py --apply
 ```
+
+### Stored epics only at order time (`ig_shim.EPIC_STORED_ONLY`, P-407; P-96 D2 = A)
+
+A ticker with no pinned epic and no `epic_lookup` row with an epic is not searched on IG by `get_epic` and gets no
+epic: no order, and the reason reads `no IG epic is stored for this ticker, so IG was not searched at order time; it
+needs a proven mapping first`. This applies to every `get_epic` caller (order sizing and placement, amends, the price
+and data-quality audits, the X-pick feed), not only orders. A refused order is emailed to the account holder with the
+order details; a pending order already recorded is left unchanged. The evidence search, `get_epic(store=False)`, still
+searches. While `run_ig_listing_evidence.PROMOTE_WRITE` is off nothing writes a new `epic_lookup` row: a refused ticker
+stays refused until instrument-master adds its proven row, and every instrument added to the universe needs that row.
+A pinned heuristic epic that IG rejects is refused the same way. This is not proven-only ordering: a stored epic is used
+whether or not the evidence job has proven it.
 
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 

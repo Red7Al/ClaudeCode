@@ -6,6 +6,8 @@ import pytest
 
 import ig_shim
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 PRU = {"epic": "KA.D.PRU.DAILY.IP", "instrumentName": "Prudential PLC", "expiry": "DFB", "instrumentType": "SHARES",
        "bid": 1180.0, "offer": 1181.0}
 UTC = timezone.utc

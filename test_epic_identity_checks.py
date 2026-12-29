@@ -13,6 +13,8 @@ import pytest
 
 import ig_shim
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 
 # ---- names ------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("ticker,ig_name,yahoo_name", [

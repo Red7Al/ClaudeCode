@@ -8,7 +8,7 @@ import ig_shim
 import notify
 from test_order_emails_truthful import AIR_IG, _search
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database")
 
 
 def _skip(ticker, epic, skip=None, err=None, why=None):

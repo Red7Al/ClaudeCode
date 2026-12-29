@@ -16,6 +16,8 @@ import run_ig_listing_evidence as job
 import test_ig_promotion as base
 from test_ig_promotion import world  # noqa: F401  (the fixture)
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 PRU = "KA.D.PRU.DAILY.IP"
 PRU_PLC = {"epic": PRU, "instrumentName": "Prudential PLC", "expiry": "DFB", "instrumentType": "SHARES",
            "bid": 1180.0, "offer": 1181.0}

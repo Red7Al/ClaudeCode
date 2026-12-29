@@ -1,5 +1,7 @@
 """P-308 specialist cases killing the mutants the author's tests let live."""
 import logging, types, pytest, ig_shim, web_store, run_data_quality_audit as dqa
+
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
 T,E,N="RR.L","KA.D.RR.DAILY.IP","Rolls-Royce Holdings plc"
 @pytest.fixture(params=["true",""],ids=["actions","elsewhere"])
 def act(request,monkeypatch,caplog):

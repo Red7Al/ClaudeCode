@@ -8,6 +8,8 @@ import pytest
 import ig_shim
 from test_ig_listing_evidence import PRU, _Db
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 OTHER = {**PRU, "instrumentName": "Aviva PLC"}
 US_LINE = {**PRU, "epic": "UA.D.PRUUS.DAILY.IP"}
 

@@ -8,6 +8,8 @@ import pytest
 import ig_shim
 import notify
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 
 class _FakeDb:
     """A DB double that records SQL and closes; returns the rows it was built with for the live-ticker query."""

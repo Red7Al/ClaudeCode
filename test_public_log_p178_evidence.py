@@ -20,7 +20,7 @@ from test_bridge_report_triggers_qa import _today
 from test_epic_identity_checks import _Db, _bar, wired  # noqa: F401  (pytest fixture)
 from test_trading_limits import _base_sig, _pass_the_earlier_gates
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database")
 
 PROFILE = {"name": "Alex", "user_id": "u1"}
 

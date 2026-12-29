@@ -12,7 +12,7 @@ import trade_email
 from test_order_emails_truthful import (AIR_IG, PROFILE, SGO_IG, SGO_SIG, _bridge_gates, _ig_price, _search,
                                         mails)  # noqa: F401  (mails is a fixture)
 
-pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database", "order_bindings")
 
 
 # What the advice may point at, and what must then be in the reason paragraph.

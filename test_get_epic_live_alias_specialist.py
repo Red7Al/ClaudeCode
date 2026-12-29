@@ -6,6 +6,10 @@ import ig_shim
 from test_get_epic_live_unchanged import OTHER, _wire
 from test_ig_listing_evidence import PRU
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 
 def test_an_alias_equal_to_the_name_term_is_still_searched_by_name_on_the_order_path(monkeypatch):
     monkeypatch.setattr(ig_shim, "_SEARCH_TERM_ALIASES", {"PRU.L": ["Prudential"]})

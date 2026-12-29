@@ -8,7 +8,7 @@ import ig_shim
 import notify
 import run_schema
 
-pytestmark = pytest.mark.usefixtures("empty_database", "order_bindings")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database", "order_bindings")
 
 HOLD = "2026-11-30: stored IG epic not confirmed as this instrument; blocked until corrected"
 ROWS = {"2502.T": ("AJ.D.3407JT.DAILY.IP", "Asahi Kasei Corp", HOLD),

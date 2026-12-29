@@ -18,6 +18,8 @@ import log_mask
 import quality_report
 import run_data_quality_audit as dqa
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 HERE = pathlib.Path(__file__).resolve().parent
 TICKER, EPIC = "RR.L", "KA.D.RR.DAILY.IP"
 

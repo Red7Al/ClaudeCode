@@ -8,7 +8,7 @@ import pytest
 import ig_shim
 from test_order_emails_truthful import AIR_IG, _search
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database")
 
 BANCA_IFIS = {"epic": "IX.D.BIFIS.DAILY.IP", "instrumentName": "Banca Ifis SpA", "expiry": "DFB",
               "instrumentType": "SHARES", "bid": 10.1, "offer": 10.2}

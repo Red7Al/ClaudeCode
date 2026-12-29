@@ -1,6 +1,8 @@
 """P-308 specialist cases: every get_epic branch that logs, driven with a real failing step, names nothing private in Actions and keeps the names outside."""
 import logging, types
 import pytest, ig_shim
+
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
 T,E,N="RR.L","KA.D.RR.DAILY.IP","Rolls-Royce Holdings plc"
 TERM="rolls-royce"
 M=dict(epic=E,instrumentName="Rolls-Royce Holdings PLC",bid=100,offer=101,instrumentType="SHARES",expiry="DFB",marketStatus="TRADEABLE")

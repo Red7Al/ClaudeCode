@@ -28,6 +28,6 @@ MUTANTS = [
     m("unsent_timeout_called_unsent", "notify.py", "if cause.startswith(\"failed-ambiguous\") else", "if False else"),
     m("hold_unread_not_flagged", "ig_shim.py", "        e.hold_unread = True", "        e.hold_unread = False",
       ["test_p110_check_ig_first_specialist.py"]),
-    m("no_epic_advice_names_our_tables", "ig_shim.py", "\") + _missing_epic_alert(_why, _NO_EPIC_ADVICE),",
-      "\") + _missing_epic_alert(_why, \"Check epic_lookup / config.EPIC_MAP\"),"),
+    m("no_epic_advice_names_our_tables", "ig_shim.py", "tag + _missing_epic_alert(_why, _NO_EPIC_ADVICE) + kept",
+      "tag + _missing_epic_alert(_why, \"Check epic_lookup / config.EPIC_MAP\") + kept"),
 ]

@@ -234,8 +234,9 @@ def test_only_the_post_limit_caller_mails_and_never_the_manual_button():
     # the email carries the order so the user can place it. 2026-11-30: the WATCHING-refusal email (_promote_watching_order, order hold)
     # (once a day, deduped); P-118 (owner 2026-12-11): the market-gate fail-closed refusal (_refuse_on_gate, capped).
     # P-368: the refusal when the login/profile bindings cannot be read (not for the manual button).
-    # 1 + 4 + 1 + 1 + 1 = 8. Nothing else mails per occurrence.
-    assert counts == {"ig_shim.py": 8}, counts
+    # P-407: the no-epic refusal of a market or working order (_alert_no_epic).
+    # 1 + 4 + 1 + 1 + 1 + 1 = 9. Nothing else mails per occurrence.
+    assert counts == {"ig_shim.py": 9}, counts
     # WEB_MANUAL ("Create an order") is shown the reason on the page: it is not also mailed.
     assert 'email=(session_name != "WEB_MANUAL")' in pathlib.Path("ig_shim.py").read_text(encoding="utf8")
 

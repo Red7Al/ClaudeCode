@@ -11,6 +11,8 @@ import pytest
 import ig_shim
 import run_schema
 
+pytestmark = pytest.mark.usefixtures("live_search")   # these cases drive the live IG search (ig_shim.EPIC_STORED_ONLY off)
+
 UTC = dt.timezone.utc
 SHOP_ROW = [dt.datetime(2026, 11, 8, 12, 42, 4, 230517, tzinfo=UTC),
             "P-02 2026-11-08: IG 'Shopify Inc (CA)' at 21047/21047 is not Shopify Inc. at 148.91",

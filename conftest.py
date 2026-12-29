@@ -68,6 +68,13 @@ def order_bindings(monkeypatch):
     monkeypatch.setattr(ig_shim, "_trades_today", lambda *a, **k: 0, raising=False)
 
 
+@pytest.fixture
+def live_search(monkeypatch):
+    """For tests of get_epic's live IG search: P-407's stored-epics-only switch is off, so an uncached ticker is searched."""
+    import ig_shim
+    monkeypatch.setattr(ig_shim, "EPIC_STORED_ONLY", False)
+
+
 @pytest.fixture(autouse=True)
 def _tests_pass_the_live_access_gate(request, monkeypatch):
     """db_pool.live_access refuses IG logins and database writes outside Actions, the website and HVF_LIVE=1. Tests

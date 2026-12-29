@@ -10,7 +10,7 @@ import pytest
 import ig_shim
 import notify
 
-pytestmark = pytest.mark.usefixtures("empty_database")
+pytestmark = pytest.mark.usefixtures('live_search', "empty_database")
 
 REFUSALS = [("BERGEPAINT.NS", "SELL"),   # 2026-11-20 10:03 UTC
             ("SGO.PA", "BUY"),           # 2026-12-07 20:01 UTC

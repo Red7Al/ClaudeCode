@@ -2435,6 +2435,9 @@ def _own_market(ticker: str, markets: list, y_name: str, alert: bool = True) -> 
 # block"); False = log-only, it says what it WOULD refuse and counts it. The evidence search, get_epic(store=False), is exempt.
 EPIC_REMOVED_ENFORCE = True
 EPIC_REMOVED_WOULD_REFUSE = 0
+# P-407 (P-96 D2=A): the order path, get_epic(store=True), uses only a pinned or stored epic and never searches IG for
+# one; False = the live search as before. The evidence search, get_epic(store=False), still searches.
+EPIC_STORED_ONLY = True
 
 
 _REMOVED_UNREADABLE = "epic_lookup_removed could not be read"
@@ -2616,8 +2619,9 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
     Return the IG epic code for a given ticker symbol.
 
     Lookup order:
-      1. Supabase epic_lookup table (fast, no API call)
-      2. IG /markets?searchTerm= API (on cache miss, result cached for next time)
+      1. A pinned epic, then the Supabase epic_lookup table
+      2. IG /markets?searchTerm= API -- only with store=False, or with EPIC_STORED_ONLY off (the result is then cached).
+         Otherwise a ticker with no pinned or stored epic is refused without asking IG.
 
     Returns None if the instrument cannot be found, or its epic_lookup row carries an order_hold (pins and heuristics
     return first, so a hold does not reach them). A database error raises.
@@ -2733,6 +2737,13 @@ def get_epic(ticker: str, store: bool = True) -> Optional[str]:
         log.error(f"get_epic {hide(ticker)}: {_said_of_removed(_blocked)}")
         _epic_alert(ticker, f"{ticker}: {_blocked}")
         return _no_epic(ticker, _blocked)
+
+    # P-407: no search at order time. No _epic_alert: the order path emails the refused order itself.
+    if store and EPIC_STORED_ONLY:
+        why = ("no IG epic is stored for this ticker, so IG was not searched at order time; it needs a proven mapping "
+               "first")
+        log.warning(f"get_epic {hide(ticker)}: {hide_in(why, ticker)}")
+        return _no_epic(ticker, why)
 
     # Step 1b — no company name and no pin: an IG search result cannot be identity-checked, and choosing from it
     # unchecked is how AXP became AXP Energy (Architect 2026-11-21). The website cannot ask Yahoo (numpy), so there it
@@ -3333,12 +3344,11 @@ def open_trade(
     if not epic:
         _why = epic_missing_why(ticker)
         log.error(f"Cannot trade {hide(ticker)} — no epic found: {_said_why(_why)}")
-        try:
-            from notify import alert_missed_trade
-            alert_missed_trade(ticker, direction,
-                               _missing_epic_alert(_why, _NO_EPIC_ADVICE), signal_summary)
-        except Exception:
-            pass
+        _alert_no_epic(ticker, direction, _missing_epic_alert(_why, _NO_EPIC_ADVICE), signal_summary,
+                       _profile_recipients({"user_id": user_id}),
+                       {"ticker": ticker, "epic": None, "direction": direction, "otype": "MARKET", "size": size,
+                        "entry": "at market", "stop": f"{stop_distance} points from entry",
+                        "limit": f"{limit_distance} points from entry"}, user_id)
         return None
 
     # Step 2b — Market hours guard for US equities
@@ -4110,18 +4120,33 @@ def _wo_lifespan_days(days=None) -> int:
         return 28
 
 
-def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, signal_summary: str = "") -> None:
-    """A working order is never placed, amended or replaced without an epic (removed-row block or no
-    mapping). Logs the real cause (epic_missing_why) and emails the missed-trade alert."""
-    _why = epic_missing_why(ticker)
-    log.error(f"Cannot {action} working order for {hide(ticker)} — no epic found: {_said_why(_why)}")
+def _alert_no_epic(ticker: str, direction: str, reason: str, signal_summary: str, recipients, order: dict,
+                   user_id: str) -> None:
+    """Email the account holder an order refused for want of an epic, with the order (CLAUDE.md failed-order alert
+    rule). With no known holder the owner alone is told, with no order details (as _refuse_on_gate). A failed alert is
+    logged as one: nothing was emailed."""
     try:
         from notify import alert_missed_trade
-        alert_missed_trade(ticker, direction,
-                           ("[working order] " if action == "place" else f"[working order {action}] ") + _missing_epic_alert(_why, _NO_EPIC_ADVICE),
-                           signal_summary)
+        if not recipients:
+            from config import EMAIL_RECIPIENTS
+            recipients, signal_summary, order = list(EMAIL_RECIPIENTS), "", None
+        alert_missed_trade(ticker, direction, reason, signal_summary, recipients=recipients, email=True,
+                           order=order, user_id=user_id)
     except Exception as e:
-        log.warning(f"{hide(ticker)}: could not send the no-epic alert: {type(e).__name__}: {hide_in(e, ticker)}")
+        log.error(f"{hide(ticker)}: the refused-order alert FAILED ({type(e).__name__}) -- nothing was emailed: "
+                  f"{hide_in(e, ticker)}")
+
+
+def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, signal_summary: str = "",
+                                  recipients: list = None, order: dict = None, user_id: str = "") -> None:
+    """A working order is never placed, amended or replaced without an epic (removed-row block or no
+    mapping). Logs the real cause (epic_missing_why) and emails the account holder the order."""
+    _why = epic_missing_why(ticker)
+    log.error(f"Cannot {action} working order for {hide(ticker)} — no epic found: {_said_why(_why)}")
+    tag = "[working order] " if action == "place" else f"[working order {action}] "
+    kept = "" if action == "place" else " The pending order already recorded for this instrument was not changed or cancelled."
+    _alert_no_epic(ticker, direction, tag + _missing_epic_alert(_why, _NO_EPIC_ADVICE) + kept, signal_summary,
+                   recipients, order, user_id)
 
 
 def place_working_order(
@@ -4176,14 +4201,16 @@ def place_working_order(
             proximity_pct = WO_PROXIMITY_PCT
     proximity_pct = float(proximity_pct or WO_PROXIMITY_PCT)
 
-    def _unsent_order(epic=None):
-        """What the order would have carried, for a refusal made before IG's units and order type are known."""
+    def _unsent_order(epic=None, looked_up=False):
+        """What the order would have carried, for a refusal made before IG's units and order type are known.
+        looked_up: the epic lookup ran and gave none, so the email must not say it was not looked up."""
         _expiry = datetime.now(timezone.utc) + timedelta(days=good_till_days)
         _let_run = bool(let_run and LIVE_LET_WINNERS_RUN_ENABLED)   # as the placement path decides it
         order = {"ticker": ticker, "direction": direction, "otype": "STOP/LIMIT", "size": size,
                  "entry": entry_level, "stop": stop_level, "limit": None if _let_run else limit_level,
                  "target": limit_level, "let_run": _let_run, "good_till": _good_till_str(_expiry), **(setup or {})}
-        order["epic"] = epic or order.get("epic") or "not looked up: the order was refused before the lookup"
+        order["epic"] = epic or order.get("epic") or (
+            None if looked_up else "not looked up: the order was refused before the lookup")
         return order
 
     def _refuse_over_cap(why, order):
@@ -4212,6 +4239,10 @@ def place_working_order(
         except Exception as e:
             log.error(f"{hide(ticker)}: the refused-order alert FAILED ({type(e).__name__}) -- nothing was emailed")
         return None
+
+    def _refuse_no_epic(action):
+        _refuse_working_order_no_epic(ticker, direction, action, signal_summary, recipients,
+                                      _unsent_order(looked_up=True), user_id)
 
     # P-368: both duplicate checks match every identity of the account. If they cannot be listed, no order.
     try:
@@ -4243,7 +4274,7 @@ def place_working_order(
         epic = get_epic(ticker)
         if not epic:
             log.error(f"{ticker}: pending order {existing['deal_id']} left untouched — not deleted or amended without an epic")
-            _refuse_working_order_no_epic(ticker, direction, "amend or replace", signal_summary)
+            _refuse_no_epic("amend or replace")
             return None
         if existing["direction"] != direction:
             # Direction flipped (e.g. funnel re-classified) — replace the order.
@@ -4274,7 +4305,7 @@ def place_working_order(
                      f"{existing['deal_id']} instead of placing a new one")
             return update_working_order(
                 existing["deal_id"], ticker, direction, entry_level, stop_level,
-                limit_level, existing, session_name, user_id, paper_trade=paper_trade)
+                limit_level, existing, session_name, user_id, paper_trade=paper_trade, recipients=recipients)
 
     # Step 1 — circuit breakers. The per-instrument daily cap IS applied, just before the order is sent (P-396).
     # The others are NOT APPLIED to the HVF working-order path (user 2026-07-11):
@@ -4294,7 +4325,7 @@ def place_working_order(
     # Step 2 — resolve epic
     epic = get_epic(ticker)
     if not epic:
-        _refuse_working_order_no_epic(ticker, direction, "place", signal_summary)
+        _refuse_no_epic("place")
         return None
 
     # Step 3 — paper trades: log the pending order only, never call IG
@@ -4639,7 +4670,7 @@ def place_working_order(
 def update_working_order(deal_id: str, ticker: str, direction: str,
                          entry_level: float, stop_level: float, limit_level: float,
                          existing: dict, session_name: str, user_id: str,
-                         paper_trade: bool = False) -> Optional[dict]:
+                         paper_trade: bool = False, recipients: list = None) -> Optional[dict]:
     """
     Amend an existing pending order to fresh HVF levels (PUT /workingorders/otc v2).
     Keeps the original good-till date. Returns a result dict on success, None on failure.
@@ -4664,7 +4695,11 @@ def update_working_order(deal_id: str, ticker: str, direction: str,
         # Re-derive order type against the live price (entry may have crossed it).
         epic = get_epic(ticker)
         if not epic:
-            _refuse_working_order_no_epic(ticker, direction, "amend")
+            _refuse_working_order_no_epic(
+                ticker, direction, "amend", recipients=recipients, user_id=user_id,
+                order={"ticker": ticker, "epic": None, "direction": direction, "otype": existing.get("otype", "STOP"),
+                       "size": existing.get("size"), "entry": entry_level, "stop": stop_level, "limit": limit_level,
+                       "good_till": existing.get("good_till")})
             return None
         snap = get_snapshot(epic)
         bid, offer = float(snap.get("bid", 0) or 0), float(snap.get("offer", 0) or 0)
