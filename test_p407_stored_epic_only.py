@@ -380,3 +380,22 @@ def test_the_bridge_sizing_refusal_says_an_older_order_may_still_be_live(mail, w
 
 def test_the_older_order_sentence_cannot_change_what_a_refusal_is_classed_as():
     assert notify._classify_missed_trade(ig_shim._OLDER_PENDING)[0] == "OTHER"
+
+
+# ---- P-396's daily cap: an order with no epic is refused for the epic, once, before the cap is asked -----------------
+
+@pytest.mark.usefixtures("order_bindings")
+@pytest.mark.parametrize("path", ["market", "new", "flip", "amend"])
+def test_no_epic_is_said_once_and_the_daily_cap_is_not_asked(mail, world, monkeypatch, path):
+    monkeypatch.setattr(ig_shim, "_daily_cap_refusal", lambda *a, **k: pytest.fail("the daily cap was asked"))
+    monkeypatch.setattr(ig_shim, "delete_working_order", lambda *a, **k: pytest.fail("deleted"))
+    existing = {"new": None, "flip": dict(EXISTING, direction="SELL"), "amend": dict(EXISTING)}.get(path)
+    monkeypatch.setattr(ig_shim, "_get_pending_working_order", lambda t, u: existing)
+    if path == "market":
+        assert ig_shim.open_trade("u1", "LT.NS", "BUY", 2.0, 30.0, 90.0, "US_OPEN", "sig") is None
+    else:
+        assert _place() is None
+    [(subject, text, to)] = mail
+    assert to == HOLDER and subject == "Order NOT placed: LT.NS BUY (NO_EPIC)"
+    _has(text, WHY, "IG epic none confirmed for this ticker")
+    assert "not looked up" not in text and "daily" not in text.lower()
