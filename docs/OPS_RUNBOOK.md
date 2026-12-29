@@ -681,6 +681,12 @@ the Morning Chain (job 3). The repository is public and GitHub prints every work
 run log, so never put an address in a workflow; one typed into `only` on a hand dispatch is printed there. Never set
 `EMAIL_DEBUG` in a workflow: SMTP debug output prints the recipients, the message and the login (P-129).
 
+**"Scanner report email - NOT sent: no current snapshot" (P-410).** The email job sends only a snapshot that is from
+today (UTC) and not older than the latest published build (`scanner_snapshot_versions`). Job 2 of the Morning Chain
+installs every build on IONOS ("Install this run's snapshot on IONOS"); if that step failed, fix its cause, then
+re-run Scanner Report Email. The alert names both build times and, when the fetch itself failed, its cause. A hand
+run on a day with no build yet is refused.
+
 ---
 
 ## 9. Before believing anything

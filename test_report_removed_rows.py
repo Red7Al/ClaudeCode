@@ -25,6 +25,7 @@ def _no_live_sent_store(monkeypatch):
     monkeypatch.setattr(rse, "_load_sent", lambda name: None)
     monkeypatch.setattr(rse, "_save_sent", lambda name, rows, gen, **k: saved.append((name, len(rows))) or True)
     monkeypatch.setattr(rse, "_history_row", lambda t, d: (_ for _ in ()).throw(AssertionError("live DB")))
+    monkeypatch.setattr(rse, "stale_reason", lambda snap: None)     # test_scanner_email_fresh.py covers it
     return saved
 
 

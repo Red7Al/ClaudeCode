@@ -1,4 +1,4 @@
-name: Scanner Report Email (daily — 2026-12-14)
+name: Scanner Report Email (daily — 2026-12-29)
 
 # Emails each enabled web user their own Scanner Report. Triggered by cron-job.org via workflow_dispatch —
 # NEVER add a schedule: block (GitHub-native cron is banned, user directive 2026-06-07).
@@ -63,23 +63,19 @@ jobs:
         with:
           node-version: '20'
 
-      # The report reads the SAME snapshot the Scanner tab serves, and a runner has none: the Supabase
-      # Storage pull is still returning 402, and a clean checkout has no local copy. Seed it from the
-      # verified IONOS host, exactly as the Scanner Snapshot Publish workflow does during the outage.
-      # Without this the script logs "no snapshot available" and silently sends nothing.
+      # The report reads the SAME snapshot the Scanner tab serves, and a runner has none: seed it from the
+      # IONOS host, where the report job installs each morning's build (P-410). The script names the cause of a
+      # failed fetch; the send step still runs, refuses, and emails that cause.
       - name: Seed the live snapshot from IONOS
+        id: seed
+        continue-on-error: true
         env:
           IONOS_SSH_KEY: ${{ secrets.IONOS_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          key="$RUNNER_TEMP/ionos_snapshot_key"
-          printf '%s\n' "$IONOS_SSH_KEY" > "$key"
-          chmod 600 "$key"
-          ssh -i "$key" -p "${IONOS_PORT:-22}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-            "${IONOS_USER}@${IONOS_HOST}" "cat '$IONOS_DIR/hvf_web/snapshot.json'" > hvf_web/snapshot.json
-          python -c "import json;d=json.load(open('hvf_web/snapshot.json',encoding='utf-8'));print('snapshot',d.get('generated_utc'),len(d.get('records') or []),'records')"
+          IONOS_SRC_DIR: ${{ secrets.IONOS_DIR }}/hvf_web
+        run: bash .github/scripts/fetch_ionos_evening.sh snapshot.json hvf_web
 
       - name: Send the Scanner Report
         env:
           SCANNER_EMAIL_ONLY: ${{ inputs.only }}
+          SCANNER_SEED_CAUSE: ${{ steps.seed.outputs.fetch_cause }}
         run: python run_scanner_report_email.py

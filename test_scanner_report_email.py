@@ -21,6 +21,8 @@ def _no_live_sent_store(monkeypatch):
     saved = []
     monkeypatch.setattr(rse, "_load_sent", lambda name: None)
     monkeypatch.setattr(rse, "_save_sent", lambda name, rows, gen, **k: saved.append((name, len(rows))) or True)
+    # The freshness gate has its own tests (test_scanner_email_fresh.py); these fixtures carry old or dummy times.
+    monkeypatch.setattr(rse, "stale_reason", lambda snap: None)
     return saved
 
 

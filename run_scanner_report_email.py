@@ -26,6 +26,8 @@
 #                               separate "Scanner Report filter defaults"; above_vwap/atr_expanding now come from
 #                               _live_vwap_atr (every has_signal row, any status) instead of the TRIGGERED-only
 #                               volume_score components, matching the same-day Scanner tab fix.
+# 2.1.0   2026-12-29  Claude   Refuse a snapshot older than this morning's build and alert, naming both times
+#                               (stale_reason; P-410: every report email was built on the previous evening's scan).
 # 2.0.0   2026-10-11  Claude   Send the rows the login's Scanner Report shows, computed by the page's own code
 #                               (screen_rows + scanner_report_rows.js); build_rows/user_rows removed.
 # ======================================================================================================================
@@ -51,6 +53,54 @@ def _fmt1(v):
         return f"{float(v):.1f}"
     except (TypeError, ValueError):
         return "—"
+
+
+def stale_reason(snap: dict):
+    """Why `snap` must not be emailed, or None when it is this morning's build or newer (P-410).
+
+    MEASURED 2026-12-29: the report job built a snapshot at 05:21 and published it, the email job read the web
+    host's copy at 05:24, and the host still held 28 December 19:15 -- so the report went out a scan old, as on
+    23-26 and 28 December. It must be from today (UTC) AND not older than the latest published build."""
+    import datetime as dt
+    from scanner_snapshot_store import current_metadata
+    if not snap.get("records"):
+        return "there is no snapshot: hvf_web/snapshot.json is missing, empty or unreadable"
+    got = snap.get("generated_utc")
+    try:
+        built = dt.datetime.fromisoformat(str(got).replace("Z", "+00:00"))
+        today = dt.datetime.now(dt.timezone.utc).date()
+        older_day = built.astimezone(dt.timezone.utc).date() < today
+    except ValueError:
+        return f"the snapshot has no readable build time (generated_utc={got!r})"
+    try:
+        latest = (current_metadata() or {}).get("generated_utc")
+        behind = bool(latest) and built < dt.datetime.fromisoformat(str(latest).replace("Z", "+00:00"))
+    except Exception as e:
+        return (f"the snapshot built {got} could not be checked: the latest published build time could not be read "
+                f"({type(e).__name__}: {e})")
+    if behind:
+        return f"the snapshot is older than the latest build: it was built {got}, the latest build is {latest}"
+    if older_day:
+        return (f"the snapshot is not from today: it was built {got}, today is {today.isoformat()} (UTC); "
+                f"latest published build: {latest or 'none recorded'}")
+    return None
+
+
+def _refuse(reason: str) -> int:
+    """Nothing is sent: say so by email (with the fetch step's own cause, if it failed) and fail the job."""
+    import notify
+    cause = os.environ.get("SCANNER_SEED_CAUSE", "").strip()
+    detail = (f"No Scanner Report was sent to anyone: {reason}." + (f"\nThe fetch from IONOS said: {cause}." if cause else "")
+              + "\nCheck the step \"Install this run's snapshot on IONOS\" in job 2 of the Morning Chain, then re-run "
+                "Scanner Report Email.")
+    log.error(detail)
+    notify.alert_system_error("Morning Chain", "Scanner report email", "NOT sent: no current snapshot", detail)
+    try:
+        from web_store import append_batch
+        append_batch("cron-job.org", f"Scanner report email NOT sent: {reason}", by="cron")
+    except Exception as e:
+        log.warning(f"batch log skipped: {e}")
+    return 1
 
 
 def screen_rows(name: str):
@@ -386,9 +436,10 @@ def main():
                     len(only))
 
     snap = _load_snapshot()
-    if not snap.get("records"):
-        log.warning("no snapshot available (hvf_web/snapshot.json empty/missing) - scanner report email skipped")
-        return
+    reason = stale_reason(snap)
+    if reason:
+        return _refuse(reason)
+    log.info(f"snapshot built {snap.get('generated_utc')} is current")
 
     sent = skipped = failed = 0
     for u in wu.list_users():

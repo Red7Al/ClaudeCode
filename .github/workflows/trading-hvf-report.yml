@@ -1,4 +1,4 @@
-name: HVF Daily Report (2026-11-02)
+name: HVF Daily Report (2026-12-29)
 
 on:
   # Callable so trading-morning-chain.yml can run it in sequence (2026-09-05). The chain
@@ -152,14 +152,16 @@ jobs:
           X_ACCESS_TOKEN:        ${{ secrets.X_ACCESS_TOKEN }}
           X_ACCESS_SECRET:       ${{ secrets.X_ACCESS_SECRET }}
 
-      # run_hvf_report preserves the completed candidate and writes .ionos-fallback-required when the
-      # Supabase Storage refuses the upload (any refusal since 2026-11-02, was 402 only); install it directly
-      # on IONOS before declaring the report run
-      # healthy. (Until 2026-10-21 it was also uploaded as the `hvf-daily-scanner-snapshot` GitHub artifact;
+      # EVERY run installs the snapshot it built on IONOS (P-410, 2026-12-29). It used to do so only when
+      # Supabase Storage refused the upload; otherwise the host got it when something next asked the website,
+      # and the Scanner Report email, the next job, read the previous evening's (measured 23-29 December).
+      # When Storage did refuse (run_hvf_report writes .ionos-fallback-required; any refusal since 2026-11-02,
+      # was 402 only) this is the only copy, and the next step fails the run unless it is live.
+      # (Until 2026-10-21 it was also uploaded as the `hvf-daily-scanner-snapshot` GitHub artifact;
       # the repository is PUBLIC and is for code, not reports -- owner 2026-10-21.)
-      - name: Publish HVF snapshot to IONOS fallback
+      - name: Install this run's snapshot on IONOS
         id: ionos_fallback
-        if: hashFiles('hvf_web/.ionos-fallback-required') != '' && hashFiles('hvf_web/snapshot.json') != ''
+        if: hashFiles('hvf_web/snapshot.json') != ''
         continue-on-error: true
         env:
           IONOS_SSH_KEY: ${{ secrets.IONOS_SSH_KEY }}
@@ -171,7 +173,7 @@ jobs:
           [ -n "${IONOS_DIR:-}" ] || missing+=(IONOS_DIR)
           [ -n "${IONOS_SSH_KEY:-}" ] || missing+=(IONOS_SSH_KEY)
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "IONOS fallback is not configured; missing: ${missing[*]}" >&2
+            echo "IONOS install is not configured; missing: ${missing[*]}" >&2
             exit 1
           fi
           key="$RUNNER_TEMP/ionos_hvf_snapshot_key"
@@ -199,6 +201,10 @@ jobs:
           if [ -n "$FALLBACK_REQUIRED" ] && [ "$IONOS_OUTCOME" != "success" ]; then
             echo "Supabase Storage was unavailable and the IONOS fallback did not verify" >&2
             exit 1
+          fi
+          # Supabase has the snapshot, so the later jobs still run; the email refuses if the host's copy is old.
+          if [ "$IONOS_OUTCOME" = "failure" ]; then
+            echo "::warning::This run's snapshot was not installed or not verified on IONOS (see the step above)"
           fi
 
       # This must run in the scanner worker, after the current snapshot has been produced.  The separate
