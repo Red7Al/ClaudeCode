@@ -3716,16 +3716,19 @@ def close_trade(deal_id: str, reason: str = "MANUAL") -> bool:
             log.error(f"Close rejected: {reject_reason}")
             return False
 
-        close_price  = confirm.get("level", 0)
+        close_price  = confirm.get("level")           # absent: not recorded (_log_trade_close_to_db), never 0
         close_reason = get_close_reason(deal_id)[0] if reason == "MANUAL" else reason
         log.info(f"Position {deal_id} closed at {close_price} — reason: {close_reason}")
 
-        # Log closure to Supabase
-        _log_trade_close_to_db(
+        # Log closure to Supabase. IG has accepted the close whatever this returns: an unrecorded one keeps its
+        # positions row, for the session monitor or reconcile_fills to record from IG's history.
+        cause = _log_trade_close_to_db(
             deal_id=deal_id,
             close_price=close_price,
             close_reason=close_reason
         )
+        if cause:
+            log.error(f"Position {hide(deal_id)} closed at IG but NOT fully recorded: {hide_in(cause, deal_id)}")
         _set_close_outcome(deal_id, True, "", deal_ref)
         return True
 
@@ -6237,6 +6240,9 @@ def rebuild_daily_pnl(db, user_id, day) -> None:
            v_uid=user_id, v_day=str(day), v_hand=HAND_SESSION)
 
 
+NO_CLOSE_PRICE = "IG gave no close price"
+
+
 def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str, close_deal_id: str = None,
                            closed_at: str = None, pnl: float = None, pos: dict = None, review: bool = True,
                            keep_open: bool = False, original: str = None, adopt_id=None) -> Optional[str]:
@@ -6250,8 +6256,13 @@ def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str, 
     review=False: no slippage alert or post-trade review (history read after the fact).
     adopt_id: a trade_log row written without IG ids that reconcile_fills matched to this close; completed, not
     added again. Its old figures are kept in repair_original.
+    close_price: IG's own only. Missing or zero is refused (NO_CLOSE_PRICE) before anything is read or written; the
+    open price is never put in its place (a true breakeven from IG is recorded).
     Returns None when recorded, else the cause.
     """
+    if not close_price:
+        log.error(f"Close of {hide(deal_id)} NOT recorded: {NO_CLOSE_PRICE}; the positions row is kept")
+        return NO_CLOSE_PRICE
     db = get_db()
     try:
         ensure_trade_close_columns(db)
@@ -6392,6 +6403,49 @@ def _log_trade_close_to_db(deal_id: str, close_price: float, close_reason: str, 
         except Exception as re:
             log.warning(f"Post-trade review raised unexpected error for {deal_id}: {re}")
     return None
+
+
+def close_not_recorded(session_name, deal_id, ticker, direction, size, open_price, close_reason, user_id, cause):
+    """A monitor saw a position closed at IG and _log_trade_close_to_db returned `cause`: log it and email the holder."""
+    from notify import alert_system_error
+    log.error(f"{session_name}: {hide(ticker)} closed at IG but NOT recorded -- {hide_in(cause, ticker, deal_id)}")
+    try:
+        holder = _profile_recipients({"user_id": str(user_id or "")})
+        no_price = cause == NO_CLOSE_PRICE      # nothing was written; any other failure may have written some of it
+        summary = (f"{ticker}: closed at IG but not recorded (no close price)" if no_price else
+                   f"{ticker}: closed at IG but the record is incomplete (recording failed)")
+        if holder:
+            what = ("IG's history gave no close price, so the price and profit or loss are UNKNOWN and nothing was "
+                    "written to the trade log." if no_price else
+                    f"Recording the close failed ({cause}), so the trade log, our list of positions and the day's "
+                    f"profit and loss may be incomplete.")
+            listed = (f"The position is still listed in our records, which blocks new orders on {ticker}." if no_price
+                      else f"If the position is still listed in our records, it blocks new orders on {ticker}.")
+            detail = (
+                f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason "
+                f"{close_reason}.\n"
+                f"{what} Nothing was closed or changed at IG.\n"
+                f"{listed}\n"
+                f"Reconcile Fills normally records the close from IG's history on its next weekday run. If the "
+                f"position is still listed after that, it needs a person.")
+        else:   # security 2026-12-29: the global list gets no deal reference, size or prices
+            ref = str(user_id or "")[:8] or "none recorded"
+            summary += f"; account holder not resolved ({ref})"
+            what = ("no close price could be read, so the close has NOT been recorded" if no_price else
+                    f"recording the close failed ({cause.split(':')[0]}), so our records may be incomplete")
+            listed = (f"Until it is recorded, our records still list the position, which blocks new orders on "
+                      f"{ticker}." if no_price else
+                      f"If our records still list the position, it blocks new orders on {ticker}.")
+            detail = (
+                f"{ticker} is no longer listed in IG's open positions and {what}. Nothing was closed or changed at "
+                f"IG.\n"
+                f"{listed}\n"
+                f"No email address could be resolved for the account holder, so this message carries no deal "
+                f"reference, size or prices. Check the holder's IG account.\n"
+                f"Account holder reference (first 8 characters of our user id): {ref}")
+        alert_system_error(session_name, "close recording", summary, detail, recipients=holder)
+    except Exception as e:
+        log.error(f"{hide(ticker)}: the unrecorded-close alert FAILED ({type(e).__name__}) -- nothing was emailed")
 
 
 # ======================================================================================================================

@@ -280,32 +280,25 @@ def closure(monitors, monkeypatch):
     monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [other])
     monkeypatch.setattr(ig_shim, "get_snapshot", snapshot)
     monkeypatch.setattr(ig_shim, "get_close_reason", lambda d: ("UNKNOWN", w["history"]))
-    monkeypatch.setattr(ig_shim, "_log_trade_close_to_db", lambda *a: w["logged"].append(a))
+    # a priced close is captured; an unpriced one goes to the real function, which refuses it before any database read
+    monkeypatch.setattr(ig_shim, "_log_trade_close_to_db",
+                        lambda *a: w["logged"].append(a) if a[1] else REAL_LOG_CLOSE(*a))
     monkeypatch.setattr(notify, "trade_closed", lambda *a, **k: w["told"].append(a))
     monkeypatch.setattr(notify, "alert_system_error", lambda *a, **k: w["alerts"].append((a, k)))
     return w
-
-
-def test_the_close_price_comes_from_the_positions_own_epic(closure, monkeypatch):
-    monkeypatch.setattr(ig_shim, "get_epic", lambda t: pytest.fail("looked the epic up again"))
-    closure["snap"] = {"bid": 3600.0, "offer": 3601.0}
-    _run("monitor")
-    assert closure["logged"] == [("D1", 3600.0, "UNKNOWN")] and closure["alerts"] == []
-    assert closure["told"][0][3:5] == (3600.0, 200.0)
 
 
 def test_igs_own_close_price_is_used_as_before(closure):
     closure["history"] = 3450.0
     _run("monitor")
     assert closure["logged"] == [("D1", 3450.0, "UNKNOWN")] and closure["snapshots"] == ["OTHER"]
+    assert closure["told"][0][3:5] == (3450.0, -100.0) and closure["alerts"] == []
 
 
-@pytest.mark.parametrize("epic,snap", [("", {"bid": 3600.0}), (STORED, {}), (STORED, {"bid": 0, "offer": 0})],
-                         ids=["no_epic", "snapshot_failed", "snapshot_no_price"])
-def test_an_unknown_close_price_is_not_recorded_and_the_holder_is_told(closure, epic, snap):
-    closure["epic"], closure["snap"] = epic, snap
+def test_an_unknown_close_price_is_not_recorded_and_the_holder_is_told(closure):
+    closure["snap"] = {"bid": 3600.0, "offer": 3601.0}        # a market price is there, and is not used
     _run("monitor")
-    assert closure["logged"] == [] and closure["told"] == []
+    assert closure["logged"] == [] and closure["told"] == [] and closure["snapshots"] == ["OTHER"]
     [(args, kw)] = closure["alerts"]
     assert kw["recipients"] == HOLDER
     assert args[2] == "LT.NS: closed at IG but not recorded (no close price)"

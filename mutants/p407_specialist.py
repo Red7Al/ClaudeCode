@@ -51,11 +51,8 @@ MUTANTS = [
     m("us_epic_dropped", U, "None, stop_dist, limit_dist, epic=epic)", "None, stop_dist, limit_dist)"),
     m("us_epic_undefined", U, "                            epic = None   # defined before the try so the size<=0 reason lookup is safe\n",
       "                            epic = \"X\"\n"),
-    m("close_open_price_again", R, "        if not actual_close:\n            # trade_log", "        actual_close = actual_close or open_price\n        if not actual_close:\n            # trade_log"),
-    m("close_recorded_anyway", R, "open_price, close_reason, user_id)\n            return\n", "open_price, close_reason, user_id)\n"),
-    m("close_silent", R, "            _close_not_recorded(deal_id, ticker, direction, size, open_price, close_reason, user_id)\n            return", "            return"),
-    m("close_not_the_holder", R, "_profile_recipients({\"user_id\": str(user_id or \"\")})", "None"),
-    m("close_wrong_id", R, "_profile_recipients({\"user_id\": str(user_id or \"\")})", "_profile_recipients({\"user_id\": str(deal_id)})"),
-    m("close_wrong_side", R, "actual_close = snap.get(\"bid\", 0) if direction == \"BUY\"", "actual_close = snap.get(\"offer\", 0) if direction == \"BUY\""),
-    m("close_ticker_not_blocked", R, "        open_tickers.add(ticker)\n        # close_price is 0.0", "        # close_price is 0.0"),
+    m("close_ticker_not_blocked", R, "        open_tickers.add(ticker)\n        # Only IG", "        # Only IG"),
+    # P-420 moved the close decision to ig_shim; its price mutants are in mutants/p420_close_price.py
+    m("close_not_the_holder", I, "_profile_recipients({\"user_id\": str(user_id or \"\")})", "None"),
+    m("close_wrong_id", I, "_profile_recipients({\"user_id\": str(user_id or \"\")})", "_profile_recipients({\"user_id\": str(deal_id)})"),
 ]

@@ -23,8 +23,8 @@ MUTANTS = [
     m("raised_alert_leaks", N, "                                   about=(said, corrective, recipients, order))\n        if occ", "                                   about=(reason, corrective, recipients, order))\n        if occ"),
     m("bridge_ignores_no_holder", I, "                    if to else _without_holder(said, profile.get(\"user_id\")))", "                    if True else _without_holder(said, profile.get(\"user_id\")))"),
     m("bridge_wrong_id", I, "else _without_holder(said, profile.get(\"user_id\")))", "else _without_holder(said, None))"),
-    m("close_ignores_no_holder", R, "            if holder:\n                detail", "            if True:\n                detail"),
-    m("close_whole_user_id", R, "ref = str(user_id or \"\")[:8] or", "ref = str(user_id or \"\") or"),
-    m("close_subject_same_for_all", R, "                summary += f\"; account holder not resolved ({ref})\"\n", ""),
-    m("close_holder_dropped", R, "summary, detail, recipients=holder)", "summary, detail)"),
+    m("close_ignores_no_holder", I, "        if holder:\n            what", "        if True:\n            what"),
+    m("close_whole_user_id", I, "ref = str(user_id or \"\")[:8] or", "ref = str(user_id or \"\") or"),
+    m("close_subject_same_for_all", I, "            summary += f\"; account holder not resolved ({ref})\"\n", ""),
+    m("close_holder_dropped", I, "summary, detail, recipients=holder)", "summary, detail)"),
 ]

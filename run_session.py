@@ -411,7 +411,7 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
     at any point in the session, not just at the open.
     """
     from ig_shim import (get_open_positions, get_snapshot, update_stop,
-                         get_close_reason, _log_trade_close_to_db, health_check,
+                         get_close_reason, _log_trade_close_to_db, health_check, close_not_recorded,
                          open_trade, get_account_balance, calculate_position_size,
                          get_epic, place_hvf_order_from_sig, reconcile_working_orders,
                          alert_market_order_not_placed, _profile_recipients, LAST_SIZE_ERROR)
@@ -494,35 +494,6 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
     ig_deal_ids = {pos["position"]["dealId"] for pos in ig_positions}
     conn.close()
 
-    def _close_not_recorded(deal_id, ticker, direction, size, open_price, close_reason, user_id):
-        log.error(f"{session_name}: {hide(ticker)} closed at IG but no close price could be read -- NOT recorded, "
-                  f"the positions row is kept")
-        try:
-            holder = _profile_recipients({"user_id": str(user_id or "")})
-            summary = f"{ticker}: closed at IG but not recorded (no close price)"
-            if holder:
-                detail = (
-                    f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason "
-                    f"{close_reason}.\n"
-                    f"Neither IG's history nor a market snapshot gave a close price, so the price and profit or loss "
-                    f"are UNKNOWN and nothing was written to the trade log. Nothing was closed or changed at IG.\n"
-                    f"The position is still listed in our records, which blocks new orders on {ticker}.\n"
-                    f"Reconcile Fills normally records the close from IG's history on its next weekday run. If the "
-                    f"position is still listed after that, it needs a person.")
-            else:   # security 2026-12-29: the global list gets no deal reference, size or prices
-                ref = str(user_id or "")[:8] or "none recorded"
-                summary += f"; account holder not resolved ({ref})"
-                detail = (
-                    f"{ticker} is no longer listed in IG's open positions and no close price could be read, so the "
-                    f"close has NOT been recorded. Nothing was closed or changed at IG.\n"
-                    f"Until it is recorded, our records still list the position, which blocks new orders on {ticker}.\n"
-                    f"No email address could be resolved for the account holder, so this message carries no deal "
-                    f"reference, size or prices. Check the holder's IG account.\n"
-                    f"Account holder reference (first 8 characters of our user id): {ref}")
-            alert_system_error(session_name, "close recording", summary, detail, recipients=holder)
-        except Exception as e:
-            log.error(f"{hide(ticker)}: the unrecorded-close alert FAILED ({type(e).__name__}) -- nothing was emailed")
-
     # Record one detected closure: log to DB, compute realised P&L, notify Slack.
     def _record_closure(deal_id, row, close_reason, close_price):
         ticker, direction, open_price, size = row[1], row[2], float(row[3]), float(row[4])
@@ -535,33 +506,21 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
             target_dist = abs(take_profit - open_price)
             if stop_dist > 0:
                 rr = round(target_dist / stop_dist, 2)
-        epic    = row[8] if len(row) > 8 else None
         user_id = row[9] if len(row) > 9 else None
         open_tickers.add(ticker)
-        # close_price is 0.0 when IG's activity/transaction history did not surface
-        # the close — fall back to a live market snapshot of the position's OWN stored epic
-        # (never a fresh lookup). Snapshot is approximate but real.
-        actual_close = close_price
-        if not actual_close and epic:
-            try:
-                snap  = get_snapshot(epic)
-                actual_close = snap.get("bid", 0) if direction == "BUY" else snap.get("offer", 0)
-            except Exception as e:
-                log.warning(f"Close-price snapshot fallback failed for {hide(ticker)}: {hide_in(e, ticker)}")
-        if not actual_close:
-            # trade_log.close_price and pnl cannot hold "unknown", and entry == close would read as a £0.00 trade:
-            # nothing is written. The positions row stays, for reconcile_fills to record IG's own figures.
-            _close_not_recorded(deal_id, ticker, direction, size, open_price, close_reason, user_id)
+        # Only IG's close price is recorded: with none, or a failed write, the cause comes back and the holder is told.
+        cause = _log_trade_close_to_db(deal_id, close_price, close_reason)
+        if cause:
+            close_not_recorded(session_name, deal_id, ticker, direction, size, open_price, close_reason, user_id, cause)
             return
-        _log_trade_close_to_db(deal_id, actual_close, close_reason)
         pnl = round(
-            (actual_close - open_price) * size if direction == "BUY"
-            else (open_price - actual_close) * size,
+            (close_price - open_price) * size if direction == "BUY"
+            else (open_price - close_price) * size,
             2
         )
-        trade_closed(ticker, direction, open_price, actual_close, pnl, close_reason,
+        trade_closed(ticker, direction, open_price, close_price, pnl, close_reason,
                      opened_at=opened_at, rr=rr)
-        log.info(f"Detected closure: {ticker} {deal_id} — {close_reason} @ {actual_close}")
+        log.info(f"Detected closure: {ticker} {deal_id} — {close_reason} @ {close_price}")
 
     if not ig_positions and our_deals:
         # IG returned an empty positions list while the DB still holds open deals.

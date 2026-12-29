@@ -52,7 +52,7 @@ COMMODITY_EPICS    = {
 
 def run():
     from ig_shim import (get_open_positions, get_snapshot, update_stop,
-                         get_close_reason, _log_trade_close_to_db, health_check)
+                         get_close_reason, _log_trade_close_to_db, health_check, close_not_recorded)
     from notify import trade_closed, alert_circuit_breaker
     from config import ATR_MULTIPLIERS, ATR_MULTIPLIER_DEFAULT
     import pg8000.native
@@ -86,7 +86,7 @@ def run():
     conn = _pool_get_db()
     our_deals = {
         r[0]: r for r in conn.run(
-            "select deal_id, ticker, direction, open_price, stop_loss, size, take_profit from positions"
+            "select deal_id, ticker, direction, open_price, stop_loss, size, take_profit, user_id from positions"
         )
     }
     ig_deal_ids = {pos["position"]["dealId"] for pos in all_positions}
@@ -155,14 +155,17 @@ def run():
                 if stop_dist > 0:
                     rr = round(target_dist / stop_dist, 2)
             close_reason, close_price = get_close_reason(deal_id)
-            actual_close = close_price or open_price
-            _log_trade_close_to_db(deal_id, actual_close, close_reason)
+            cause = _log_trade_close_to_db(deal_id, close_price, close_reason)    # IG's price only, never the open
+            if cause:
+                close_not_recorded("COMMODITIES", deal_id, ticker, direction, size, open_price, close_reason,
+                                   row[7], cause)
+                continue
             pnl = round(
-                (actual_close - open_price) * size if direction == "BUY"
-                else (open_price - actual_close) * size,
+                (close_price - open_price) * size if direction == "BUY"
+                else (open_price - close_price) * size,
                 2
             )
-            trade_closed(ticker, direction, open_price, actual_close, pnl, close_reason, rr=rr)
+            trade_closed(ticker, direction, open_price, close_price, pnl, close_reason, rr=rr)
             log.info(f"Commodity position closed: {ticker} {deal_id} — {close_reason} "
                      f"@ {close_price} | P&L £{pnl:.2f}")
 

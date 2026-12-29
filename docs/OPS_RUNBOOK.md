@@ -440,15 +440,16 @@ A pinned heuristic epic that IG rejects is refused the same way. This is not pro
 whether or not the evidence job has proven it.
 
 A market order the session monitors could not size is emailed to the account holder with the true cause and the order.
-A close the session monitor detects takes its price from IG's history, else from a snapshot of the position's own stored
-epic. With neither, nothing is written to `trade_log` (`close_price` and `pnl` cannot be empty), the `positions` row is
-kept and blocks new orders on that ticker, and the account holder is emailed. Reconcile Fills (Closing Window)
-normally records the close from IG's history on its next weekday run. If the position is still listed after that, it
-needs a person.
+A closed position's price is IG's own: from the close confirmation (`close_trade`) or IG's history (the session and
+commodity monitors). No market snapshot and no open price is put in its place; a true breakeven is recorded. With no
+price, or a zero, nothing is written to `trade_log` (`close_price` and `pnl` cannot be empty) and the `positions` row is
+kept and blocks new orders on that ticker. A monitor emails the account holder, then and when the database write fails
+(`ig_shim.close_not_recorded`); `close_trade` itself only logs it. Reconcile Fills (Closing Window) normally records the
+close from IG's history on its next weekday run. If the position is still listed after that, it needs a person.
 
 When no address can be resolved for the account holder, these refused-order and unrecorded-close emails go to the global
 list without deal references, sizes or prices; they give the first 8 characters of our user id and say to check the
-holder's IG account. A no-epic or order-hold cause is quoted; any other cause is named by its class only. `run_commodity_monitor.py` does not do this yet: it records the open price.
+holder's IG account. A no-epic or order-hold cause is quoted; any other cause is named by its class only.
 
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 

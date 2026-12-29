@@ -488,7 +488,7 @@ Re-generate with `python build_data_dictionary.py`. The column lists, sizes and 
 
 **Holds** — Executed trades: one row per IG close.
 
-**Written by** — ig_shim._log_trade_close_to_db (the close paths and reconcile_fills). `close_deal_id` is IG's id for the close; NULL on rows written before 2026-12-06 or awaiting IG's figures.
+**Written by** — ig_shim._log_trade_close_to_db (the close paths and reconcile_fills). It writes nothing when IG gave no close price or 0 (P-420): `close_price` is only ever IG's. `close_deal_id` is IG's id for the close; NULL on rows written before 2026-12-06 or awaiting IG's figures.
 
 | column | type | null |
 |---|---|---|
