@@ -8,6 +8,7 @@ import pytest
 
 import squeeze_history
 from test_squeeze_history_freeze import FIE_MOVED, FIE_STORED, OPPOSITE, STORED, _Db, _judged, _triggered
+from test_squeeze_history_freeze import private_log  # noqa: F401 -- autouse: tickers unmasked under CI too
 
 
 @pytest.fixture(params=[False, True], ids=["batch", "row by row"])
