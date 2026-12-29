@@ -163,3 +163,173 @@ def test_a_failed_alert_is_logged_as_one(mail, monkeypatch, caplog, path):
         else:
             assert _place() is None
     assert "the refused-order alert FAILED (RuntimeError) -- nothing was emailed: mailer broke" in caplog.text
+
+
+# ---- the session monitors' own market-order sizing emails the holder too ---------------------------------------------
+
+def _rescan_signal(ticker, *a, **k):
+    return {"trade_signal": True, "ticker": ticker, "direction": "BUY", "hvf_type": None, "stop_distance": 30.0,
+            "signal_summary": "rescan sig", "confirmation_count": 2}
+
+
+class _RunDb:
+    """run_session's / intraday_signals' own database: `positions` rows as given, no trades today."""
+    def __init__(self, positions=()):
+        self.positions = list(positions)
+
+    def run(self, sql, **kw):
+        sql = " ".join(sql.split())
+        if sql.startswith("select (select count(*)"):
+            return [[0]]
+        return self.positions if sql.startswith("select deal_id") else []
+
+    def close(self):
+        pass
+
+
+PROFILE = {"user_id": "u1", "name": "Owner", "email": HOLDER[0], "risk_per_trade": 0.02, "paper_trade": False}
+
+
+@pytest.fixture
+def monitors(mail, monkeypatch):
+    import sys
+    import types
+    import config
+    import intraday_signals
+    import run_session
+    import signals
+    macro = {"macro_gate_pass": True, "stress_size_multiplier": 1.0}
+    monkeypatch.setattr(signals, "get_macro_gate", lambda *a: dict(macro))
+    monkeypatch.setattr(signals, "scan_instrument", _rescan_signal)
+    import social_monitor
+    monkeypatch.setattr(social_monitor, "scan_social_feeds", lambda **k: None)     # no network
+    monkeypatch.setattr(signals, "run_session_scan", lambda s: {
+        "block_trading": False, "macro": macro, "instruments_scanned": 1,
+        "trade_candidates": [_rescan_signal("LT.NS")]})
+    monkeypatch.setattr(run_session, "get_user_profile", lambda *a: dict(PROFILE))
+    monkeypatch.setattr(run_session, "already_ran_today", lambda s: False)
+    monkeypatch.setattr(run_session, "_pool_get_db", lambda: _RunDb())
+    monkeypatch.setattr(intraday_signals, "_pool_get_db", lambda: _RunDb())
+    monkeypatch.setattr(config, "SESSION_INSTRUMENTS", {"US_OPEN": ["LT.NS"], "AUS_OPEN": ["LT.NS"]})
+    monkeypatch.setattr(ig_shim, "health_check", lambda: {"status": "OK"})
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [])
+    monkeypatch.setattr(ig_shim, "reconcile_working_orders", lambda: {"filled": 0, "cancelled": 0, "expired": 0})
+    monkeypatch.setattr(ig_shim, "get_account_balance", lambda: {"available": 1000.0, "balance": 1000.0})
+    monkeypatch.setattr(ig_shim, "open_trade", lambda **k: pytest.fail("an order was opened"))
+    for name in ("session_summary", "session_heartbeat", "alert_system_error"):
+        monkeypatch.setattr(notify, name, lambda *a, **k: None)
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=lambda t: None))
+    return mail
+
+
+def _run(which):
+    import intraday_signals
+    import run_session
+    if which == "open":
+        run_session.run_session_open("US_OPEN")
+    elif which == "monitor":
+        run_session.run_monitor("AUS_MONITOR")
+    else:
+        intraday_signals.run_us_monitor(notify_slack=False)
+
+
+@pytest.mark.parametrize("which", ["open", "monitor", "us_monitor"])
+def test_a_monitor_order_without_an_epic_emails_the_holder_the_true_reason(monitors, world, which):
+    _run(which)
+    assert world["asked"] == []
+    [(subject, text, to)] = monitors
+    assert to == HOLDER and subject == "Order NOT placed: LT.NS BUY (NO_EPIC)"
+    _has(text, WHY, "Order type: MARKET", "Stop level: 30.0 points from entry", "Size: not calculated")
+    assert "margin too small" not in text.lower() and "recorded no reason" not in text
+
+
+@pytest.mark.parametrize("which", ["open", "monitor", "us_monitor"])
+def test_a_monitor_sizing_failure_is_emailed_as_a_failure(monitors, monkeypatch, which):
+    def boom():
+        raise RuntimeError("secret host detail")
+
+    monkeypatch.setattr(ig_shim, "get_account_balance", boom)
+    _run(which)
+    [(subject, text, to)] = monitors
+    assert to == HOLDER and "(STEP_FAILED)" in subject
+    _has(text, "a step FAILED -- IG sizing raised RuntimeError")
+    assert "secret host detail" not in text and "margin too small" not in text.lower()
+
+
+# ---- a close whose price cannot be read is never recorded as 0.00 ----------------------------------------------------
+
+STORED = "KA.D.PRU.DAILY.IP"
+
+
+@pytest.fixture
+def closure(monitors, monkeypatch):
+    import run_session
+    w = {"logged": [], "told": [], "alerts": [], "snapshots": [], "snap": {}, "history": 0.0, "epic": STORED}
+    other = {"market": {"epic": "OTHER", "instrumentName": "other"},
+             "position": {"dealId": "D-OTHER", "direction": "BUY"}}
+
+    def snapshot(epic):
+        w["snapshots"].append(epic)
+        return w["snap"] if epic == w["epic"] else {}
+
+    monkeypatch.setattr(run_session, "_pool_get_db", lambda: _RunDb([
+        ("D1", "LT.NS", "BUY", 3500.0, 2.0, None, 3400.0, 4100.0, w["epic"], "u1")]))
+    import config
+    monkeypatch.setattr(config, "SESSION_INSTRUMENTS", {})
+    monkeypatch.setattr(ig_shim, "get_open_positions", lambda: [other])
+    monkeypatch.setattr(ig_shim, "get_snapshot", snapshot)
+    monkeypatch.setattr(ig_shim, "get_close_reason", lambda d: ("UNKNOWN", w["history"]))
+    monkeypatch.setattr(ig_shim, "_log_trade_close_to_db", lambda *a: w["logged"].append(a))
+    monkeypatch.setattr(notify, "trade_closed", lambda *a, **k: w["told"].append(a))
+    monkeypatch.setattr(notify, "alert_system_error", lambda *a, **k: w["alerts"].append((a, k)))
+    return w
+
+
+def test_the_close_price_comes_from_the_positions_own_epic(closure, monkeypatch):
+    monkeypatch.setattr(ig_shim, "get_epic", lambda t: pytest.fail("looked the epic up again"))
+    closure["snap"] = {"bid": 3600.0, "offer": 3601.0}
+    _run("monitor")
+    assert closure["logged"] == [("D1", 3600.0, "UNKNOWN")] and closure["alerts"] == []
+    assert closure["told"][0][3:5] == (3600.0, 200.0)
+
+
+def test_igs_own_close_price_is_used_as_before(closure):
+    closure["history"] = 3450.0
+    _run("monitor")
+    assert closure["logged"] == [("D1", 3450.0, "UNKNOWN")] and closure["snapshots"] == ["OTHER"]
+
+
+@pytest.mark.parametrize("epic,snap", [("", {"bid": 3600.0}), (STORED, {}), (STORED, {"bid": 0, "offer": 0})],
+                         ids=["no_epic", "snapshot_failed", "snapshot_no_price"])
+def test_an_unknown_close_price_is_not_recorded_and_the_holder_is_told(closure, epic, snap):
+    closure["epic"], closure["snap"] = epic, snap
+    _run("monitor")
+    assert closure["logged"] == [] and closure["told"] == []
+    [(args, kw)] = closure["alerts"]
+    assert kw["recipients"] == HOLDER
+    assert args[2] == "LT.NS: closed at IG but not recorded (no close price)"
+    _has(args[3], "Deal D1", "BUY 2 LT.NS opened at 3500", "UNKNOWN", "Nothing was closed or changed at IG")
+
+
+def test_a_failed_unrecorded_close_alert_is_logged_as_one(closure, monkeypatch, caplog):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(notify, "alert_system_error", boom)
+    _run("monitor")
+    assert "the unrecorded-close alert FAILED (RuntimeError) -- nothing was emailed" in caplog.text
+
+
+# ---- the sizing refusal says an older pending order may still be at IG -------------------------------------------------
+
+def test_the_bridge_sizing_refusal_says_an_older_order_may_still_be_live(mail, world, monkeypatch):
+    from test_order_emails_truthful import SGO_SIG, _bridge_gates
+    _bridge_gates(monkeypatch)
+    assert ig_shim.place_hvf_order_from_sig(dict(SGO_SIG), PROFILE, "WEB_BRIDGE", 1.0) is None
+    [(subject, text, to)] = mail
+    assert to == HOLDER and subject.endswith("(NO_EPIC)")
+    _has(text, WHY, "An older pending order for this instrument may remain live at IG")
+
+
+def test_the_older_order_sentence_cannot_change_what_a_refusal_is_classed_as():
+    assert notify._classify_missed_trade(ig_shim._OLDER_PENDING)[0] == "OTHER"

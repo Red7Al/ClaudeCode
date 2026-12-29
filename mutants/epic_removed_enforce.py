@@ -43,7 +43,7 @@ MUTANTS += [
     m("update_check_no_return", "ig_shim.py",
       "\"good_till\": existing.get(\"good_till\")})\n            return None\n",
       "\"good_till\": existing.get(\"good_till\")})\n", W),
-    m("refusal_no_email", "ig_shim.py", "    _alert_no_epic(ticker, direction, tag + ",
+    m("refusal_no_email", "ig_shim.py", "    _alert_refused_order(ticker, direction, tag + ",
       "    (lambda *a: None)(ticker, direction, tag + ", W),
     m("refusal_drops_cause", "ig_shim.py", "    _why = epic_missing_why(ticker)\n    log.error(f\"Cannot {action}",
       "    _why = \"\"\n    log.error(f\"Cannot {action}", W),

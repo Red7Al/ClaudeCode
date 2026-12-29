@@ -56,7 +56,11 @@ def test_a_market_gate_refusal_names_its_holder(monkeypatch, holders, run):
 
 
 def test_every_run_session_refusal_names_its_holder():
-    """The two calls sit inside whole-session functions; only RISK_CAP is emailed there."""
+    """The two calls sit inside whole-session functions; each passes the account holder's user id (P-407: through
+    ig_shim.alert_market_order_not_placed, whose sixth argument it is)."""
     tree = ast.parse((Path(ig_shim.__file__).parent / "run_session.py").read_text(encoding="utf-8"))
-    calls = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "alert_missed_trade"]
-    assert calls and all("user_id" in [k.arg for k in c.keywords] for c in calls)
+    names = [getattr(c.func, "id", "") for c in ast.walk(tree) if isinstance(c, ast.Call)]
+    calls = [c for c in ast.walk(tree)
+             if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "alert_market_order_not_placed"]
+    assert "alert_missed_trade" not in names and len(calls) == 2
+    assert all(ast.unparse(c.args[5]) == "profile['user_id']" for c in calls)

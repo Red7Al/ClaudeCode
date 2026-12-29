@@ -113,6 +113,7 @@ log = logging.getLogger("run_session")
 
 
 import account_scope as _account_scope     # which rows belong to which user; owns the login<->profile binding
+from log_mask import hide, hide_in        # a public Actions log does not name instruments (P-308)
 
 # The profile a scheduled session runs as, kept under its historic name because it is this module's
 # public default. account_scope is the single definition; see DEFAULT_JOB_PROFILE_ID there for why a
@@ -202,9 +203,10 @@ def run_session_open(session_name: str):
     from signals import run_session_scan
     from notify import (session_summary, alert_macro_gate_failed,
                         alert_calendar_block, trade_opened, alert_circuit_breaker,
-                        alert_missed_trade, session_heartbeat)
+                        session_heartbeat)
     from ig_shim import (open_trade, get_account_balance, health_check,
-                         calculate_position_size, get_epic, place_hvf_order_from_sig)
+                         calculate_position_size, get_epic, place_hvf_order_from_sig,
+                         alert_market_order_not_placed, _profile_recipients, LAST_SIZE_ERROR)
 
     # Guard: skip if this session already ran today.
     # Prevents duplicate signal_log noise from delayed cron + watchdog + manual triggers.
@@ -333,6 +335,7 @@ def run_session_open(session_name: str):
                 size = 0.0
         except Exception as e:
             log.warning(f"Size calculation failed: {e}")
+            LAST_SIZE_ERROR[ticker] = f"IG sizing raised {type(e).__name__}"   # the email names a failure as one
             size = 0.0
         if stress_mult < 1.0:
             log.info(f"Stress mode: size reduced {int((1-stress_mult)*100)}% for {ticker}")
@@ -344,7 +347,8 @@ def run_session_open(session_name: str):
             # missed trade that still pages.
             reason = _size_skip_reason(epic, ticker)
             log.warning(f"{ticker} ({direction}) — trade skipped at execution: {reason}")
-            alert_missed_trade(ticker, direction, reason, signal_str, user_id=profile["user_id"])
+            alert_market_order_not_placed(ticker, direction, reason, signal_str, _profile_recipients(profile),
+                                          profile["user_id"], None, stop_dist, limit_dist, epic=epic)
             continue
 
         trade_result = open_trade(
@@ -409,7 +413,8 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
     from ig_shim import (get_open_positions, get_snapshot, update_stop,
                          get_close_reason, _log_trade_close_to_db, health_check,
                          open_trade, get_account_balance, calculate_position_size,
-                         get_epic, place_hvf_order_from_sig, reconcile_working_orders)
+                         get_epic, place_hvf_order_from_sig, reconcile_working_orders,
+                         alert_market_order_not_placed, _profile_recipients, LAST_SIZE_ERROR)
     from notify import trade_closed, alert_circuit_breaker, alert_system_error, alert_position_deterioration
     from signals import scan_instrument, get_macro_gate
     from intraday_signals import scan_intraday
@@ -483,10 +488,26 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
     # Detect positions closed by IG
     conn = _pool_get_db()
     our_deals  = {r[0]: r for r in conn.run(
-        "select deal_id, ticker, direction, open_price, size, opened_at, stop_loss, take_profit from positions"
+        "select deal_id, ticker, direction, open_price, size, opened_at, stop_loss, take_profit, epic, user_id "
+        "from positions"
     )}
     ig_deal_ids = {pos["position"]["dealId"] for pos in ig_positions}
     conn.close()
+
+    def _close_not_recorded(deal_id, ticker, direction, size, open_price, close_reason, user_id):
+        log.error(f"{session_name}: {hide(ticker)} closed at IG but no close price could be read -- NOT recorded, "
+                  f"the positions row is kept")
+        try:
+            alert_system_error(
+                session_name, "close recording", f"{ticker}: closed at IG but not recorded (no close price)",
+                f"Deal {deal_id}: {direction} {size:g} {ticker} opened at {open_price:g}, close reason {close_reason}.\n"
+                f"Neither IG's history nor a market snapshot gave a close price, so the price and profit or loss are "
+                f"UNKNOWN and nothing was written to the trade log. Nothing was closed or changed at IG.\n"
+                f"The position is still listed in our records, which blocks new orders on {ticker}, until Reconcile "
+                f"Fills (Closing Window job) records the close from IG. Check IG's transaction history.",
+                recipients=_profile_recipients({"user_id": str(user_id or "")}))
+        except Exception as e:
+            log.error(f"{hide(ticker)}: the unrecorded-close alert FAILED ({type(e).__name__}) -- nothing was emailed")
 
     # Record one detected closure: log to DB, compute realised P&L, notify Slack.
     def _record_closure(deal_id, row, close_reason, close_price):
@@ -500,19 +521,24 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
             target_dist = abs(take_profit - open_price)
             if stop_dist > 0:
                 rr = round(target_dist / stop_dist, 2)
+        epic    = row[8] if len(row) > 8 else None
+        user_id = row[9] if len(row) > 9 else None
         open_tickers.add(ticker)
         # close_price is 0.0 when IG's activity/transaction history did not surface
-        # the close — fall back to a live market snapshot so the P&L is not a
-        # misleading £0.00 (entry == close). Snapshot is approximate but real.
+        # the close — fall back to a live market snapshot of the position's OWN stored epic
+        # (never a fresh lookup). Snapshot is approximate but real.
         actual_close = close_price
-        if not actual_close:
+        if not actual_close and epic:
             try:
-                from ig_shim import get_epic, get_snapshot
-                snap  = get_snapshot(get_epic(ticker))
+                snap  = get_snapshot(epic)
                 actual_close = snap.get("bid", 0) if direction == "BUY" else snap.get("offer", 0)
             except Exception as e:
-                log.warning(f"Close-price snapshot fallback failed for {ticker}: {e}")
-            actual_close = actual_close or open_price
+                log.warning(f"Close-price snapshot fallback failed for {hide(ticker)}: {hide_in(e, ticker)}")
+        if not actual_close:
+            # trade_log.close_price and pnl cannot hold "unknown", and entry == close would read as a £0.00 trade:
+            # nothing is written. The positions row stays, for reconcile_fills to record IG's own figures.
+            _close_not_recorded(deal_id, ticker, direction, size, open_price, close_reason, user_id)
+            return
         _log_trade_close_to_db(deal_id, actual_close, close_reason)
         pnl = round(
             (actual_close - open_price) * size if direction == "BUY"
@@ -687,6 +713,7 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
                                         limit_dist = round(stop_dist * DEFAULT_TARGET_RR, 4)
                             except Exception as e:
                                 log.warning(f"Monitor size calc failed for {ticker}: {e}")
+                                LAST_SIZE_ERROR[ticker] = f"IG sizing raised {type(e).__name__}"
 
                             if size <= 0:
                                 # A size<=0 skip is a MISSED TRADE, not a circuit-breaker event
@@ -697,10 +724,11 @@ def run_monitor(session_name: str = "AUS_MONITOR"):
                                 reason = _size_skip_reason(epic_code, ticker)
                                 log.warning(f"{ticker} ({sig['direction']}) — monitor rescan trade "
                                             f"skipped: {reason}")
-                                alert_missed_trade(
+                                alert_market_order_not_placed(
                                     ticker, sig["direction"], reason,
                                     sig.get("signal_summary", f"[{session_name} rescan]"),
-                                    user_id=profile["user_id"])
+                                    _profile_recipients(profile), profile["user_id"], None, stop_dist, limit_dist,
+                                    epic=epic_code)
                                 continue
 
                             from signals import conf_names

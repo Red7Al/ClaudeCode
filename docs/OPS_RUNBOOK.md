@@ -439,6 +439,12 @@ stays refused until instrument-master adds its proven row, and every instrument 
 A pinned heuristic epic that IG rejects is refused the same way. This is not proven-only ordering: a stored epic is used
 whether or not the evidence job has proven it.
 
+A market order the session monitors could not size is emailed to the account holder with the true cause and the order.
+A close the session monitor detects takes its price from IG's history, else from a snapshot of the position's own stored
+epic. With neither, nothing is written to `trade_log` (`close_price` and `pnl` cannot be empty), the `positions` row is
+kept and blocks new orders on that ticker, the account holder is emailed, and Reconcile Fills (Closing Window) records
+the close from IG's figures. `run_commodity_monitor.py` does not do this yet: it records the open price.
+
 ### The removed-row block (`ig_shim.EPIC_REMOVED_ENFORCE`, enforced -- owner 2026-12-01)
 
 A ticker with an uncleared `epic_lookup_removed` row (`cleared_at` null) and no cached or pinned epic is not searched on

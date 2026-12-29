@@ -3344,11 +3344,9 @@ def open_trade(
     if not epic:
         _why = epic_missing_why(ticker)
         log.error(f"Cannot trade {hide(ticker)} — no epic found: {_said_why(_why)}")
-        _alert_no_epic(ticker, direction, _missing_epic_alert(_why, _NO_EPIC_ADVICE), signal_summary,
-                       _profile_recipients({"user_id": user_id}),
-                       {"ticker": ticker, "epic": None, "direction": direction, "otype": "MARKET", "size": size,
-                        "entry": "at market", "stop": f"{stop_distance} points from entry",
-                        "limit": f"{limit_distance} points from entry"}, user_id)
+        alert_market_order_not_placed(ticker, direction, _missing_epic_alert(_why, _NO_EPIC_ADVICE), signal_summary,
+                                      _profile_recipients({"user_id": user_id}), user_id, size, stop_distance,
+                                      limit_distance)
         return None
 
     # Step 2b — Market hours guard for US equities
@@ -4120,10 +4118,27 @@ def _wo_lifespan_days(days=None) -> int:
         return 28
 
 
-def _alert_no_epic(ticker: str, direction: str, reason: str, signal_summary: str, recipients, order: dict,
-                   user_id: str) -> None:
-    """Email the account holder an order refused for want of an epic, with the order (CLAUDE.md failed-order alert
-    rule). With no known holder the owner alone is told, with no order details (as _refuse_on_gate). A failed alert is
+# Appended where a refusal happens before, or instead of, the amend of an order that may already be at IG.
+# Not the word "still": notify classes a reason containing it as SPREAD_VS_STOP.
+_OLDER_PENDING = (" An older pending order for this instrument may remain live at IG at its old levels; it was not "
+                  "changed or cancelled.")
+
+
+def alert_market_order_not_placed(ticker: str, direction: str, reason: str, signal_summary: str, recipients,
+                                  user_id: str, size, stop_distance, limit_distance, epic: str = None) -> None:
+    """THE email for a market order that was not placed (open_trade and the session monitors' sizing)."""
+    def points(x):
+        return f"{x} points from entry" if x else None
+
+    _alert_refused_order(ticker, direction, reason, signal_summary, recipients,
+                         {"ticker": ticker, "epic": epic, "direction": direction, "size": size, "otype": "MARKET",
+                          "entry": "at market", "stop": points(stop_distance), "limit": points(limit_distance)},
+                         user_id)
+
+
+def _alert_refused_order(ticker: str, direction: str, reason: str, signal_summary: str, recipients, order: dict,
+                         user_id: str) -> None:
+    """Email the account holder a refused order, with the order (CLAUDE.md failed-order alert rule). With no known holder the owner alone is told, with no order details (as _refuse_on_gate). A failed alert is
     logged as one: nothing was emailed."""
     try:
         from notify import alert_missed_trade
@@ -4144,9 +4159,9 @@ def _refuse_working_order_no_epic(ticker: str, direction: str, action: str, sign
     _why = epic_missing_why(ticker)
     log.error(f"Cannot {action} working order for {hide(ticker)} — no epic found: {_said_why(_why)}")
     tag = "[working order] " if action == "place" else f"[working order {action}] "
-    kept = "" if action == "place" else " The pending order already recorded for this instrument was not changed or cancelled."
-    _alert_no_epic(ticker, direction, tag + _missing_epic_alert(_why, _NO_EPIC_ADVICE) + kept, signal_summary,
-                   recipients, order, user_id)
+    kept = "" if action == "place" else _OLDER_PENDING
+    _alert_refused_order(ticker, direction, tag + _missing_epic_alert(_why, _NO_EPIC_ADVICE) + kept, signal_summary,
+                         recipients, order, user_id)
 
 
 def place_working_order(
@@ -5469,7 +5484,8 @@ def place_hvf_order_from_sig(sig: dict, profile: dict, session_name: str,
             # The take-profit and good-till are what the order would have carried to IG.
             _let_run = bool(LIVE_LET_WINNERS_RUN_ENABLED and _lwr_cfg(profile.get("name"))[0])
             _till = datetime.now(timezone.utc) + timedelta(days=_wo_lifespan_days(profile.get("wo_lifespan_days")))
-            alert_missed_trade(ticker, direction, _reason, str(sig.get("primaries_fired") or ""),
+            # This returns before place_working_order, so an order already pending is never looked at or amended.
+            alert_missed_trade(ticker, direction, _reason + _OLDER_PENDING, str(sig.get("primaries_fired") or ""),
                                recipients=_profile_recipients(profile), email=(session_name != "WEB_MANUAL"),
                                user_id=profile.get("user_id"),
                                order={"ticker": ticker, "epic": epic, "direction": direction, "otype": "STOP/LIMIT",

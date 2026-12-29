@@ -2510,7 +2510,8 @@ def run_us_monitor(notify_slack: bool = True) -> list:
     from signals import scan_instrument, get_macro_gate
     from ig_shim import (open_trade, get_account_balance,
                          place_hvf_order_from_sig, reconcile_working_orders,
-                         calculate_position_size, get_epic)
+                         calculate_position_size, get_epic, alert_market_order_not_placed,
+                         describe_size_skip, _profile_recipients, LAST_SIZE_ERROR)
     from config import SESSION_INSTRUMENTS, MAX_TRADES_PER_SESSION, SESSION_TRADE_CAPS
     from notify import fmt, should_post_summary, slack_enabled   # name fmt + 2h summary gate + per-channel switch
 
@@ -2623,6 +2624,7 @@ def run_us_monitor(notify_slack: bool = True) -> list:
                             # the risk-based size and the margin-affordable size,
                             # and returns 0 only when even the minimum deal can't
                             # be margined. No 0.5 floor.
+                            epic = None   # defined before the try so the size<=0 reason lookup is safe
                             try:
                                 bal         = get_account_balance()
                                 stress_mult = macro.get("stress_size_multiplier", 1.0)
@@ -2636,19 +2638,14 @@ def run_us_monitor(notify_slack: bool = True) -> list:
                                     size = 0.0
                             except Exception as e:
                                 log.warning(f"US Monitor sizing failed for {hide(ticker)}: {hide_in(e, ticker)}")
+                                LAST_SIZE_ERROR[ticker] = f"IG sizing raised {type(e).__name__}"
                                 size = 0.0   # skip on error — never floor to 0.5
                             limit_dist = round(stop_dist * DEFAULT_TARGET_RR, 4)
                             if size <= 0:
-                                try:
-                                    from notify import alert_missed_trade
-                                    alert_missed_trade(
-                                        ticker, sig.get("direction", "?"),
-                                        "Available margin too small for even the minimum deal size on this "
-                                        "instrument — no position placed (no INSUFFICIENT_FUNDS rejection).",
-                                        sig.get("signal_summary", ""))
-                                except Exception as _e:
-                                    log.warning(f"{hide(ticker)}: missed-trade alert (margin too small) was NOT sent: "
-                                                f"{type(_e).__name__}: {hide_in(_e, ticker)}")
+                                alert_market_order_not_placed(
+                                    ticker, sig.get("direction", "?"), describe_size_skip(ticker, epic),
+                                    sig.get("signal_summary", ""), _profile_recipients(profile), profile["user_id"],
+                                    None, stop_dist, limit_dist, epic=epic)
                                 continue
                             from signals import conf_names
                             _confs = conf_names(sig)
