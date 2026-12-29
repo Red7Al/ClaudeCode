@@ -43,6 +43,7 @@ def test_the_new_suffix_families(suffix, own):
     for family in own:
         assert not ig_shim._wrong_market(suffix, f"{family}.D.X.DAILY.IP")
     assert ig_shim._wrong_market(suffix, "AJ.D.1328JT.DAILY.IP")
+    assert ig_shim._wrong_market(suffix, "PK.D.X.DAILY.IP")          # a family no exchange owns (P-417: AJ is .T's)
 
 
 def test_a_plain_us_ticker_takes_only_the_us_share_families():
@@ -50,7 +51,7 @@ def test_a_plain_us_ticker_takes_only_the_us_share_families():
         assert not ig_shim._wrong_market("CRH", f"{family}.D.CRH.DAILY.IP")
     for family in ("SJ", "UE", "EE", "KC", "AB"):
         assert ig_shim._wrong_market("CRH", f"{family}.D.CRH.DAILY.IP")
-    assert ig_shim._wrong_market("BRK.B", "EC.D.BRKB.DAILY.IP")               # a share class is still a US ticker
+    assert ig_shim._wrong_market("BRK.B", "EE.D.BRKB.DAILY.IP")               # a share class is still a US ticker (EE: no owner)
 
 
 @pytest.mark.parametrize("family", ["IX", "CS", "CC", "CO", "EN", "MT", "IN", "IR", "CF"])
